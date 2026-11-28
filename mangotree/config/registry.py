@@ -176,6 +176,14 @@ PEOPLE: List[Person] = [
         addresses=("carpentrykvc@gmail.com",),
     ),
     Person(
+        person_id="duwayne_tutt",
+        display_name="Duwayne Tutt",
+        side=Side.EXTERNAL,
+        org=Org.CONTRACTOR,
+        role="Contractor — Tutt Painting and Remodeling (1631 N Durham St, 308 E 21st St)",
+        addresses=("duwayne.tutt1209@yahoo.com",),      # writes as "king tutt"; his dumpster emails of 26 and 28 Nov 2026 were left out for want of it
+    ),
+    Person(
         person_id="rob_smith",
         display_name="Rob Smith",
         side=Side.EXTERNAL,
