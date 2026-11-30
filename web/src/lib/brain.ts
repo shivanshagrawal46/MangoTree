@@ -29,6 +29,8 @@ export type Draft = {
   draft_id: string; status: "ready" | "sent" | "dismissed" | "superseded"; subject: string; body: string; note?: string;
   to: Person[]; cc: Person[]; property_ids: string[]; properties?: { property_id: string; name: string }[];
   reply_to_sha?: string | null; origin?: "auto" | "chat"; why?: string; urgency?: string; sender?: string; edited?: boolean;
+  /** Whom the reply is for (whose list it is on), and their names: "Manjunath Sir", "Rakesh Sir". */
+  for?: string[]; for_names?: string[];
   created_at: string; updated_at?: string; lookups?: string[]; kept_ratio?: number; sent_as_written?: boolean;
   verification?: Verification; checks?: { figures?: number; not_found?: string[] }; stale?: { since?: string; why?: string; kind?: string } | null;
   /** The email this draft answers. */
@@ -135,6 +137,8 @@ export type DayCard = {
   assigned_by?: string | null; assigned_by_name?: string | null; amount?: number | null; days?: number | null; source_sha?: string | null;
   /* a reply: who wrote, about what, when it came in, and why the written reply needs another look */
   from_name?: string; subject?: string; received?: string | null; stale_kind?: string | null; why?: string;
+  /* a reply: whom it is for, and their names */
+  for?: string[]; for_names?: string[];
 };
 export type DayDone = { title: string; property: string; property_id: string; closed_at: string; closed_by?: string; note?: string; assigned_by?: string | null };
 export type TeamRow = { person: string; name: string; left: number; late: number; done_today: number; given_open: number; now: DayCard[]; later: DayCard[]; done: DayDone[] };

@@ -56,8 +56,10 @@ function dateGroups(active: Task[]): [string, Task[], string][] {
     });
 }
 
-export function TaskBoard({ propertyId, ownerFilter, statusFilter, showAdd = true, groupBy: groupByDefault = "owner", compact }: {
+export function TaskBoard({ propertyId, ownerFilter, statusFilter, showAdd = true, groupBy: groupByDefault = "owner", compact, ownerLocked }: {
   propertyId?: string; ownerFilter?: string; statusFilter?: string; showAdd?: boolean; groupBy?: GroupBy; compact?: boolean;
+  /** One person's own list: no "Everyone" choice (Manjunath Sir's login, 2026-11-30). */
+  ownerLocked?: boolean;
 }) {
   const qc = useQueryClient();
   const { open } = useEvidence();
@@ -90,7 +92,7 @@ export function TaskBoard({ propertyId, ownerFilter, statusFilter, showAdd = tru
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <Select value={owner} onChange={(e) => setOwner(e.target.value)}><option value="">Everyone</option>{["Rakesh", "JP", "Manjunath", "Wes"].map((o) => <option key={o}>{o}</option>)}</Select>
+        {!ownerLocked && <Select value={owner} onChange={(e) => setOwner(e.target.value)}><option value="">Everyone</option>{["Rakesh", "JP", "Manjunath", "Wes"].map((o) => <option key={o}>{o}</option>)}</Select>}
         <Select value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="suggested,open">Open + suggested</option><option value="open">Open</option><option value="suggested">Suggested by AI</option><option value="done">Done</option><option value="dismissed">Dismissed</option>
         </Select>

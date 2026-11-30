@@ -604,14 +604,11 @@ class DraftWriter:
 
     def cannot_send(self, d: Dict[str, Any]) -> Optional[str]:
         """Why this reply can NOT be sent from here with one click — or None when it can."""
+        # Rakesh Sir can send ANY written reply from his mailbox (admin, 2026-11-30: "no email send button should
+        # be off, he can send any email; just mention this email is for whom"): one written for Manjunath Sir, and
+        # one marked out of date, too. The page says whom it is for and warns, in the Send dialog, when it is out of date.
         if d.get("status") != "ready":
             return "This reply is no longer waiting: it was already sent or set aside."
-        sender = d.get("sender") or bc.DEFAULT_SENDER
-        if sender != bc.DEFAULT_SENDER:
-            return (f"This reply is written for {bc.SENDER_NAMES.get(sender, sender)} Sir and goes out from his own mailbox. "
-                    "Only Rakesh Sir's mailbox can send from here: copy it, or send it to the team.")
-        if (d.get("stale") or {}).get("why"):
-            return "This reply is out of date. Rewrite it before it is sent."
         if not [t for t in d.get("to") or [] if t.get("email")]:
             return "This reply has nobody in To."
         if not str(d.get("body") or "").strip():

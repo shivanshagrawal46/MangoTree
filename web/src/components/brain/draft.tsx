@@ -6,7 +6,9 @@
      Send to team  — it is handed to one or more of Manjunath Sir, JP Sir, Shivansh and Payeal Ma'am:
                      it moves to their list, an email with the whole reply goes to them, and it stays
                      on the list until it has gone out;
-     Put in Outlook Drafts, Copy — as before, for sending by hand. */
+     Put in Outlook Drafts, Copy — as before, for sending by hand.
+   Every reply says whom it is for ("For Manjunath Sir"). Rakesh Sir can send any of them (2026-11-30); Manjunath
+   Sir's login has only Copy, I sent it and Not needed: he sends from his own mailbox. */
 
 import * as React from "react";
 import Link from "next/link";
@@ -153,12 +155,15 @@ export function DraftCard({ draft, compact, onChange, showProperty = true }: { d
 
   const done = d.status !== "ready";
   const names = (d.properties || []).map((p) => p.name).join(" · ");
-  const writtenFor = d.sender || "rakesh";
-  // Why Send is switched off on this reply, in words (the server refuses for the same reasons).
+  // Whom the reply is for (2026-11-30): "For Manjunath Sir", "For Rakesh Sir".
+  const forNames = d.for_names?.length ? d.for_names : [OWNER_LABEL[d.sender || "rakesh"] || d.sender || "Rakesh Sir"];
+  // Manjunath Sir's login has no Send, Send to team or Put in Outlook: he copies the reply and sends it
+  // from his own mailbox, then presses "I sent it" (2026-11-30). The server refuses the same.
+  const copyOnly = user?.role === "operations";
+  // Why Send is switched off on this reply, in words (the server refuses for the same reasons). Rakesh Sir can
+  // send ANY written reply — one for Manjunath Sir, one out of date (the Send dialog warns) — 2026-11-30.
   const noSend = user?.role !== "ceo" ? "Only Rakesh Sir can send from his mailbox"
-    : writtenFor !== "rakesh" ? `It is written for ${OWNER_LABEL[writtenFor] || writtenFor} and goes out from his own mailbox`
-      : d.stale?.why ? "It is out of date: rewrite it first"
-        : !(d.to || []).some((t) => t.email) ? "Nobody is in To" : "";
+    : !(d.to || []).some((t) => t.email) ? "Nobody is in To" : "";
   return (
     <div className="rounded-lg border border-line bg-elev overflow-hidden">
       <button type="button" onClick={() => setOpen((v) => !v)} className="w-full text-left px-4 pt-3 pb-2.5 flex items-start gap-3">
@@ -171,6 +176,7 @@ export function DraftCard({ draft, compact, onChange, showProperty = true }: { d
           )}
           <div className="text-xs text-muted mt-0.5 truncate">To {people(d.to) || "—"}{d.cc?.length ? ` · cc ${people(d.cc)}` : ""}</div>
           <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-faint">
+            {d.status === "ready" && <Badge tone="accent">For {forNames.join(", ")}</Badge>}
             {showProperty && names && <Badge>{names}</Badge>}
             {d.status === "sent" && <Badge tone="good"><Check size={10} /> {d.sent_by ? `Sent by ${d.sent_by}` : "Sent"}{d.sent_at ? ` · ${fmtDate(d.sent_at, "d MMM")}` : ""}{d.kept_ratio != null ? ` · ${Math.round(d.kept_ratio * 100)}% as written` : ""}</Badge>}
             {d.status === "sent" && d.auto_closed && <Badge>Closed automatically</Badge>}
@@ -229,9 +235,13 @@ export function DraftCard({ draft, compact, onChange, showProperty = true }: { d
           <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
             {!done && (
               <>
-                <Button size="sm" variant="primary" onClick={() => setAsk("send")} disabled={!!busy || !!noSend}><Send size={13} /> {busy === "send" ? "Sending…" : "Send"}</Button>
-                <Button size="sm" onClick={() => setAsk("team")} disabled={!!busy}><Users size={13} /> {busy === "team" ? "Sending…" : "Send to team"}</Button>
-                <Button size="sm" onClick={toOutlook} disabled={!!busy}><MailOpen size={13} /> {busy === "outlook" ? "Placing…" : d.outlook?.saved_at ? "Update in Outlook Drafts" : "Put in Outlook Drafts"}</Button>
+                {!copyOnly && (
+                  <>
+                    <Button size="sm" variant="primary" onClick={() => setAsk("send")} disabled={!!busy || !!noSend}><Send size={13} /> {busy === "send" ? "Sending…" : "Send"}</Button>
+                    <Button size="sm" onClick={() => setAsk("team")} disabled={!!busy}><Users size={13} /> {busy === "team" ? "Sending…" : "Send to team"}</Button>
+                    <Button size="sm" onClick={toOutlook} disabled={!!busy}><MailOpen size={13} /> {busy === "outlook" ? "Placing…" : d.outlook?.saved_at ? "Update in Outlook Drafts" : "Put in Outlook Drafts"}</Button>
+                  </>
+                )}
                 <Button size="sm" onClick={async () => { if (await copy(`Subject: ${subject}\n\n${body}`)) toast.success("Copied"); }}><Copy size={13} /> Copy</Button>
                 {d.reply_to_sha && d.origin !== "chat" && <Button size="sm" variant="ghost" onClick={() => setRedo((v) => !v)}><RefreshCw size={13} /> Rewrite</Button>}
                 <Button size="sm" variant="ghost" onClick={() => patch({ status: "sent" }, "sent").then(() => toast.success("Marked as sent"))}><Check size={13} /> I sent it</Button>
@@ -242,7 +252,8 @@ export function DraftCard({ draft, compact, onChange, showProperty = true }: { d
             <span className="flex-1" />
             {d.outlook?.web_link && <a href={d.outlook.web_link} target="_blank" rel="noreferrer" className="text-xs text-accent hover:underline flex items-center gap-1"><ExternalLink size={11} /> Open in Outlook</a>}
             {d.outlook?.saved_at && !d.outlook.as_reply && d.outlook.why_not && <span className="basis-full text-[11.5px] text-high">Saved as a new email because {d.outlook.why_not}.</span>}
-            {!done && noSend && <span className="basis-full text-[12px] text-faint">Send is off here: {noSend.charAt(0).toLowerCase() + noSend.slice(1)}.</span>}
+            {!done && copyOnly && <span className="basis-full text-[12px] text-faint">Copy it, send it from your own mailbox with Rakesh Sir in copy, then press I sent it.</span>}
+            {!done && !copyOnly && noSend && <span className="basis-full text-[12px] text-faint">Send is off here: {noSend.charAt(0).toLowerCase() + noSend.slice(1)}.</span>}
             {d.reply_to_sha && !original && <button type="button" onClick={() => evidence.open({ sha: d.reply_to_sha! })} className="text-xs text-accent hover:underline">See the email it answers</button>}
           </div>
           {d.lookups?.length ? <div className="mt-2 text-[11px] text-faint">Looked at: {d.lookups.slice(0, 3).join("; ")}</div> : null}
@@ -255,7 +266,10 @@ export function DraftCard({ draft, compact, onChange, showProperty = true }: { d
             <dt className="text-muted">To</dt><dd className="break-words">{people(d.to) || "—"}</dd>
             {(d.cc || []).length > 0 && <><dt className="text-muted">Copy</dt><dd className="break-words">{people(d.cc)}</dd></>}
             <dt className="text-muted">Subject</dt><dd className="break-words">{subject || "(no subject)"}</dd>
+            <dt className="text-muted">For</dt><dd className="break-words">{forNames.join(", ")}</dd>
           </dl>
+          {!forNames.includes("Rakesh Sir") && <div className="mt-3 text-[12.5px] text-fg/80">It is written for {forNames.join(", ")}. It will go from your mailbox: check the sign-off at the end.</div>}
+          {d.stale?.why && <div className="mt-3 rounded-md border border-critical/30 bg-critical-soft px-3 py-2 text-[12.5px] leading-relaxed"><span className="font-semibold text-critical">This reply is marked out of date. </span>{d.stale.why}</div>}
           {(d.verification?.open?.length || 0) > 0 && <div className="mt-3 text-[12.5px] text-high">{d.verification!.open.length} point{d.verification!.open.length === 1 ? " is" : "s are"} still marked “check before you rely on this” on this reply.</div>}
           <div className="mt-5 flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setAsk(null)} disabled={busy === "send"}>Cancel</Button>

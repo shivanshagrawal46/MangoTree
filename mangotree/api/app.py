@@ -766,6 +766,9 @@ class TaskEditBody(BaseModel):
 @app.get("/tasks")
 def list_tasks(owner: Optional[str] = None, property_id: Optional[str] = None, status: Optional[str] = None, user=CurrentUser):
     statuses = [s for s in (status or "suggested,open").split(",") if s]
+    # Manjunath Sir's "My tasks" is his own and nobody else's (admin, 2026-11-30).
+    if user.get("role") == "operations":
+        owner = "Manjunath"
     # Counts are two extra aggregates (~0.7s); they change rarely, so 30s of cache is right.
     return data.clean({"items": tasks.list(owner=owner, property_id=property_id, statuses=statuses),
                        "counts": _cached("task_counts", 30, tasks.counts), "owners": list(OWNERS)})

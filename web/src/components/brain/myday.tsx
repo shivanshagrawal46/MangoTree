@@ -25,6 +25,7 @@ import { toast } from "sonner";
 import { AlertTriangle, ArrowRight, Check, ChevronDown, Info, Plus, Send, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { useEvidence } from "@/components/evidence";
+import { useUser } from "@/components/providers";
 import { Button, Card, Dialog, DialogContent, Input, Select, Skeleton, Textarea } from "@/components/ui";
 import type { Alerts } from "@/components/brain/followups";
 import { cn, fmtET } from "@/lib/utils";
@@ -318,6 +319,8 @@ export function MyDay() {
   const router = useRouter();
   const openDraft = (id: string) => router.push(`/replies/${id}`);        // a reply opens on its own page
   const a = useActions(openDraft);
+  const { user } = useUser();
+  const everyReply = user?.role === "ceo";
   if (q.isLoading || !q.data) return <div className="mt-5 space-y-3.5"><Skeleton className="h-16" /><Skeleton className="h-64" /><Skeleton className="h-64" /></div>;
   const d = q.data;
   const cards = [...d.now, ...d.later];
@@ -342,8 +345,10 @@ export function MyDay() {
   const raised: Col = { head: "Raised", width: 84, cell: (c) => <span className="tnum">{raisedShort(c.opened_at) || "—"}</span> };
   const due: Col = { head: "Due", width: 84, cell: (c) => <span className="tnum">{dueShort(c) || "—"}</span> };
   const standing: Col = { head: "Status", width: 142, cell: (c) => <Standing c={c} /> };
-  const replyCols: Col[] = [property, due, standing,
-    { head: "Draft", width: 148, cell: (c) => (c.stale ? <State tone="amber">Changed, read again</State> : <State tone="green">Ready</State>) },
+  // Whom each reply is for (2026-11-30): Rakesh Sir sees every written reply, so each says whose it is.
+  const forCol: Col = { head: "For", width: 132, cell: (c) => <span className="font-medium text-fg">{(c.for_names || []).join(", ") || "—"}</span> };
+  const replyCols: Col[] = [forCol, property, due, standing,
+    { head: "Draft", width: 164, cell: (c) => (c.stale ? <State tone="amber">Changed, read again</State> : <State tone="green">Ready</State>) },
     { head: "", width: 128, right: true, cell: (c) => <button type="button" className={c.stale ? BTN_PLAIN : BTN_MAIN} onClick={() => c.draft_id && a.openDraft(c.draft_id)}>{c.stale ? "Read again" : "Review draft"}</button> }];
   // A to-do or a decision is marked done here; a follow-up on a bill or a site opens the page where it is dealt with (it leaves the list by itself).
   const todoCols: Col[] = [{ head: "Type", width: 92, cell: (c) => <span className="text-muted">{typeOf(c)}</span> }, property, raised, due, standing,
@@ -362,7 +367,7 @@ export function MyDay() {
         <Figure label="Overdue" value={late.length} red hint={late.length ? lateBy.filter(([n]) => n > 0).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`).join(" · ") : "nothing is overdue"} />
       </div>
 
-      <WorkTable title="Replies" hint="People waiting to hear from you" leadHead="Subject" lead={replyLead} cards={replies} cols={replyCols} empty="Nobody is waiting for a reply from you." />
+      <WorkTable title="Replies" hint={everyReply ? "Every written reply, and whom it is for" : "Replies for you to send"} leadHead="Subject" lead={replyLead} cards={replies} cols={replyCols} empty="Nobody is waiting for a reply from you." />
       <WorkTable title="To do" hint="Decisions, things to do and follow-ups, in one list" leadHead="Task" lead={(c) => c.title} cards={todos} cols={todoCols} order="newest first"
         more={<Link href="/chase" className="hidden text-[12.5px] text-muted hover:text-accent hover:underline md:inline">Construction follow-ups, everyone</Link>}
         empty="Nothing is waiting for you. New things appear here as emails, calls and bills come in." />

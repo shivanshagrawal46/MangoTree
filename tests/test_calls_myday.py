@@ -553,7 +553,8 @@ def test_a_reply_sent_to_the_team_moves_to_their_list_with_its_to_do_and_an_emai
     assert [c["type"] for c in md.cards("rakesh", today=NOW)] == ["reply"] and md.cards("manjunath", today=NOW) == []
     out = md.hand_reply({"user_id": "rakesh", "name": "Rakesh Sir"}, draft_id="d1", to=["manjunath", "payeal"], note="Check the amount first.")
     assert out["team"]["names"] == ["Manjunath Sir", "Payeal Ma'am"] and st.get_draft("d1")["team"]["to"] == ["manjunath", "payeal"]
-    assert md.cards("rakesh", today=NOW) == []                                                     # off the list it was on: nothing is left behind
+    # Off his own list: Rakesh Sir still sees it (he sees every reply, 2026-11-30), as theirs, and the to-do is not left behind.
+    assert [(c["type"], c["draft_id"], c["for_names"]) for c in md.cards("rakesh", today=NOW)] == [("reply", "d1", ["Manjunath Sir", "Payeal Ma'am"])]
     mine = md.cards("manjunath", today=NOW)
     assert len(mine) == 1 and mine[0]["type"] == "reply" and mine[0]["draft_id"] == "d1" and mine[0]["assigned_by_name"] == "Rakesh Sir"
     item = st.get_file("varnum")["open_items"][0]
@@ -584,12 +585,39 @@ def test_a_reply_goes_only_to_the_four_and_only_while_it_waits():
     assert md._outbox.sent == [] and "team" not in st.get_draft("d1")
 
 
-def test_send_is_refused_for_a_reply_that_is_out_of_date_or_not_from_rakesh_sirs_mailbox():
+def test_rakesh_sir_can_send_any_written_reply_and_only_an_empty_or_gone_one_is_refused():
     from mangotree.brain.drafts import DraftWriter
     w = DraftWriter.__new__(DraftWriter)                 # only the rule is tested: nothing is sent
     ok = {"status": "ready", "sender": "rakesh", "body": "Hello", "to": [{"email": "wes@roiblocks.com"}]}
     assert w.cannot_send(ok) is None
-    assert "out of date" in w.cannot_send({**ok, "stale": {"why": "Wes wrote again."}})
-    assert "his own mailbox" in w.cannot_send({**ok, "sender": "manjunath"})
+    # 2026-11-30: one written for Manjunath Sir, or marked out of date, can go too (the page warns).
+    assert w.cannot_send({**ok, "stale": {"why": "Wes wrote again."}}) is None
+    assert w.cannot_send({**ok, "sender": "manjunath"}) is None
     assert "nobody in To" in w.cannot_send({**ok, "to": []})
     assert "no longer waiting" in w.cannot_send({**ok, "status": "sent"})
+
+
+def test_a_reply_written_in_rakesh_sirs_name_and_given_to_manjunath_sir_as_a_to_do_is_on_his_replies():
+    """2026-11-30: the Ridge Road roof-leak email was written in the chat for Rakesh Sir, and Manjunath Sir was
+    given "Revise draft d-…, then send it". It must be ONE line under his Replies, saying it is for him."""
+    m, st = _store()
+    md = _day(st)
+    st.drafts.insert_one({"draft_id": "d-38d59aca0a", "status": "ready", "sender": "rakesh", "origin": "chat", "subject": "2401 Ridge Road — roof leak",
+                          "body": "Kelly,\n\n…", "property_ids": ["varnum"], "created_at": NOW, "reply_to_sha": None, "to": [{"name": "Kelly", "email": "kelly@roiblocks.com"}]})
+    st.add_item("varnum", title="Send the Ridge roof-leak email to Kelly, Wes and David", owner="manjunath",
+                detail="Revise draft d-38d59aca0a, then send it to Kelly, Wes and David, as Rakesh Sir asked on 28 Nov.")
+    mine = md.cards("manjunath", today=NOW)
+    assert [(c["type"], c.get("draft_id"), c["for_names"]) for c in mine] == [("reply", "d-38d59aca0a", ["Manjunath Sir"])]
+    # Rakesh Sir sees it too, as Manjunath Sir's, and can send it; JP Sir does not see it at all.
+    assert [(c["type"], c["draft_id"], c["for_names"]) for c in md.cards("rakesh", today=NOW)] == [("reply", "d-38d59aca0a", ["Manjunath Sir"])]
+    assert md.cards("jp", today=NOW) == []
+
+
+def test_rakesh_sir_sees_every_written_reply_and_the_others_only_their_own():
+    m, st = _store()
+    md = _day(st)
+    _reply(st)
+    _reply(st, draft_id="d2", sender="manjunath", reply_to_sha="sha-roof")
+    assert sorted((c["draft_id"], c["for_names"][0]) for c in md.cards("rakesh", today=NOW)) == [("d1", "Rakesh Sir"), ("d2", "Manjunath Sir")]
+    assert [c["draft_id"] for c in md.cards("manjunath", today=NOW)] == ["d2"]
+    assert md.cards("jp", today=NOW) == []

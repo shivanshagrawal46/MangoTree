@@ -63,7 +63,7 @@ export function ReplyList({ drafts, limit }: { drafts: Draft[]; limit?: number }
     <div className="overflow-x-auto">
       <table className="w-full min-w-[1040px] table-fixed border-collapse">
         <colgroup><col style={{ width: 176 }} /><col /><col style={{ width: 200 }} /><col style={{ width: 92 }} /><col style={{ width: 224 }} /><col style={{ width: 168 }} /></colgroup>
-        <thead><tr><th className={TH}>From</th><th className={TH}>Email</th><th className={TH}>Property</th><th className={TH}>Waiting</th><th className={TH}>Reply</th><th className={TH}>With</th></tr></thead>
+        <thead><tr><th className={TH}>From</th><th className={TH}>Email</th><th className={TH}>Property</th><th className={TH}>Waiting</th><th className={TH}>Reply</th><th className={TH}>For</th></tr></thead>
         <tbody>
           {rows.map((d) => {
             const s = replyState(d);
@@ -82,7 +82,7 @@ export function ReplyList({ drafts, limit }: { drafts: Draft[]; limit?: number }
                 <td className={cn(TD, ROOM)}><Tag tone={s.tone}>{s.label}</Tag></td>
                 {/* Whose list it is on: the person it is written for, or the people it was handed to with "Send to team". */}
                 <td className={cn(TD, ROOM, !d.team?.names?.length && "text-muted")} title={d.team?.names?.length ? `Sent to the team by ${d.team.by_name || "Rakesh Sir"}` : undefined}>
-                  {d.team?.names?.length ? d.team.names.join(", ") : OWNER_LABEL[d.sender || "rakesh"] || d.sender}
+                  {d.team?.names?.length ? d.team.names.join(", ") : d.for_names?.join(", ") || OWNER_LABEL[d.sender || "rakesh"] || d.sender}
                 </td>
               </tr>
             );

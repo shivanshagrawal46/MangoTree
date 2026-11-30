@@ -160,9 +160,13 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
             raise HTTPException(404, f"unknown property {pid}")
         return pid
 
-    def _draft_view(d: Dict[str, Any]) -> Dict[str, Any]:
+    def _draft_view(d: Dict[str, Any], named: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+        from .myday import for_names, holders
         d = dict(d)
         d["properties"] = [{"property_id": p, "name": name_of(p)} for p in d.get("property_ids") or []]
+        # Whom the reply is for: the page says "For Manjunath Sir" / "For Rakesh Sir" (2026-11-30).
+        d["for"] = holders(d, named)
+        d["for_names"] = for_names(d["for"])
         d.pop("usage", None)
         d.pop("retrieval", None)         # the search passages behind a draft are not shown on any screen
         return d
@@ -247,7 +251,13 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
         except Exception:
             logger.exception("follow-up counts failed")
             follow = {}
-        return {"drafts": store.drafts.count_documents({"status": "ready"}), "bills": billtrack.open_count(),
+        if _own_replies_only(user):           # Manjunath Sir's "To reply" counts his own replies only (2026-11-30)
+            from .myday import holders, named_drafts
+            named = named_drafts(store.list_files())
+            n_drafts = sum(1 for d in store.list_drafts(status=["ready"], limit=500) if user["user_id"] in holders(d, named))
+        else:
+            n_drafts = store.drafts.count_documents({"status": "ready"})
+        return {"drafts": n_drafts, "bills": billtrack.open_count(),
                 "followups": (follow.get(mine) or {}).get("open") if mine else None, "followups_high": (follow.get(mine) or {}).get("high") if mine else None,
                 "groups": {r["property_id"]: snapshot.group_of(r["stage"]) for r in staged},
                 "market_days": {r["property_id"]: snapshot.days_on_market(r["stage"]) for r in staged if snapshot.group_of(r["stage"]) == "market"},
@@ -755,18 +765,31 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
     @app.get("/brain/drafts")
     @swr.cached("drafts", fresh=20, keep=120)
     def brain_drafts(status: str = "ready", property_id: Optional[str] = None, user=CurrentUser):
+        from .myday import holders, named_drafts
         statuses = [s for s in status.split(",") if s in ("ready", "sent", "dismissed", "superseded")] or ["ready"]
         rows = store.list_drafts(status=statuses, pid=property_id, limit=200)
         if "ready" in statuses:
             writer.refresh_soon(rows, on_change=swr.clear)
-        return data.clean([_draft_view(d) for d in rows])
+        named = named_drafts(store.list_files())
+        if _own_replies_only(user):
+            rows = [d for d in rows if user["user_id"] in holders(d, named)]
+        return data.clean([_draft_view(d, named) for d in rows])
+
+    def _own_replies_only(user: Dict[str, Any]) -> bool:
+        """Manjunath Sir sees only the replies on his own list, and cannot send, hand on or put one in
+        Outlook: he copies it and sends it from his own mailbox (admin, 2026-11-30)."""
+        return user.get("role") == "operations"
 
     @app.get("/brain/drafts/{draft_id}")
     def brain_draft(draft_id: str, user=CurrentUser):
+        from .myday import holders, named_drafts
         d = store.get_draft(draft_id)
         if not d:
             raise HTTPException(404, "draft not found")
-        out = _draft_view(d)
+        named = named_drafts(store.list_files())
+        if _own_replies_only(user) and user["user_id"] not in holders(d, named):
+            raise HTTPException(403, "This reply is not on your list.")
+        out = _draft_view(d, named)
         if d.get("reply_to_sha"):
             art = mongo.artifacts.find_one({"sha256": d["reply_to_sha"]}, {"_id": 0, "sha256": 1, "subject": 1, "date": 1, "participants": 1,
                                                                              "body_clean": 1, "attachment_names": 1, "thread_key": 1})
@@ -835,6 +858,8 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
 
     @app.post("/brain/drafts/{draft_id}/outlook")
     def brain_draft_outlook(draft_id: str, user=CurrentUser):
+        if _own_replies_only(user):
+            raise HTTPException(403, "Copy the reply and send it from your own mailbox, then press I sent it.")
         if not store.get_draft(draft_id):
             raise HTTPException(404, "draft not found")
         try:
@@ -865,6 +890,8 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
     def brain_draft_team(draft_id: str, body: TeamBody, user=CurrentUser):
         """"Send to team": the reply is handed to one or more of Manjunath Sir, JP Sir, Shivansh and Payeal Ma'am.
         It moves to their list of replies, an email with the whole reply goes to them, and it stays there until it has gone out."""
+        if _own_replies_only(user):
+            raise HTTPException(403, "Copy the reply and send it from your own mailbox, then press I sent it.")
         try:
             out = myday.hand_reply(user, draft_id=draft_id, to=body.to, note=body.note)
         except KeyError:

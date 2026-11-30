@@ -24,6 +24,7 @@ from it at once.
 from __future__ import annotations
 
 import html as _html
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -91,10 +92,42 @@ def _aware(d: Any) -> Optional[datetime]:
     return d.replace(tzinfo=d.tzinfo or timezone.utc) if isinstance(d, datetime) else None
 
 
-def holders(d: Dict[str, Any]) -> List[str]:
-    """Whose list a written reply is on: the people it was handed to, or else the person it is written for."""
+#: A written reply's id as the chat writes it into a to-do ("Revise draft d-38d59aca0a, then send it …").
+DRAFT_ID = re.compile(r"\bd-[0-9a-f]{10}\b")
+
+
+def named_drafts(files: Sequence[dict]) -> Dict[str, str]:
+    """The written replies that an open to-do names by id, and the owner of that to-do.
+
+    The chat writes a reply in the name of whoever is talking to it, and when that person says someone
+    else should send it, it gives them a to-do that names the reply. The reply belongs on that person's
+    list then (2026-11-30: the Ridge Road roof-leak email was given to Manjunath Sir as a to-do, written in
+    Rakesh Sir's name, and so never showed under his Replies)."""
+    out: Dict[str, str] = {}
+    for f in files:
+        for i in BrainStore.open_items(f):
+            if i.get("owner") in TEAM:
+                for did in DRAFT_ID.findall(f"{i.get('title') or ''} {i.get('detail') or ''}"):
+                    out.setdefault(did, i["owner"])
+    return out
+
+
+def holders(d: Dict[str, Any], named: Optional[Dict[str, str]] = None) -> List[str]:
+    """Whose list a written reply is on: the people it was handed to; else the owner of a to-do that names
+    it (``named_drafts``); else the person it is written for."""
     to = [p for p in ((d.get("team") or {}).get("to") or []) if p]
-    return to or [d.get("sender") or "rakesh"]
+    return to or [(named or {}).get(d.get("draft_id") or "") or d.get("sender") or "rakesh"]
+
+
+def for_names(people: Sequence[str]) -> List[str]:
+    """The names a reply shows as whom it is for: "Manjunath Sir", "Rakesh Sir"."""
+    return [(HAND_TO.get(p) or TEAM.get(p) or {}).get("name") or str(p) for p in people]
+
+
+def sees_every_reply(person: str) -> bool:
+    """Rakesh Sir sees every written reply on his Today and can send any of them, each saying whom it is
+    for (admin, 2026-11-30); everyone else sees the replies on their own list only."""
+    return person == "rakesh"
 
 
 def et_today(at: Optional[datetime] = None) -> datetime:
@@ -137,11 +170,18 @@ class MyDay:
         follow = self._follow_lines() if follow is None else follow
         out: List[Dict[str, Any]] = []
         ready = [d for d in drafts if d.get("status", "ready") == "ready"]
-        mine_drafts = [d for d in ready if person in holders(d)]
+        named = named_drafts(files)
+        held = {d["draft_id"]: holders(d, named) for d in ready}
+        mine_drafts = [d for d in ready if person in held[d["draft_id"]] or sees_every_reply(person)]
         by_reply = {d.get("reply_to_sha"): d for d in mine_drafts if d.get("reply_to_sha")}
+        # A to-do that names a reply of this person's by its id is "send it": the two are one line.
+        by_id = {d["draft_id"]: d for d in mine_drafts if person in held[d["draft_id"]]}
         # A reply handed to someone else is on their list now: the "reply to this" to-do does not stay behind on mine.
-        handed = {d.get("reply_to_sha") for d in ready if d.get("reply_to_sha") and person not in holders(d)}
+        handed = {d.get("reply_to_sha") for d in ready if d.get("reply_to_sha") and person not in held[d["draft_id"]]}
         used = set()
+
+        def whose(d: Dict[str, Any]) -> Dict[str, Any]:
+            return {"for": held[d["draft_id"]], "for_names": for_names(held[d["draft_id"]])}
         for f in files:
             pid = f["property_id"]
             for i in BrainStore.open_items(f):
@@ -151,6 +191,8 @@ class MyDay:
                     continue
                 due = _aware(i.get("due"))
                 d = by_reply.get(i.get("source_sha")) if i.get("kind") == "reply" and i.get("source_sha") else None
+                if not d:
+                    d = next((by_id[x] for x in DRAFT_ID.findall(f"{i.get('title') or ''} {i.get('detail') or ''}") if x in by_id and x not in used), None)
                 card = {"key": f"todo:{pid}:{i['id']}", "type": "todo", "kind": i.get("kind") or "action", "title": i.get("title"), "detail": i.get("detail") or "",
                         "property_id": pid, "property": name_of(pid), "due": due, "overdue": bool(due and due.date() < eastern.to_et(today).date()),   # late from the day after, not on the day
                         "opened_at": _aware(i.get("opened_at")), "item_id": i["id"], "source_sha": i.get("source_sha"),
@@ -158,7 +200,7 @@ class MyDay:
                 if d:  # the reply is already written: the to-do is "send it"
                     used.add(d["draft_id"])
                     card.update({"type": "reply", "draft_id": d["draft_id"], "href": f"/drafts?open={d['draft_id']}", "stale": bool(d.get("stale")),
-                                 "urgency": d.get("urgency"), "to": [t.get("name") or t.get("email") for t in d.get("to") or []][:3], **self._letter(d), **self._handed(d)})
+                                 "urgency": d.get("urgency"), "to": [t.get("name") or t.get("email") for t in d.get("to") or []][:3], **self._letter(d), **self._handed(d), **whose(d)})
                 out.append(card)
         for d in mine_drafts:
             if d["draft_id"] in used:
@@ -168,7 +210,7 @@ class MyDay:
             out.append({"key": f"reply:{d['draft_id']}", "type": "reply", "kind": "reply", "title": f"Send the reply to {', '.join(x for x in to if x) or 'them'}: {d.get('subject') or ''}"[:160],
                         "detail": d.get("why") or "", "property_id": pids[0], "property": name_of(pids[0]), "due": None, "overdue": False,
                         "opened_at": _aware(d.get("created_at")), "draft_id": d["draft_id"], "href": f"/drafts?open={d['draft_id']}", "stale": bool(d.get("stale")),
-                        "urgency": d.get("urgency"), "to": to, **self._letter(d), **self._handed(d)})
+                        "urgency": d.get("urgency"), "to": to, **self._letter(d), **self._handed(d), **whose(d)})
         fkey = (TEAM.get(person) or {}).get("follow")
         for i in follow:
             if not fkey or i.get("owner") != fkey:
