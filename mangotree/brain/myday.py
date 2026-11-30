@@ -94,6 +94,17 @@ def _aware(d: Any) -> Optional[datetime]:
 
 #: A written reply's id as the chat writes it into a to-do ("Revise draft d-38d59aca0a, then send it …").
 DRAFT_ID = re.compile(r"\bd-[0-9a-f]{10}\b")
+#: Only a to-do that is about getting the reply out takes it over: its title starts "Send …", "Revise …",
+#: "Rewrite …" or "Reply …". A to-do that only mentions a reply ("Pay the dumpsters … the reply to Duwayne is
+#: d-…") leaves it where it is (2026-11-30: that slip moved Rakesh Sir's reply to Duwayne onto Manjunath Sir's list).
+SENDING_TODO = re.compile(r"\s*(send|revise|rewrite|reply)\b", re.I)
+
+
+def _named_in(i: Dict[str, Any]) -> List[str]:
+    """The reply ids a to-do takes over: none unless it is a "send this reply" to-do."""
+    if not SENDING_TODO.match(str(i.get("title") or "")):
+        return []
+    return DRAFT_ID.findall(f"{i.get('title') or ''} {i.get('detail') or ''}")
 
 
 def named_drafts(files: Sequence[dict]) -> Dict[str, str]:
@@ -107,7 +118,7 @@ def named_drafts(files: Sequence[dict]) -> Dict[str, str]:
     for f in files:
         for i in BrainStore.open_items(f):
             if i.get("owner") in TEAM:
-                for did in DRAFT_ID.findall(f"{i.get('title') or ''} {i.get('detail') or ''}"):
+                for did in _named_in(i):
                     out.setdefault(did, i["owner"])
     return out
 
@@ -192,7 +203,7 @@ class MyDay:
                 due = _aware(i.get("due"))
                 d = by_reply.get(i.get("source_sha")) if i.get("kind") == "reply" and i.get("source_sha") else None
                 if not d:
-                    d = next((by_id[x] for x in DRAFT_ID.findall(f"{i.get('title') or ''} {i.get('detail') or ''}") if x in by_id and x not in used), None)
+                    d = next((by_id[x] for x in _named_in(i) if x in by_id and x not in used), None)
                 card = {"key": f"todo:{pid}:{i['id']}", "type": "todo", "kind": i.get("kind") or "action", "title": i.get("title"), "detail": i.get("detail") or "",
                         "property_id": pid, "property": name_of(pid), "due": due, "overdue": bool(due and due.date() < eastern.to_et(today).date()),   # late from the day after, not on the day
                         "opened_at": _aware(i.get("opened_at")), "item_id": i["id"], "source_sha": i.get("source_sha"),

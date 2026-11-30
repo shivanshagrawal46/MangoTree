@@ -613,6 +613,18 @@ def test_a_reply_written_in_rakesh_sirs_name_and_given_to_manjunath_sir_as_a_to_
     assert md.cards("jp", today=NOW) == []
 
 
+def test_a_to_do_that_only_mentions_a_reply_does_not_take_it_over():
+    """2026-11-30: "Check the dumpsters … and pay them today" named the reply to Duwayne in its detail, and the
+    reply moved to Manjunath Sir. Only a "send / revise / rewrite / reply" to-do takes a reply over."""
+    m, st = _store()
+    md = _day(st)
+    _reply(st, draft_id="d-aa3948af5b")
+    st.add_item("varnum", title="Check the dumpsters against the scope and pay them today", owner="manjunath",
+                detail="The reply to Duwayne is d-aa3948af5b.")
+    assert [c["type"] for c in md.cards("manjunath", today=NOW)] == ["todo"]
+    assert [(c["draft_id"], c["for_names"]) for c in md.cards("rakesh", today=NOW)] == [("d-aa3948af5b", ["Rakesh Sir"])]
+
+
 def test_rakesh_sir_sees_every_written_reply_and_the_others_only_their_own():
     m, st = _store()
     md = _day(st)
