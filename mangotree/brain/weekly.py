@@ -57,7 +57,8 @@ WRITE
 * where — at most two short sentences, at most 40 words: where the job stands and what happened
   this week.
 * finish — the completion date on record ("31 Dec") or "No date"; finish_note at most 6 words
-  (whose date it is, or why it is in doubt).
+  (whose date it is, or why it is in doubt). When the contractor has logged the work complete,
+  finish is "Done 20 Nov" (the day of that log) and finish_note what is left ("walkthrough 2 Dec").
 * figures — exactly two figures that matter most for THIS property this week, each a label of at
   most 3 words and a value of at most 6 words (for example "Drawn vs done" / "43% vs 30–35%",
   "Waiting on us" / "$2,835 bill to approve", "Permit" / "Not confirmed"). Take every number from
@@ -73,11 +74,15 @@ WRITE
   never decides whether a bill is paid — never give Rakesh Sir a bill to approve, hold or pay.
   A bill in review belongs to Manjunath Sir ("Approve or query Repair-7, $2,835").
 * phase — where the job visibly stands.
-* line_work — for the proposal lines given (by key), how far the work on each has gone as the
-  logs, photos and records show it, in steps of 10 (0 to 100). List only lines with some work
-  (anything left out counts as 0). Do not credit a line for being billed: credit only work a
-  log, photo or record shows. A line you cannot judge is left out. work_basis: at most 20
-  words on what the figure rests on.
+* line_work — EVERY proposal line given (by key), each with how far its work has gone over the
+  WHOLE job to date (not this week only), in steps of 10 (0 to 100), read from all the
+  contractor's logs, the photo reading and the records. A log saying the work is complete ("All
+  exterior and interior work completed", "change order items completed") makes the lines it
+  covers 100, unless a later record shows that line unfinished — then say so in work_basis. A
+  line no record speaks to (disposal, labour) follows the job: 100 when all work is logged
+  complete, otherwise the share of the job that is done. Do not credit a line for being billed:
+  credit only work a log, photo or record shows. work_basis: at most 20 words on what the figure
+  rests on.
 * asks — what RKB needs to ask this week, split by who answers:
   - Wes (ROI Blocks, runs the job): the site, the schedule, scope, permits and inspections, the
     contractor, insurance.
@@ -198,6 +203,11 @@ class Weekly:
         if not logs:
             last = self.bt.logs.find_one({"property_id": pid}, {"date": 1, "title": 1}, sort=[("date", -1)])
             out.append(f"(none; the last log was {_d(last.get('date')) if last else 'never'})")
+        # Work done is the whole job to date, so the earlier logs are given too (a job's logs are short).
+        earlier = list(self.bt.logs.find({"property_id": pid, "date": {"$lt": start}}, {"date": 1, "title": 1, "notes": 1, "by": 1})
+                       .sort("date", -1).limit(60))
+        out += ["", f"THE CONTRACTOR'S EARLIER LOGS, THE WHOLE JOB BEFORE THIS WEEK ({len(earlier)}, newest first):"]
+        out += [f"- {l['date']:%d %b %Y} · “{l.get('title') or ''}” · {(l.get('notes') or '(photos only)')[:400]}" for l in earlier] or ["(none)"]
         if reading:
             out += ["", f"THE LATEST READING OF THE SITE PHOTOS ({_d(reading.get('at'))}; a reading of the contractor's photos, not an inspection):",
                     f"Phase: {reading.get('phase')}", f"Overall: {reading.get('overall')}; pace: {reading.get('pace')} ({reading.get('pace_reason') or ''}); "
@@ -264,7 +274,12 @@ class Weekly:
             return None
         d = r["data"]
         keys = {l["key"] for l in lines}
-        work = self.work_figure(lines, {w["key"]: int(w["percent"]) for w in d.get("line_work") or [] if w.get("key") in keys})
+        judged = {w["key"]: int(w["percent"]) for w in d.get("line_work") or [] if w.get("key") in keys}
+        work = self.work_figure(lines, judged)
+        if work:       # line by line, so the figure can be checked: a person's entry, else the model's, else none given
+            work["by_line"] = [{"title": l.get("title") or "","price": round(l["price"], 2),
+                                "percent": l["work_done"] if l.get("work_done") is not None else judged.get(l["key"]),
+                                "by": "entered" if l.get("work_done") is not None else ("model" if l["key"] in judged else "none")} for l in lines]
         items = {i.get("id"): i for i in (self.store.get_file(pid) or {}).get("open_items") or []}
         who = []
         for w in (d.get("who") or [])[:5]:

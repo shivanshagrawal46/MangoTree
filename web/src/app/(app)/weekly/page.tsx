@@ -37,6 +37,9 @@ const PHASES = [["demolition", "Demo"], ["framing", "Framing"], ["rough_in", "Ro
 
 /** A calendar day, as stored (midnight or midday UTC): "24 Nov". */
 const day = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short" }) : "");
+/** The day the update was written, in Eastern time: "1 Dec", or "Tuesday 1 Dec 2026" in full. */
+const updated = (iso?: string | null, full = false) => (iso ? new Date(iso).toLocaleDateString("en-GB", { timeZone: "America/New_York", day: "numeric", month: "short",
+  ...(full ? { weekday: "long", year: "numeric" } as const : {}) }).replace(",", "") : "");
 const short = (name: string) => name.replace(/^\d+\s+/, "").replace(/^(North|South|East|West|N|S|E|W)\s+/i, "").split(" ")[0];
 
 export default function WeeklyPage() {
@@ -66,7 +69,7 @@ export default function WeeklyPage() {
 
   return (
     <>
-      <PageHead icon={<IconHammer size={16} stroke={1.6} />} crumbs={[{ label: "Weekly update" }]}>
+      <PageHead icon={<IconHammer size={16} stroke={1.6} />} crumbs={[{ label: d?.written_at ? `Weekly update · ${updated(d.written_at)}` : "Weekly update" }]}>
         <div className="flex items-center gap-0.5 overflow-x-auto min-w-0" style={{ scrollbarWidth: "none" }}>
           {d?.properties.map((p) => (
             <button key={p.property_id} type="button" onClick={() => go(p.property_id)}
@@ -87,8 +90,11 @@ export default function WeeklyPage() {
           : !d.properties.length ? <div className="p-10 text-center text-muted">No weekly update has been written yet. It is written every Monday at 7 am ET.</div>
           : (
             <>
-              <div className="max-w-[1180px] mx-auto px-4 sm:px-8 pt-5 text-[12px] text-muted">
-                Construction · {day(d.week)} – {day(d.week_end)} · {d.properties.length} properties · written {d.written_at ? new Date(d.written_at).toLocaleString("en-US", { timeZone: "America/New_York", weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) + " ET" : ""}
+              <div className="max-w-[1180px] mx-auto px-4 sm:px-8 pt-6">
+                <h1 className="text-[20px] font-semibold text-fg">Update of {updated(d.written_at, true)}</h1>
+                <div className="mt-1 text-[12px] text-muted">
+                  Construction · the week {day(d.week)} – {day(d.week_end)} · {d.properties.length} properties · written {d.written_at ? new Date(d.written_at).toLocaleTimeString("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" }) + " ET" : ""}
+                </div>
               </div>
               {d.properties.map((p, i) => <Sheet key={p.property_id} p={p} n={i + 1} of={d.properties.length} week={d.week || ""} />)}
             </>
