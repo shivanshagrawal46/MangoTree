@@ -842,6 +842,22 @@ class Scheduler:
                 logger.exception("the morning emails failed")
                 self._record("my_day", False, str(exc)[:400])
                 self._release_daily("my_day", False)
+        # Weekly update (2026-12-01): Monday from 7 am US Eastern, after the 6 am reading, one page
+        # per construction property for the seven days to Sunday. Once a week.
+        local = self._now_local()
+        if self.intake_enabled and local.weekday() == 0 and 7 <= local.hour < 12 and self._claim_daily("weekly_update"):
+            try:
+                from mangotree.brain.weekly import Weekly
+                out = Weekly(self.mongo).write_all()
+                # A property that failed is left (its page says it was not written); the run is not repeated for it.
+                self._record("weekly_update", bool(out.get("written")), out)
+                self._release_daily("weekly_update", bool(out.get("written")))
+                from mangotree.api import swr
+                swr.clear()
+            except Exception as exc:
+                logger.exception("the weekly update failed")
+                self._record("weekly_update", False, str(exc)[:400])
+                self._release_daily("weekly_update", False)
         # A person's question outranks everything below. Heavy passes wait for
         # the next tick (60s) until no answer is in flight.
         try:

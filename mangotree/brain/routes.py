@@ -450,6 +450,47 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
         job = jobs.start("site_work", {"property_id": pid, "by": user["user_id"]}, lambda job: data.clean(sitework.analyse(pid) or {"none": True}))
         return {"job_id": job.job_id}
 
+    # ------------------------------------------------ the weekly update (2026-12-01)
+    from .weekly import Weekly
+    weekly = Weekly(mongo, store)
+    try:
+        weekly.ensure_indexes()
+    except Exception:
+        logger.exception("weekly_updates indexes")
+
+    def _week(s: Optional[str]) -> Optional[datetime]:
+        if not s:
+            return None
+        try:
+            return datetime.strptime(s[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        except ValueError:
+            raise HTTPException(400, "week must be YYYY-MM-DD")
+
+    @app.get("/brain/weekly")
+    def brain_weekly(week: Optional[str] = None, user=CurrentUser):
+        out = weekly.page(_week(week))
+        out["can_write"] = user.get("role") == "ceo"
+        out["writing"] = bool(jobs.active_of_kind("weekly"))
+        return data.clean(out)
+
+    @app.post("/brain/weekly/write")
+    def brain_weekly_write(user=CurrentUser):
+        if user.get("role") != "ceo":
+            raise HTTPException(403, "only Rakesh Sir can write the weekly update")
+        if jobs.active_of_kind("weekly"):
+            raise HTTPException(409, "the weekly update is already being written")
+        job = jobs.start("weekly", {"by": user["user_id"]}, lambda job: data.clean(weekly.write_all(emit=job.emit)))
+        return {"job_id": job.job_id}
+
+    @app.post("/brain/weekly/{week}/{pid}/ask/{to}")
+    def brain_weekly_ask(week: str, pid: str, to: str, user=CurrentUser):
+        try:
+            draft_id = weekly.ask_draft(_week(week), _file_id(pid), to, user)
+        except KeyError:
+            raise HTTPException(404, "no such email in that week's update")
+        swr.clear()
+        return {"draft_id": draft_id}
+
     @app.get("/brain/site/photo/{file_id}")
     def brain_site_photo(file_id: int, user=CurrentUser):
         url = bt.photo_url(file_id)

@@ -1689,3 +1689,50 @@ def test_send_answers_at_once_and_outlook_sends_behind(monkeypatch):
     except ValueError as exc:
         assert "being sent" in str(exc)
     gate.set(); assert done.wait(5) and delivered == ["d1"]
+
+
+def test_weekly_work_done_is_the_proposal_weighted_by_price_and_a_persons_figure_wins():
+    from mangotree.brain.weekly import Weekly, week_start
+    lines = [{"key": "e1", "price": 1000.0}, {"key": "e2", "price": 3000.0, "work_done": 50}, {"key": "e3", "price": 6000.0}]
+    w = Weekly.work_figure(lines, {"e1": 100, "e2": 100, "e3": 20, "zz": 100})
+    # e1 100% of 1000 + e2 50% (entered, beats the model's 100) of 3000 + e3 20% of 6000 = 1000 + 1500 + 1200 of 10000
+    assert w == {"percent": 37, "lines": 3, "entered": 1, "budget": 10000.0}
+    assert Weekly.work_figure([], {}) is None
+    # Written on Monday 30 Nov 2026 (morning, ET): the seven days 23 to 29 Nov.
+    assert week_start(datetime(2026, 11, 30, 13, tzinfo=timezone.utc)) == datetime(2026, 11, 23, tzinfo=timezone.utc)
+
+
+def test_weekly_never_gives_rakesh_sir_a_bill_and_the_email_becomes_a_draft_only_when_opened(monkeypatch):
+    import mongomock
+    from types import SimpleNamespace
+    from mangotree.brain import weekly as wk
+    db = mongomock.MongoClient().db
+    made = []
+    w = wk.Weekly.__new__(wk.Weekly)
+    w.mongo, w.coll = SimpleNamespace(db=db), db.weekly_updates
+    w.store = SimpleNamespace(get_file=lambda pid: {"open_items": [{"id": "i1", "status": "open"}]},
+                              create_draft=lambda doc: made.append(doc) or {**doc, "draft_id": f"d{len(made)}"},
+                              get_draft=lambda i: {"draft_id": i} if i.startswith("d") else None)
+    w.bt = SimpleNamespace(logs=db.bt_logs, photos=db.bt_photos, _day=lambda d: d, latest_photos=lambda pid, limit=3: [])
+    monkeypatch.setattr(wk.Weekly, "_lines", lambda self, pid: [{"key": "e1", "price": 100.0}])
+    monkeypatch.setattr(wk.Weekly, "_record", lambda self, *a: "records")
+    monkeypatch.setattr("mangotree.brain.sitework.SiteWork.__init__", lambda self, *a, **k: None)
+    monkeypatch.setattr("mangotree.brain.sitework.SiteWork.latest", lambda self, pid: None)
+    monkeypatch.setattr(wk, "name_of", lambda pid: "1631 North Durham St")
+    ask = {"questions": ["What holds up the walls?"], "subject": "Durham: site questions", "body": "Hello Wes,\n\n1. What holds up the walls?"}
+    monkeypatch.setattr(wk, "structured", lambda **k: {"usage": {}, "data": {
+        "status": "behind", "where": "Framed.", "finish": "31 Dec", "finish_note": "at risk", "figures": [], "attention": [], "phase": "framing",
+        "who": [{"person": "rakesh", "other_name": "", "what": "Approve the $2,835 dig-out bill", "mark": "none", "item_id": "nope"},
+                {"person": "jp", "other_name": "", "what": "Pay Tutt's bill", "mark": "late", "item_id": "i1"}],
+        "line_work": [{"key": "e1", "percent": 40}], "work_basis": "logs", "asks": {"wes": ask, "kelly": {"questions": [], "subject": "", "body": ""}}}})
+    monkeypatch.setattr(wk, "cost_of", lambda u: 0.0)
+    start = datetime(2026, 11, 23, tzinfo=timezone.utc)
+    doc = w.write("durham_st", start=start)
+    assert [x["person"] for x in doc["who"]] == ["manjunath", "jp"] and doc["who"][0]["item_id"] == "" and doc["who"][1]["item_id"] == "i1"
+    assert doc["work"]["percent"] == 40 and list(doc["asks"]) == ["wes"] and not made
+    assert doc["asks"]["wes"]["body"].endswith("516-603-9776")
+    d1 = w.ask_draft(start, "durham_st", "wes", {"user_id": "rakesh"})
+    assert d1 == w.ask_draft(start, "durham_st", "wes", {"user_id": "rakesh"}) and len(made) == 1     # pressed twice, one draft
+    assert made[0]["to"] == [{"name": "Wes Stone", "email": "wes@roiblocks.com"}] and made[0]["origin"] == "weekly" and made[0]["sender"] == "rakesh"
+    doc = w.write("durham_st", start=start)                                                          # written again: the draft is kept
+    assert doc["asks"]["wes"]["draft_id"] == d1

@@ -28,7 +28,7 @@ import type { PropertySummary } from "@/lib/types";
 /* Every place in the menu has its own colour on its icon (2026-11-26), so the eye finds it without reading.
    The colours are Twenty's own (the --t-color-* of its theme), the ones its menu uses. */
 const TINT: Record<string, string> = {
-  "/": "var(--t-color-blue)", "/replies": "var(--t-color-red)", "/team": "var(--t-color-purple)", "/bills": "var(--t-color-green)", "/chase": "var(--t-color-orange)",
+  "/": "var(--t-color-blue)", "/replies": "var(--t-color-red)", "/team": "var(--t-color-purple)", "/bills": "var(--t-color-green)", "/weekly": "var(--t-color-amber)", "/chase": "var(--t-color-orange)",
   "/calls": "var(--t-color-turquoise)", "/brokers": "var(--t-color-pink)", "/ask": "var(--t-color-iris)", "/arv": "var(--t-color-cyan)", "/underwriting": "var(--t-color-violet)",
   "/sold": "var(--t-color-bronze)", construction: "var(--t-color-orange)", market: "var(--t-color-green)", nonperforming: "var(--t-color-red)",
 };
@@ -42,6 +42,7 @@ const NAV = [
   { href: "/replies", label: "To reply", icon: Reply },
   { href: "/team", label: "Team", icon: Users },
   { href: "/bills", label: "Bills", icon: Receipt },
+  { href: "/weekly", label: "Weekly update", icon: HardHat },
   { href: "/calls", label: "Calls", icon: Phone },
   { href: "/brokers", label: "Brokers", icon: Handshake },
   { href: "/ask", label: "Ask", icon: MessageSquare },
@@ -62,6 +63,7 @@ const TEAM_NAV = [
   { href: "/", label: "Today", icon: LayoutGrid },
   { href: "/replies", label: "To reply", icon: Reply },
   { href: "/bills", label: "Bills", icon: Receipt },
+  { href: "/weekly", label: "Weekly update", icon: HardHat },
   { href: "/calls", label: "Calls", icon: Phone },
   { href: "/ask", label: "Ask", icon: MessageSquare },
 ];
