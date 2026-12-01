@@ -355,7 +355,7 @@ class Weekly:
             return a["draft_id"]
         d = self.store.create_draft({
             "to": [ASK_TO[to]], "cc": list(ASK_CC), "subject": a["subject"], "body": a["body"],
-            "note": f"From the weekly update of {_d(week)}: the questions for {ASK_TO[to]['name'].split()[0]}.",
+            "note": f"From the weekly update of the week {_d(week)} – {_d(week + timedelta(days=DAYS - 1))}: the questions for {ASK_TO[to]['name'].split()[0]}.",
             "property_ids": [pid], "reply_to_sha": None, "sender": "rakesh", "origin": "weekly", "created_by": user.get("user_id"),
             "why": "weekly update"})
         self.coll.update_one({"week": week, "property_id": pid}, {"$set": {f"asks.{to}.draft_id": d["draft_id"]}})

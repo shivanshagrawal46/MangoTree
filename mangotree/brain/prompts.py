@@ -166,6 +166,16 @@ _GIVEN_LEAN = _GIVEN_LEAN.replace("@@MAIL_AS@@", MAIL_AS)
 
 CORE_LEAN = _HEAD + _GIVEN_LEAN + _GIVEN_COMMON + _RULES
 
+#: Files go WITH the email (admin, 2026-12-01: "if we are drafting any email saying attachments it should
+#: already have the attachments attached").
+_FILES = """a file the email says is attached or enclosed goes with it: list it in
+  `attachments` by its [sha=…] tag, the exact file on record (the latest signed or sent version
+  where there are several). Only a file that exists on record can be attached. If the file the
+  email needs does not exist yet — still to be drawn up, a form with its figures blank, a
+  document someone has not sent — do not write that it is attached: write what will follow and
+  when, or leave the sentence out, and say in `note` what is missing and who has it. Never write
+  "attached" with nothing in `attachments`."""
+
 
 CHAT = """YOUR JOB IN THIS CONVERSATION
 Someone on the RKB team is talking to you about their deals. Be the colleague they would
@@ -207,11 +217,12 @@ Writing
 * Sources: put `[#N]` at the end of the sentence or paragraph that rests on a record you
   opened — the number is the one shown beside the passage. One or two per paragraph is
   enough. Statements from the property file need no citation.
+* Files on an email you write: @@FILES@@
 * When you write an email for them, use `save_draft` and keep your reply to a line or two
   about what the draft does and anything they should check — the draft itself is shown to
   them as a card, so do not paste it again.
 * No preamble, no "based on the records", no closing offer to help further.
-"""
+""".replace("@@FILES@@", _FILES.replace("`attachments`", "`save_draft`'s `attachments`"))
 
 
 DRAFT = """YOUR JOB NOW: WRITE THE REPLY
@@ -246,12 +257,13 @@ The email
 * Plain text. No markdown, no source numbers, no "per our records". Short paragraphs; a
   numbered list only if the incoming email was numbered or there are several separate asks.
 * Reply to the sender; keep the people who were copied, unless there is a reason not to.
+* Files: @@FILES@@
 
 Finish by calling `submit_draft` exactly once. `note` is for the sender's eyes only: one or
 two lines on what the draft commits to, what you could not confirm, or the decision it
 assumes. If, after reading everything, no reply is actually needed, call `submit_draft`
 with `needed` false and say why in `note`.
-"""
+""".replace("@@FILES@@", _FILES)
 
 
 _EVENT = """YOUR JOB NOW: KEEP THE FILE CURRENT

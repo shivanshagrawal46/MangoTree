@@ -131,7 +131,7 @@ function DraftLine({ d, onOpen }: { d: Draft; onOpen: () => void }) {
         <div className="text-[11.5px] text-muted mt-0.5">From {d.in_reply_to?.from_name || "—"}{d.in_reply_to?.date ? ` · ${fmtDate(d.in_reply_to.date, "d MMM")}` : ""}</div>
         <div className="mt-1 flex flex-wrap gap-1">
           {d.stale?.why && <Badge tone="critical">Partly answered — rewrite</Badge>}
-          {!d.stale?.why && !d.verification && <Badge tone="high">Not yet checked</Badge>}
+          {!d.stale?.why && !d.verification && d.origin !== "weekly" && <Badge tone="high">Not yet checked</Badge>}
           {!d.stale?.why && (d.verification?.open?.length || 0) > 0 && <Badge tone="high">{d.verification!.open.length} to check</Badge>}
           {!d.stale?.why && d.verification?.ran && !d.verification.open.length && <Badge tone="good">Ready to send</Badge>}
         </div>

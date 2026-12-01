@@ -457,18 +457,22 @@ class _Resp:
         return self._body
 
 
-def _outlook_writer(monkeypatch, *, original_found=True):
+def _outlook_writer(monkeypatch, *, original_found=True, files=None):
     from types import SimpleNamespace
     from mangotree.brain.drafts import DraftWriter
     calls = []
+    on_email = []                 # the files the email in Outlook carries
 
     class Sess:
         def get(self, url, **k):
             calls.append(("GET", url))
+            if url.split("?")[0].endswith("/attachments"):
+                return _Resp(200, {"value": [{"id": str(i), "isInline": False} for i, _ in enumerate(on_email)]})
             return _Resp(200 if original_found else 404, {"id": "orig", "value": []})
 
-        def post(self, url, **k):
-            calls.append(("POST", url))
+        def post(self, url, json=None, **k):
+            calls.append(("POST", url, json))
+            on_email.extend(((json or {}).get("message") or {}).get("attachments") or [])
             return _Resp(201, {"id": "new1", "body": {"content": "<html><body dir=\"ltr\"><div>QUOTED ORIGINAL</div></body></html>"},
                                "toRecipients": [{"emailAddress": {"address": "wes@roiblocks.com"}}],
                                "ccRecipients": [{"emailAddress": {"address": "kelly@roiblocks.com"}}, {"emailAddress": {"address": "jp@mtreh.com"}}]})
@@ -499,13 +503,15 @@ def _outlook_writer(monkeypatch, *, original_found=True):
 
     monkeypatch.setattr("mangotree.mail.outbox.Outbox", FakeOutbox)
     draft = {"draft_id": "d1", "reply_to_sha": "sha1", "subject": "RE: 1631 N Durham", "body": "Wes,\n\nThe ALTA confirms it.",
-             "to": [{"email": "wes@roiblocks.com", "name": "Wes Stone"}], "cc": [{"email": "Manjunath@mtreh.com"}, {"email": "rakesh@mtreh.com"}]}
+             "to": [{"email": "wes@roiblocks.com", "name": "Wes Stone"}], "cc": [{"email": "Manjunath@mtreh.com"}, {"email": "rakesh@mtreh.com"}],
+             "attachments": [{"sha256": s, "name": n, "content_type": "application/pdf"} for s, n, _ in files or []]}
     updates = {}
     import mongomock
     db = mongomock.MongoClient().db
     db.occurrences.insert_one({"artifact_sha": "sha1", "provider": "gmail"})
     w = DraftWriter.__new__(DraftWriter)
-    w.mongo = SimpleNamespace(artifacts=db.artifacts, occurrences=db.occurrences)
+    stored = {s: b for s, _, b in files or []}
+    w.mongo = SimpleNamespace(artifacts=db.artifacts, occurrences=db.occurrences, get_original=stored.get)
     w.records = SimpleNamespace(provider_message_id=lambda sha: "orig" if original_found else None)
     w.store = SimpleNamespace(get_draft=lambda i: dict(draft), update_draft=lambda i, f: updates.update(f))
     return w, calls, saved_new, updates
@@ -532,6 +538,47 @@ def test_when_the_original_is_not_in_outlook_it_says_so_instead_of_pretending(mo
     assert info["as_reply"] is False and len(saved_new) == 1 and "Gmail" in info["why_not"]
     assert saved_new[0]["bcc"] == [("Jaspreet Pahwa", "jp@mtreh.com")]
     assert not any(c[0] == "POST" for c in calls)
+
+
+def test_the_files_of_a_reply_go_in_the_one_request_that_makes_it_and_are_counted_back(monkeypatch):
+    """2026-12-01: a reply that says a file is attached carries it, like a Gmail draft."""
+    import pytest
+    w, calls, _, _ = _outlook_writer(monkeypatch, files=[("a" * 64, "Exhibit A.pdf", b"%PDF-1 exhibit"), ("b" * 64, "Agreement.docx", b"PK docx")])
+    info = w.to_outlook("d1")
+    made = next(c for c in calls if c[0] == "POST" and c[1].endswith("/createReplyAll"))
+    assert [a["name"] for a in made[2]["message"]["attachments"]] == ["Exhibit A.pdf", "Agreement.docx"]   # in the request that makes the reply
+    assert not any(c[0] == "POST" and c[1].endswith("/attachments") for c in calls)
+    assert info["files"] == 2 and info["files_in_outlook"] == 2
+    w2, *_ = _outlook_writer(monkeypatch, files=[("c" * 64, "x.pdf", None)])
+    with pytest.raises(RuntimeError, match="could not be read"):          # a file that cannot be read stops it: never sent without it
+        w2.to_outlook("d1")
+
+
+def test_a_reply_saying_attached_with_nothing_attached_is_flagged():
+    from mangotree.brain import attach
+    body = "Sharon,\n\nExhibit A, with the balance, is attached. Please sign it.\n\nThank you,\n\nRakesh Bhargava"
+    assert attach.missing_file({"body": body, "attachments": []})
+    assert not attach.missing_file({"body": body, "attachments": [{"sha256": "a" * 64, "name": "Exhibit A.pdf"}]})
+    assert not attach.missing_file({"body": "Wes,\n\nThe ALTA confirms it.\n\nThank you,\n\nRakesh", "attachments": []})
+    assert attach.says_attached("Please find enclosed the agreement.")
+    # A large file goes after the request; small ones inside it, in their order.
+    small, big = ("s.pdf", b"x" * 10, "application/pdf"), ("big.pdf", b"x" * (attach.INLINE_LIMIT + 1), "application/pdf")
+    inline, later = attach.split([big, small])
+    assert inline == [small] and later == [big]
+
+
+def test_a_writer_can_attach_only_files_on_record():
+    import mongomock
+    from types import SimpleNamespace
+    from mangotree.brain import attach
+    db = mongomock.MongoClient().db
+    db.artifacts.insert_many([{"sha256": "a" * 64, "filename": "1512_Varnum_Second_Modification.docx", "source_type": "attachment", "raw_size": 12581},
+                              {"sha256": "e" * 64, "subject": "an email", "source_type": "email"}])
+    m = SimpleNamespace(artifacts=db.artifacts)
+    resolve = lambda ref: next((d["sha256"] for d in db.artifacts.find() if d["sha256"].startswith(ref)), None)
+    got, bad = attach.from_refs(m, resolve, ["[sha=aaaaaaaaaaaa]", "eeeeeeeeeeee", "zzz", "aaaaaaaaaaaa"])
+    assert [g["name"] for g in got] == ["1512_Varnum_Second_Modification.docx"] and got[0]["by"] == "writer"
+    assert bad == ["eeeeeeeeeeee", "zzz"]                                    # an email is not a file to attach; an unknown tag is reported
 
 
 def test_hold_back_bills_are_never_bills_to_process():
@@ -1736,3 +1783,8 @@ def test_weekly_never_gives_rakesh_sir_a_bill_and_the_email_becomes_a_draft_only
     assert made[0]["to"] == [{"name": "Wes Stone", "email": "wes@roiblocks.com"}] and made[0]["origin"] == "weekly" and made[0]["sender"] == "rakesh"
     doc = w.write("durham_st", start=start)                                                          # written again: the draft is kept
     assert doc["asks"]["wes"]["draft_id"] == d1
+    # Manjunath Sir may review and send the weekly questions himself (2026-12-01); every other reply stays Rakesh Sir's to send.
+    from mangotree.brain.myday import holders, weekly_sendable
+    assert weekly_sendable(made[0]) and holders(made[0]) == ["rakesh", "manjunath"]
+    other = {"draft_id": "d-x", "sender": "rakesh", "origin": "reply"}
+    assert not weekly_sendable(other) and holders(other) == ["rakesh"]

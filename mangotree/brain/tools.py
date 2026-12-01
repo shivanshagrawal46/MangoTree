@@ -381,14 +381,25 @@ class Toolkit:
         return out
 
     def save_draft(self, *, to: List[str], subject: str, body: str, cc: List[str] = None, draft_id: str = None,
-                   property_id: str = None, reply_to: str = None, note: str = "") -> Tuple[str, str]:
+                   property_id: str = None, reply_to: str = None, note: str = "", attachments: List[str] = None) -> Tuple[str, str]:
+        from . import attach
         pid, err = self._target(property_id)
         if err and not draft_id:
             return err, "Draft not saved"
         fields = {"to": self._people(to), "cc": self._people(cc or []), "subject": str(subject or "").strip()[:300],
                   "body": str(body or "").strip(), "note": str(note or "").strip()[:600]}
+        # The files that go with it (2026-12-01). A revision keeps the files a person added on the page.
+        files, bad = attach.from_refs(self.mongo, self.box._resolve_sha, attachments or [])
+        existing = self.store.get_draft(draft_id) if draft_id else None
+        if existing:
+            files = attach.merged(files, [a for a in existing.get("attachments") or [] if a.get("by") != "writer"])
+        fields["attachments"] = files
+        warn = ""
+        if bad:
+            warn += f" These are not files on record and were NOT attached: {', '.join(bad)}."
+        if attach.missing_file(fields):
+            warn += " The email says a file is attached but nothing is attached: attach it by its [sha=…] tag, or change the words."
         if draft_id:
-            existing = self.store.get_draft(draft_id)
             if not existing:
                 return f"No draft with id {draft_id}.", "Draft not saved"
             d = self.store.update_draft(draft_id, {**fields, "status": "ready", "edited": True})
@@ -396,7 +407,7 @@ class Toolkit:
             if self.learning and self.user_text:
                 Lessons(self.mongo, self.store).learn_async(draft=existing, final_text=fields["body"], before=existing.get("body") or "",
                                                             source="chat_instruction", instruction=self.user_text)
-            return f"Draft {draft_id} updated.", f"Revised the draft “{d.get('subject')}”"
+            return f"Draft {draft_id} updated.{warn}", f"Revised the draft “{d.get('subject')}”"
         reply_sha = self.box._resolve_sha(reply_to) if reply_to else None
         art = self.mongo.artifacts.find_one({"sha256": reply_sha}, {"thread_key": 1}) if reply_sha else None
         d = self.store.create_draft({**fields, "property_ids": [pid] if pid else [], "reply_to_sha": reply_sha,
@@ -404,7 +415,7 @@ class Toolkit:
                                      "origin": "chat", "thread_id": self.thread_id, "created_by": self.user.get("user_id")})
         self.actions.append({"type": "draft", "draft_id": d["draft_id"]})
         missing = [t["name"] for t in fields["to"] if not t.get("email")]
-        warn = f" No email address on file for: {', '.join(missing)} — tell the user." if missing else ""
+        warn += f" No email address on file for: {', '.join(missing)} — tell the user." if missing else ""
         return f"Draft saved as {d['draft_id']}. It is shown to the user as a card; do not paste it again.{warn}", f"Wrote the draft “{fields['subject']}”"
 
     def add_todo(self, *, title: str, owner: str = "rakesh", due: str = None, detail: str = "", kind: str = "action",
@@ -497,6 +508,7 @@ class Toolkit:
                                        "subject": _S("subject line"), "body": _S("the complete email as plain text, greeting to sign-off"),
                                        "reply_to": _S("#N or sha tag of the email being answered, if any"),
                                        "draft_id": _S("only when revising an existing draft"), "note": _S("one line for the user: what to check before sending"),
+                                       "attachments": _A("files that go with the email, each by its [sha=…] tag (12 hex); every file the email says is attached"),
                                        **pid_prop}, ["to", "subject", "body"])},
                 {"name": "add_todo", "description": "Add an open item to the property file.",
                  "input_schema": _obj({"title": _S("one line, starting with a verb"), "owner": _S("rakesh | jp | manjunath | wes | kelly | other"),

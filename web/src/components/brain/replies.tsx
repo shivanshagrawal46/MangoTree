@@ -26,6 +26,8 @@ export function replyState(d: Draft): State {
   if (d.stale?.kind === "record") return { label: "Out of date — rewrite", cls: "bg-critical-soft text-critical", tone: "red", rank: 0 };
   if (d.stale?.kind === "not_needed") return { label: "Looks already answered", cls: "bg-high-soft text-high", tone: "amber", rank: 0 };
   if (d.stale?.why) return { label: "Partly answered — rewrite", cls: "bg-critical-soft text-critical", tone: "red", rank: 0 };
+  // The weekly update's questions to Wes and Kelly are written from the update itself: there is no email to check them against.
+  if (d.origin === "weekly" && !d.verification?.ran) return { label: "Weekly questions", cls: "bg-accent-soft text-accent", tone: "green", rank: 2 };
   if (!d.verification?.ran) return { label: "Not yet checked", cls: "bg-high-soft text-high", tone: "amber", rank: 1 };
   const n = d.verification.open?.length || 0;
   if (n > 0) return { label: `${n} point${n === 1 ? "" : "s"} to check`, cls: "bg-high-soft text-high", tone: "amber", rank: 1 };

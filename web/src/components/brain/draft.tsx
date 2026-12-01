@@ -14,7 +14,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Check, Copy, ExternalLink, Mail, MailOpen, RefreshCw, Send, Users, X } from "lucide-react";
+import { Check, Copy, ExternalLink, Mail, MailOpen, Paperclip, RefreshCw, Send, Upload, Users, X } from "lucide-react";
 import { api, subscribeJob } from "@/lib/api";
 import { Badge, Button, Dialog, DialogContent, Input } from "@/components/ui";
 import { useEvidence } from "@/components/evidence";
@@ -180,15 +180,19 @@ export function DraftCard({ draft, compact, onChange, showProperty = true, roomy
   };
 
   const done = d.status !== "ready";
+  // The words on the screen say "attached" and nothing is attached.
+  const missing = saysAttached(body) && !(d.attachments || []).length;
   const names = (d.properties || []).map((p) => p.name).join(" · ");
   // Whom the reply is for (2026-11-30): "For Manjunath Sir", "For Rakesh Sir".
   const forNames = d.for_names?.length ? d.for_names : [OWNER_LABEL[d.sender || "rakesh"] || d.sender || "Rakesh Sir"];
   // Manjunath Sir's login has no Send, Send to team or Put in Outlook: he copies the reply and sends it
   // from his own mailbox, then presses "I sent it" (2026-11-30). The server refuses the same.
-  const copyOnly = user?.role === "operations";
+  // The one exception: the weekly update's questions to Wes and Kelly, which he may review and send himself (2026-12-01).
+  const weeklyByManju = user?.role === "operations" && d.origin === "weekly";
+  const copyOnly = user?.role === "operations" && !weeklyByManju;
   // Why Send is switched off on this reply, in words (the server refuses for the same reasons). Rakesh Sir can
   // send ANY written reply — one for Manjunath Sir, one out of date (the Send dialog warns) — 2026-11-30.
-  const noSend = user?.role !== "ceo" ? "Only Rakesh Sir can send from his mailbox"
+  const noSend = user?.role !== "ceo" && !weeklyByManju ? "Only Rakesh Sir can send from his mailbox"
     : !(d.to || []).some((t) => t.email) ? "Nobody is in To" : "";
   return (
     <div className="rounded-lg border border-line bg-elev overflow-hidden">
@@ -239,7 +243,7 @@ export function DraftCard({ draft, compact, onChange, showProperty = true, roomy
             </div>
           )}
           {!done && d.verification && <Checked v={d.verification} figures={d.checks?.not_found} />}
-          {!done && !d.verification && d.origin !== "chat" && (
+          {!done && !d.verification && d.origin !== "chat" && d.origin !== "weekly" && (
             <div className="mb-2.5 rounded-xl bg-high-soft/70 border border-high/20 px-3 py-2 text-[12.5px] leading-relaxed">
               <span className="font-semibold text-high">Not yet checked. </span>This draft was written before the statement-by-statement check was added. Rewrite it before relying on it.
               {d.reply_to_sha && <button type="button" onClick={rewrite} disabled={busy === "redo"} className="ml-2 underline text-high">{busy === "redo" ? "Rewriting…" : "Rewrite and check now"}</button>}
@@ -257,6 +261,7 @@ export function DraftCard({ draft, compact, onChange, showProperty = true, roomy
           <Input value={subject} onChange={(e) => setSubject(e.target.value)} onBlur={saveIfChanged} readOnly={done} className={cn("mb-2 font-medium text-fg", roomy ? "h-10 text-[15px]" : "text-[13px]")} aria-label="Subject" />
           <textarea ref={area} value={body} onChange={(e) => setBody(e.target.value)} onBlur={saveIfChanged} readOnly={done} spellCheck
             className={cn("w-full rounded-lg border border-line bg-elev px-3.5 py-3 text-fg whitespace-pre-wrap focus:outline-none focus:border-accent resize-none min-h-[120px]", roomy ? "px-4 py-3.5 text-[16px] leading-[1.7]" : "text-[13px] leading-[1.65]")} aria-label="Email text" />
+          <Files d={d} done={done} missing={missing} roomy={roomy} onChange={(next) => { setD(next); onChange?.(next); refresh(); }} />
           {redo && (
             <div className="mt-2 flex gap-2">
               <Input autoFocus value={instruction} onChange={(e) => setInstruction(e.target.value)} placeholder="What should change? e.g. firmer on the insurance, drop the second paragraph"
@@ -270,8 +275,8 @@ export function DraftCard({ draft, compact, onChange, showProperty = true, roomy
                 {!copyOnly && (
                   <>
                     <Button size="sm" variant="primary" onClick={() => setAsk("send")} disabled={!!busy || !!noSend}><Send size={13} /> {busy === "send" ? "Sending…" : "Send"}</Button>
-                    <Button size="sm" onClick={() => setAsk("team")} disabled={!!busy}><Users size={13} /> {busy === "team" ? "Sending…" : "Send to team"}</Button>
-                    <Button size="sm" onClick={toOutlook} disabled={!!busy}><MailOpen size={13} /> {busy === "outlook" ? "Placing…" : d.outlook?.saved_at ? "Update in Outlook Drafts" : "Put in Outlook Drafts"}</Button>
+                    {!weeklyByManju && <Button size="sm" onClick={() => setAsk("team")} disabled={!!busy}><Users size={13} /> {busy === "team" ? "Sending…" : "Send to team"}</Button>}
+                    {!weeklyByManju && <Button size="sm" onClick={toOutlook} disabled={!!busy}><MailOpen size={13} /> {busy === "outlook" ? "Placing…" : d.outlook?.saved_at ? "Update in Outlook Drafts" : "Put in Outlook Drafts"}</Button>}
                   </>
                 )}
                 <Button size="sm" onClick={async () => { if (await copy(`Subject: ${subject}\n\n${body}`)) toast.success("Copied"); }}><Copy size={13} /> Copy</Button>
@@ -284,6 +289,7 @@ export function DraftCard({ draft, compact, onChange, showProperty = true, roomy
             <span className="flex-1" />
             {d.outlook?.web_link && <a href={d.outlook.web_link} target="_blank" rel="noreferrer" className="text-xs text-accent hover:underline flex items-center gap-1"><ExternalLink size={11} /> Open in Outlook</a>}
             {d.outlook?.saved_at && !d.outlook.as_reply && d.outlook.why_not && <span className="basis-full text-[11.5px] text-high">Saved as a new email because {d.outlook.why_not}.</span>}
+            {!done && weeklyByManju && <span className="basis-full text-[12px] text-faint">Send goes from Rakesh Sir&apos;s mailbox as written, with you in copy and JP Sir in Bcc.</span>}
             {!done && copyOnly && <span className="basis-full text-[12px] text-faint">Copy it, send it from your own mailbox with Rakesh Sir in copy and JP Sir in Bcc, then press I sent it.</span>}
             {!done && !copyOnly && noSend && <span className="basis-full text-[12px] text-faint">Send is off here: {noSend.charAt(0).toLowerCase() + noSend.slice(1)}.</span>}
             {d.reply_to_sha && !original && <button type="button" onClick={() => evidence.open({ sha: d.reply_to_sha! })} className="text-xs text-accent hover:underline">See the email it answers</button>}
@@ -300,7 +306,9 @@ export function DraftCard({ draft, compact, onChange, showProperty = true, roomy
             {(d.bcc || []).length > 0 && <><dt className="text-muted">Bcc</dt><dd className="break-words">{people(d.bcc)}</dd></>}
             <dt className="text-muted">Subject</dt><dd className="break-words">{subject || "(no subject)"}</dd>
             <dt className="text-muted">For</dt><dd className="break-words">{forNames.join(", ")}</dd>
+            <dt className="text-muted">Files</dt><dd className="break-words">{(d.attachments || []).length ? (d.attachments || []).map((f) => f.name).join(", ") : <span className="text-muted">none</span>}</dd>
           </dl>
+          {missing && <div className="mt-3 rounded-md border border-critical/30 bg-critical-soft px-3 py-2 text-[12.5px] leading-relaxed"><span className="font-semibold text-critical">Nothing is attached, </span>but the email says a file is. Cancel and attach it, or take those words out.</div>}
           {!forNames.includes("Rakesh Sir") && <div className="mt-3 text-[12.5px] text-fg/80">It is written for {forNames.join(", ")}. It will go from your mailbox: check the sign-off at the end.</div>}
           {d.stale?.why && <div className="mt-3 rounded-md border border-critical/30 bg-critical-soft px-3 py-2 text-[12.5px] leading-relaxed"><span className="font-semibold text-critical">This reply is marked out of date. </span>{d.stale.why}</div>}
           {(d.verification?.open?.length || 0) > 0 && <div className="mt-3 text-[12.5px] text-high">{d.verification!.open.length} point{d.verification!.open.length === 1 ? " is" : "s are"} still marked “check before you rely on this” on this reply.</div>}
@@ -350,6 +358,98 @@ function TeamPick({ already, busy, onCancel, onSend }: { already: string[]; busy
       <div className="flex justify-end gap-2">
         <Button variant="ghost" onClick={onCancel} disabled={busy}>Cancel</Button>
         <Button variant="primary" disabled={busy || picked.length === 0} onClick={() => onSend(all.filter((p) => picked.includes(p.person)), note.trim())}><Users size={13} /> {busy ? "Sending…" : "Send to team"}</Button>
+      </div>
+    </div>
+  );
+}
+
+/* Files that go with the reply (2026-12-01: "if we are drafting any email saying attachments it should already have the
+   attachments attached and we could see, as in the Gmail draft emails"). Each opens the exact file that will be sent. */
+const SAYS_ATTACHED = /\b(attach(ed|ing|ment|ments)?|enclos(ed|ing|ure|ures))\b/i;
+/** Its own words (the sign-off and after left out) say a file is attached. Same rule as the server's. */
+export function saysAttached(body: string) {
+  const cut = body.search(/\n(Thank you|Thanks|Regards|Best regards|Kind regards|Sincerely|Best),?\s*\n/i);
+  return SAYS_ATTACHED.test(cut >= 0 ? body.slice(0, cut) : body);
+}
+function size(n?: number | null) {
+  if (!n) return "";
+  return n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1000))} KB`;
+}
+
+function Files({ d, done, missing, roomy, onChange }: { d: Draft; done: boolean; missing: boolean; roomy?: boolean; onChange: (d: Draft) => void }) {
+  const [busy, setBusy] = React.useState(false);
+  const [pick, setPick] = React.useState(false);
+  const input = React.useRef<HTMLInputElement>(null);
+  const files = d.attachments || [];
+  const run = async (p: Promise<Draft>) => {
+    setBusy(true);
+    try { onChange(await p); } catch (e) { toast.error(errText(e, "Could not change the files")); } finally { setBusy(false); if (input.current) input.current.value = ""; }
+  };
+  const upload = (list: FileList | null) => {
+    if (!list?.length) return;
+    const form = new FormData();
+    Array.from(list).forEach((f) => form.append("files", f));
+    run(api.upload<Draft>(`/brain/drafts/${d.draft_id}/attachments/upload`, form));
+  };
+  if (done && !files.length) return null;
+  return (
+    <div className="mt-2">
+      {missing && !done && (
+        <div className="mb-2 rounded-md border border-critical/30 bg-critical-soft px-3 py-2 text-[12.5px] leading-relaxed">
+          <span className="font-semibold text-critical">Nothing is attached. </span>The email says a file is attached. Attach it below, or take those words out before it goes.
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {files.map((f) => (
+          <span key={f.sha256} className={cn("inline-flex max-w-full items-center gap-2 rounded-md border border-line bg-sunken/50 pl-2.5 pr-1.5", roomy ? "h-9 text-[13.5px]" : "h-8 text-[12.5px]")}>
+            <Paperclip size={13} className="shrink-0 text-muted" />
+            <a href={`/api/brain/drafts/${d.draft_id}/attachments/${f.sha256}`} target="_blank" rel="noreferrer" className="min-w-0 truncate font-medium text-fg hover:text-accent hover:underline" title={`Open ${f.name}`}>{f.name}</a>
+            {f.size ? <span className="shrink-0 text-faint tnum">{size(f.size)}</span> : null}
+            {!done && <button type="button" onClick={() => run(api.del<Draft>(`/brain/drafts/${d.draft_id}/attachments/${f.sha256}`))} disabled={busy} className="grid h-6 w-6 shrink-0 place-items-center rounded text-faint hover:bg-hover hover:text-fg" aria-label={`Remove ${f.name}`} title="Remove"><X size={12} /></button>}
+          </span>
+        ))}
+        {!done && (
+          <>
+            <Button size="sm" variant="ghost" onClick={() => setPick(true)} disabled={busy || !(d.property_ids || []).length}><Paperclip size={13} /> Attach from the file</Button>
+            <Button size="sm" variant="ghost" onClick={() => input.current?.click()} disabled={busy}><Upload size={13} /> {busy ? "Attaching…" : "From computer"}</Button>
+            <input ref={input} type="file" multiple hidden onChange={(e) => upload(e.target.files)} />
+          </>
+        )}
+      </div>
+      <Dialog open={pick} onOpenChange={setPick}>
+        <DialogContent wide title="Attach a file from the property" description="The documents on file for this property, newest first. The exact file is sent.">
+          {pick && <FilePick d={d} onPick={(sha) => { setPick(false); run(api.post<Draft>(`/brain/drafts/${d.draft_id}/attachments`, { sha256: sha })); }} />}
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+type RecordFile = { sha256: string; name: string; date?: string; size?: number; from_email?: boolean };
+function FilePick({ d, onPick }: { d: Draft; onPick: (sha: string) => void }) {
+  const [q, setQ] = React.useState("");
+  const [term, setTerm] = React.useState("");
+  React.useEffect(() => { const t = setTimeout(() => setTerm(q), 250); return () => clearTimeout(t); }, [q]);
+  const list = useQuery({ queryKey: ["brain", "draft-files", d.draft_id, term], placeholderData: (p) => p,
+    queryFn: () => api.get<RecordFile[]>(`/brain/drafts/${d.draft_id}/files?q=${encodeURIComponent(term)}`) });
+  const on = new Set((d.attachments || []).map((a) => a.sha256));
+  return (
+    <div>
+      <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by file name, e.g. Modification" />
+      <div className="mt-3 max-h-[55vh] overflow-y-auto rounded-md border border-line">
+        {list.isLoading && <div className="px-3 py-3 text-[13px] text-muted">Loading…</div>}
+        {list.data && list.data.length === 0 && <div className="px-3 py-3 text-[13px] text-muted">No file with that name on this property.</div>}
+        {(list.data || []).map((f) => (
+          <div key={f.sha256} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-4 border-b border-line px-3 py-2 text-[13px] last:border-0 sm:grid-cols-[minmax(0,1fr)_96px_56px_auto]">
+            <a href={`/api/evidence/original/${f.sha256}`} target="_blank" rel="noreferrer" className="min-w-0 truncate font-medium hover:text-accent hover:underline" title={`Open ${f.name}`}>{f.name}</a>
+            <span className="whitespace-nowrap text-muted">{f.date ? fmtDate(f.date, "d MMM yyyy") : ""}</span>
+            <span className="hidden whitespace-nowrap text-right text-faint tnum sm:block">{size(f.size)}</span>
+            <span className="text-right">
+              {on.has(f.sha256) ? <span className="text-[12px] text-good">Attached</span>
+                : <Button size="sm" onClick={() => onPick(f.sha256)}><Paperclip size={12} /> Attach</Button>}
+            </span>
+          </div>
+        ))}
       </div>
     </div>
   );

@@ -22,6 +22,7 @@ from mangotree.core.logging import logger
 from mangotree.retrieve import config as rcfg
 from mangotree.storage.mongo import Mongo
 
+from . import attach
 from . import checks
 from . import config as bc
 from . import prompts
@@ -40,13 +41,16 @@ SUBMIT_DRAFT = {
     "strict": True,
     "input_schema": {
         "type": "object", "additionalProperties": False,
-        "required": ["needed", "to", "cc", "subject", "body", "note"],
+        "required": ["needed", "to", "cc", "subject", "body", "attachments", "note"],
         "properties": {
             "needed": {"type": "boolean", "description": "false if, having read everything, no reply is actually owed"},
             "to": {"type": "array", "items": {"type": "string"}, "description": "recipient email addresses"},
             "cc": {"type": "array", "items": {"type": "string"}, "description": "copied email addresses"},
             "subject": {"type": "string"},
             "body": {"type": "string", "description": "the complete email as plain text, greeting to sign-off"},
+            "attachments": {"type": "array", "items": {"type": "string"},
+                            "description": "the files that go with the email, each by its [sha=…] tag as shown in the record (12 hex). "
+                                           "Every file the email says is attached or enclosed must be here; [] when it carries none"},
             "note": {"type": "string", "description": "for the sender only: what this commits to, what could not be confirmed, or the decision it assumes"},
         },
     },
@@ -272,7 +276,9 @@ class DraftWriter:
             body = str(out.get("body") or "").strip()
             if not out.get("needed") or not body:
                 break
-            written = f"TO: {', '.join(out.get('to') or to_default)}\nSUBJECT: {out.get('subject') or ''}\n\n{body}"
+            files_now, _ = attach.from_refs(self.mongo, kit.box._resolve_sha, out.get("attachments") or [])
+            on_it = ", ".join(f"{a['name']} [sha={a['sha256'][:12]}]" for a in files_now) or "(nothing)"
+            written = f"TO: {', '.join(out.get('to') or to_default)}\nSUBJECT: {out.get('subject') or ''}\nATTACHED: {on_it}\n\n{body}"
             v = verify.check(system=vsystem, asked=thread_text, written=written, evidence=self._evidence(seeded, messages), freshness=fresh, kind="draft",
                              tools=list(kit.specs()) + [SUBMIT_DRAFT])
             add_usage(usage, v.get("usage") or {})
@@ -314,6 +320,13 @@ class DraftWriter:
         if missing:
             flags.append(f"{', '.join(missing[:8])} {'does' if len(missing) == 1 else 'do'} not appear word for word in the records read "
                          f"({'it is' if len(missing) == 1 else 'they are'} a calculation, or should be confirmed).")
+        # The files go with it (2026-12-01): the ones the writer named, plus any a person had added to the draft it replaces.
+        files, bad = attach.from_refs(self.mongo, kit.box._resolve_sha, out.get("attachments") or [])
+        attach.log_bad(replaces or email_sha[:12], bad)
+        if replaces:
+            files = attach.merged(files, [a for a in (self.store.get_draft(replaces) or {}).get("attachments") or [] if a.get("by") != "writer"])
+        if attach.missing_file({"body": body, "attachments": files}):
+            flags.append(attach.note_line({"body": body, "attachments": files}))
         if flags:
             note = "CHECK FIRST — " + " | ".join(flags) + ("\n\n" + note if note else "")
         meta["checks"] = {"figures": len(checks.figures(body)), "not_found": missing[:20]}
@@ -323,7 +336,7 @@ class DraftWriter:
         to_people = people or kit._people(to_default)
         doc = {"property_ids": [p for p in pids if p], "reply_to_sha": email_sha, "thread_key": art.get("thread_key"),
                "to": to_people, "cc": self.without_jp(self.with_rakesh_copied(sender, to_people, kit._people(out.get("cc") or []))),
-               "subject": str(out.get("subject") or f"Re: {art.get('subject') or ''}").strip()[:300], "body": body,
+               "subject": str(out.get("subject") or f"Re: {art.get('subject') or ''}").strip()[:300], "body": body, "attachments": files,
                "note": note[:2500], "sender": sender, "origin": "auto", "why": why, "urgency": urgency,
                "points": list(points), "in_reply_to": self._answers(art),
                "answer_check": {k: already.get(k) for k in ("status", "latest", "checked_at", "what_rkb_said", "still_owed", "candidates")},
@@ -572,6 +585,11 @@ class DraftWriter:
         lines = self.lines_of(d)
         base = f"{GRAPH_ROOT}/users/{quote(g.mailbox)}"
         wait = max(g.timeout, 60)
+        # The files go in the same request that makes the email, so it never sits in Drafts half-attached
+        # (2026-11-24: he opens and sends a draft within seconds of it appearing). Only a file too large for
+        # one request is added after, and before the text goes in.
+        files = attach.contents(self.mongo, d.get("attachments") or [])
+        inline, large = attach.split(files)
 
         def person(t: Dict[str, Any]) -> Dict[str, Any]:
             return {"emailAddress": {"address": t["email"], "name": t.get("name") or t["email"]}}
@@ -589,9 +607,27 @@ class DraftWriter:
         created, why_not = None, ""
         mid, why_not = self._original_in_outlook(g, base, headers, d)
         if mid:
-            r = g._session.post(f"{base}/messages/{quote(mid)}/createReplyAll", headers=headers, timeout=wait)
+            given = {"message": {"attachments": [attach.graph_item(*f) for f in inline]}} if inline else None
+            r = g._session.post(f"{base}/messages/{quote(mid)}/createReplyAll", headers=headers, timeout=max(wait, 120), json=given)
+            if r.status_code != 201 and given:
+                # Should Outlook refuse files inside the reply request, the reply is made bare and they are added one by one.
+                logger.info("outlook reply draft: createReplyAll with files HTTP %s — adding them after", r.status_code)
+                r = g._session.post(f"{base}/messages/{quote(mid)}/createReplyAll", headers=headers, timeout=wait)
+                if r.status_code == 201:
+                    large = inline + large
             if r.status_code == 201:
                 reply = r.json()
+                try:
+                    for f in large:
+                        if len(f[1]) <= attach.INLINE_LIMIT:
+                            a = g._session.post(f"{base}/messages/{quote(reply['id'])}/attachments", json=attach.graph_item(*f), headers=headers, timeout=max(wait, 120))
+                            if a.status_code != 201:
+                                raise RuntimeError(f"Outlook would not take the file {f[0]} (HTTP {a.status_code})")
+                        else:
+                            attach.upload_large(g._session, base, headers, reply["id"], *f, timeout=max(wait, 300))
+                except Exception:
+                    g._session.delete(f"{base}/messages/{quote(reply['id'])}", headers=headers, timeout=wait)
+                    raise
                 # Our text above Outlook's own quoted original.
                 quoted = ((reply.get("body") or {}).get("content") or "")
                 at = re.search(r"<body[^>]*>", quoted, re.I)
@@ -628,12 +664,18 @@ class DraftWriter:
             saved = ob.save_draft(to=[(t.get("name") or "", t["email"]) for t in lines["to"] if t.get("email")],
                                   cc=[(t.get("name") or "", t["email"]) for t in lines["cc"] if t.get("email")],
                                   bcc=[(t.get("name") or "", t["email"]) for t in lines["bcc"]],
-                                  subject=d.get("subject") or "", html=content)
+                                  subject=d.get("subject") or "", html=content, attachments=inline)
+            for f in large:
+                attach.upload_large(g._session, base, headers, saved["graph_message_id"], *f, timeout=max(wait, 300))
             info: Dict[str, Any] = {"message_id": saved.get("graph_message_id"), "web_link": saved.get("web_link"), "as_reply": False, "why_not": why_not}
         else:
             info = {"message_id": created.get("id"), "web_link": created.get("webLink"), "as_reply": True, "why_not": "",
                     "conversation_id": created.get("conversationId"), "subject": created.get("subject"),
                     "to": [addr(x) for x in created.get("toRecipients") or []], "cc": [addr(x) for x in created.get("ccRecipients") or []]}
+        # Read back: the email in Outlook carries every file the reply lists, or it is not used.
+        info["files"] = len(files)
+        if files and info.get("message_id"):
+            info["files_in_outlook"] = attach.count_on(g._session, base, headers, info["message_id"], wait)
         info.update({"saved_at": now(), "mailbox": g.mailbox})
         self.store.update_draft(draft_id, {"outlook": info})
         return info
@@ -726,6 +768,9 @@ class DraftWriter:
         mid = info.get("message_id")
         if not mid:
             raise failed("Outlook did not hand back the email it made, so nothing was sent.")
+        if info.get("files") and info.get("files_in_outlook") != info["files"]:
+            raise failed(f"The email in Outlook carries {max(info.get('files_in_outlook') or 0, 0)} of its {info['files']} files, so nothing was sent. "
+                         "It is in Outlook Drafts; attach the rest there, or press Send again.")
         try:
             r = g._session.post(f"{GRAPH_ROOT}/users/{quote(g.mailbox)}/messages/{quote(mid)}/send",
                                 headers={"Authorization": f"Bearer {token}", "Content-Length": "0"}, timeout=max(g.timeout, 120))

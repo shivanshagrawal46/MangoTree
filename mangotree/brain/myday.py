@@ -127,7 +127,16 @@ def holders(d: Dict[str, Any], named: Optional[Dict[str, str]] = None) -> List[s
     """Whose list a written reply is on: the people it was handed to; else the owner of a to-do that names
     it (``named_drafts``); else the person it is written for."""
     to = [p for p in ((d.get("team") or {}).get("to") or []) if p]
+    if not to and weekly_sendable(d):
+        return ["rakesh", "manjunath"]
     return to or [(named or {}).get(d.get("draft_id") or "") or d.get("sender") or "rakesh"]
+
+
+def weekly_sendable(d: Dict[str, Any]) -> bool:
+    """The questions to Wes or Kelly from the weekly update: Manjunath Sir may review and send these himself,
+    as well as Rakesh Sir (admin, 2026-12-01). They go from Rakesh Sir's mailbox, as written, Manjunath Sir in
+    copy and JP Sir in Bcc. Every other reply stays copy-only in his login."""
+    return d.get("origin") == "weekly"
 
 
 def for_names(people: Sequence[str]) -> List[str]:

@@ -25,12 +25,16 @@ export type Lesson = {
   from?: { subject?: string; what_he_changed?: string; at?: string; before?: string; after?: string; instruction?: string };
 };
 
+export type DraftFile = { sha256: string; name: string; size?: number | null; content_type?: string; by?: string };
+
 export type Draft = {
   draft_id: string; status: "ready" | "sent" | "dismissed" | "superseded"; subject: string; body: string; note?: string;
   to: Person[]; cc: Person[]; property_ids: string[]; properties?: { property_id: string; name: string }[];
-  reply_to_sha?: string | null; origin?: "auto" | "chat"; why?: string; urgency?: string; sender?: string; edited?: boolean;
+  reply_to_sha?: string | null; origin?: "auto" | "chat" | "weekly"; why?: string; urgency?: string; sender?: string; edited?: boolean;
   /** Whom the reply is for (whose list it is on), and their names: "Manjunath Sir", "Rakesh Sir". */
   for?: string[]; for_names?: string[];
+  /** The files that go with the reply (2026-12-01), and whether its words say "attached" with nothing attached. */
+  attachments?: DraftFile[]; files_missing?: boolean;
   created_at: string; updated_at?: string; lookups?: string[]; kept_ratio?: number; sent_as_written?: boolean;
   verification?: Verification; checks?: { figures?: number; not_found?: string[] }; stale?: { since?: string; why?: string; kind?: string } | null;
   /** The email this draft answers. */

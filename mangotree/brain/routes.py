@@ -29,6 +29,7 @@ from mangotree.config.registry import PROPERTY_INDEX
 from mangotree.core.logging import logger
 from mangotree.storage.mongo import Mongo
 
+from . import attach
 from . import config as bc
 from .chat import ChatEngine
 from .context import Records, money_lines
@@ -58,6 +59,10 @@ class ItemPatch(BaseModel):
     owner: Optional[str] = None
     due: Optional[str] = None
     note: Optional[str] = None
+
+
+class AttachBody(BaseModel):
+    sha256: str
 
 
 class DraftPatch(BaseModel):
@@ -177,6 +182,8 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
         d["sending"] = bool(d.get("status") == "ready" and isinstance(at, datetime) and at.replace(tzinfo=at.tzinfo or timezone.utc) > now() - writer.SENDING_FOR)
         d.pop("usage", None)
         d.pop("retrieval", None)         # the search passages behind a draft are not shown on any screen
+        # Its words say a file is attached and nothing is (2026-12-01): the page and the Send dialog say so.
+        d["files_missing"] = attach.missing_file(d)
         return d
 
     def _item_view(i: Dict[str, Any], pid: str) -> Dict[str, Any]:
@@ -920,6 +927,104 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
             return data.clean(_draft_view(out) if out and out.get("draft_id") else {"needed": False, "note": (out or {}).get("note")})
         return {"job_id": jobs.start("brain_draft", {"draft_id": draft_id, "by": user["user_id"]}, run).job_id}
 
+    # ------------------------------------------------- files on a reply (2026-12-01)
+    def _editable_draft(draft_id: str, user: Dict[str, Any]) -> Dict[str, Any]:
+        from .myday import holders, named_drafts
+        d = store.get_draft(draft_id)
+        if not d:
+            raise HTTPException(404, "draft not found")
+        if _own_replies_only(user) and user["user_id"] not in holders(d, named_drafts(store.list_files())):
+            raise HTTPException(403, "This reply is not on your list.")
+        return d
+
+    def _ready(d: Dict[str, Any]) -> None:
+        if d.get("status") != "ready" or d.get("sending_at"):
+            raise HTTPException(409, "This reply is no longer waiting, so its files cannot be changed.")
+
+    def _with_files(draft_id: str, files: List[Dict[str, Any]]) -> Dict[str, Any]:
+        out = store.update_draft(draft_id, {"attachments": files})
+        swr.clear()
+        return data.clean(_draft_view(out))
+
+    @app.get("/brain/drafts/{draft_id}/files")
+    def brain_draft_files(draft_id: str, q: str = "", user=CurrentUser):
+        """Files on record for the reply's properties, newest first, to attach. A search by file name."""
+        import re as _re
+        d = _editable_draft(draft_id, user)
+        pids = [p for p in d.get("property_ids") or [] if p and p != bc.GENERAL_ID]
+        if not pids:
+            return []
+        query: Dict[str, Any] = {"property_ids": {"$in": pids}, "is_inline_image": {"$ne": True}, "source_type": {"$nin": list(attach.NOT_A_FILE)},
+                                 "filename": {"$regex": _re.escape(q.strip()), "$options": "i"} if q.strip() else {"$exists": True, "$ne": None}}
+        rows = mongo.artifacts.find(query, {"_id": 0, "sha256": 1, "filename": 1, "date": 1, "raw_size": 1, "source_type": 1}).sort("date", -1).limit(40)
+        return data.clean([{"sha256": r["sha256"], "name": r.get("filename"), "date": r.get("date"), "size": r.get("raw_size"),
+                            "from_email": r.get("source_type") == "attachment"} for r in rows])
+
+    @app.post("/brain/drafts/{draft_id}/attachments")
+    def brain_draft_attach(draft_id: str, body: AttachBody, user=CurrentUser):
+        """Attach a file on record to the reply."""
+        d = _editable_draft(draft_id, user)
+        _ready(d)
+        e = attach.entry(mongo, body.sha256, user["user_id"])
+        if not e:
+            raise HTTPException(404, "That is not a file on record.")
+        return _with_files(draft_id, attach.merged(d.get("attachments") or [], [e]))
+
+    @app.post("/brain/drafts/{draft_id}/attachments/upload")
+    async def brain_draft_upload(draft_id: str, files: List[UploadFile] = File(...), user=CurrentUser):
+        """Attach a file from the computer. It is kept with the reply, and filed under the property as an upload."""
+        from .files import describe
+        d = _editable_draft(draft_id, user)
+        _ready(d)
+        added, to_file = [], []
+        for f in files:
+            raw = await f.read()
+            try:
+                info = describe(raw, f.filename or "file", f.content_type or "")
+            except ValueError as exc:
+                raise HTTPException(413, str(exc))
+            mongo.put_original(info["sha256"], raw, info["name"], {"source": "reply_attachment", "draft_id": draft_id, "by": user["user_id"]})
+            added.append({"sha256": info["sha256"], "name": info["name"], "size": len(raw),
+                          "content_type": info["content_type"], "by": user["user_id"]})
+            to_file.append((raw, info["name"], f.content_type))
+        pid = next((p for p in d.get("property_ids") or [] if p in PROPERTY_INDEX), None)
+        if pid and to_file:
+            def keep(job):
+                from mangotree.ingest.upload import UploadIngestor
+                from mangotree.pipeline.arrival import ArrivalChain
+                ing, shas = UploadIngestor(mongo), []
+                for raw, name, ctype in to_file:
+                    try:
+                        r = ing.ingest(raw, filename=name, property_id=pid, uploaded_by=user["user_id"], note="attached to a reply", content_type=ctype)
+                        if r.needs_processing:
+                            shas.append(r.sha256)
+                    except Exception as exc:
+                        logger.warning("reply attachment %s not filed: %s", name, exc)
+                return data.clean(ArrivalChain(mongo).process_documents(shas, pid, emit=job.emit)) if shas else {"filed": 0}
+            jobs.start("upload", {"property_id": pid, "by": user["user_id"], "files": len(to_file), "from": "reply"}, keep)
+        return _with_files(draft_id, attach.merged(d.get("attachments") or [], added))
+
+    @app.delete("/brain/drafts/{draft_id}/attachments/{sha}")
+    def brain_draft_unattach(draft_id: str, sha: str, user=CurrentUser):
+        d = _editable_draft(draft_id, user)
+        _ready(d)
+        return _with_files(draft_id, [a for a in d.get("attachments") or [] if a["sha256"] != sha])
+
+    @app.get("/brain/drafts/{draft_id}/attachments/{sha}")
+    def brain_draft_file(draft_id: str, sha: str, user=CurrentUser):
+        """The exact file that goes with the reply, opened in the browser."""
+        import io
+        import urllib.parse
+        from fastapi.responses import StreamingResponse
+        d = _editable_draft(draft_id, user)
+        a = next((x for x in d.get("attachments") or [] if x["sha256"] == sha), None)
+        raw = mongo.get_original(sha) if a else None
+        if raw is None:
+            raise HTTPException(404, "file not found")
+        name = a.get("name") or sha[:12]
+        return StreamingResponse(io.BytesIO(raw), media_type=a.get("content_type") or "application/octet-stream",
+                                 headers={"Content-Disposition": f"inline; filename*=UTF-8''{urllib.parse.quote(name)}"})
+
     @app.post("/brain/drafts/{draft_id}/outlook")
     def brain_draft_outlook(draft_id: str, user=CurrentUser):
         if _own_replies_only(user):
@@ -936,8 +1041,12 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
     def brain_draft_send(draft_id: str, user=CurrentUser):
         """"Send": the reply goes out now, from Rakesh Sir's mailbox, to the people it is addressed to.
         The mailbox is his, so the press is his: anyone else hands the reply over with "Send to team"."""
+        from .myday import weekly_sendable
         if user.get("role") != "ceo":
-            raise HTTPException(403, "Only Rakesh Sir can send from his mailbox. Use Send to team, or put it in Outlook Drafts.")
+            # Manjunath Sir may send the weekly update's questions to Wes and Kelly himself (admin, 2026-12-01); nothing else.
+            d0 = store.get_draft(draft_id)
+            if not (user.get("role") == "operations" and d0 and weekly_sendable(d0)):
+                raise HTTPException(403, "Only Rakesh Sir can send from his mailbox. Use Send to team, or put it in Outlook Drafts.")
         # Answered at once (2026-12-01: "it should be a second, like Gmail"): the reply is checked and marked on its way,
         # and Outlook sends it behind. The page asks again a few seconds later to say "Sent", or why it did not go.
         try:
