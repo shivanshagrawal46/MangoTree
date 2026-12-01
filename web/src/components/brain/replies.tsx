@@ -106,10 +106,11 @@ export function ReplyPage({ draftId }: { draftId: string }) {
         {d && <Tag tone={replyState(d).tone}>{replyState(d).label}</Tag>}
       </PageHead>
       <PageBody>
-        <div className="px-6 pt-4 pb-10 max-w-[1040px]">
+        {/* The whole width the window gives (2026-12-01), with the usual side margin. */}
+        <div className="px-4 sm:px-6 pt-4 pb-10 w-full">
           {q.isError ? <div className="text-[13px] text-muted">That reply could not be opened: {errText(q.error)} <Link href="/replies" className="text-accent hover:underline">Back to To reply</Link></div>
             : !d ? <div className="space-y-4"><Skeleton className="h-8 w-96" /><Skeleton className="h-40" /><Skeleton className="h-72" /></div>
-              : <DraftCard draft={d} onChange={(next) => { if (next.status !== "ready") router.push("/replies"); }} />}
+              : <DraftCard draft={d} roomy onChange={(next) => { if (next.status !== "ready" || next.sending) router.push("/replies"); }} />}
         </div>
       </PageBody>
     </div>

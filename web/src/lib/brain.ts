@@ -45,6 +45,10 @@ export type Draft = {
   team?: { to: string[]; names: string[]; by?: string; by_name?: string; at?: string; note?: string } | null;
   /** Set by "Send": the reply went out from here, and whether it went inside the conversation. */
   sent_from_app?: boolean; sent_as_reply?: boolean; why_not?: string;
+  /** JP Sir in Bcc on every reply (2026-12-01), unless it is written to him. */
+  bcc?: Person[];
+  /** Send pressed and Outlook still at work; and, if Outlook refused it, why. */
+  sending?: boolean; send_try?: { at?: string; by?: string; error?: string } | null;
 };
 /** Someone a reply can be handed to with "Send to team". */
 export type HandTo = { person: string; name: string };

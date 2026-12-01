@@ -30,6 +30,30 @@ function people(list: Person[] | undefined) {
 /* The site is reached over plain HTTP, where the browser's clipboard API does not exist: copyText falls back to the selection copy. */
 const copy = (text: string) => copyText(text);
 
+/* Send answers at once (2026-12-01: "it should be a second, like Gmail"): the server marks the reply as on its way and
+   Outlook sends it behind. This follows it to the end, even after the page has moved on, and says "Sent" — or why not. */
+function followSend(id: string, to: string, onEnd: () => void) {
+  const toastId = `send-${id}`;
+  toast.loading(`Sending to ${to}…`, { id: toastId });
+  const started = Date.now();
+  const look = async () => {
+    try {
+      const d = await api.get<Draft>(`/brain/drafts/${id}`);
+      if (d.status === "sent") {
+        toast.success(`Sent to ${to}`, { id: toastId, description: d.closed_note?.includes("as a new email") ? "It went as a new email, not inside the conversation." : undefined });
+        onEnd(); return;
+      }
+      if (d.send_try?.error && !d.sending) {
+        toast.error("Not sent", { id: toastId, description: d.send_try.error, duration: 20_000, action: { label: "Open", onClick: () => window.location.assign(`/replies/${id}`) } });
+        onEnd(); return;
+      }
+    } catch { /* keep looking */ }
+    if (Date.now() - started > 180_000) { toast.message("Still sending", { id: toastId, description: "Outlook has not answered yet. Look in Sent Items in a minute." }); onEnd(); return; }
+    setTimeout(look, 1200);
+  };
+  setTimeout(look, 1200);
+}
+
 export function useDraftRefresh() {
   const qc = useQueryClient();
   return React.useCallback(() => {
@@ -43,7 +67,7 @@ export function useDraftRefresh() {
 /* The email being answered, shown above the reply (asked for on 2026-11-21: "we should see the email
    that came, to know what we are replying for"). Its own words only — what it quotes from earlier
    messages is left out — in a box that scrolls, with the whole email one click away. */
-function Incoming({ o, onOpen }: { o: NonNullable<Draft["original"]>; onOpen: () => void }) {
+function Incoming({ o, onOpen, roomy }: { o: NonNullable<Draft["original"]>; onOpen: () => void; roomy?: boolean }) {
   const [all, setAll] = React.useState(false);
   const text = (o.body || "").trim();
   const long = text.length > 900 || text.split("\n").length > 12;
@@ -59,7 +83,7 @@ function Incoming({ o, onOpen }: { o: NonNullable<Draft["original"]>; onOpen: ()
           <span className="text-muted"> · {fmtET(o.date, { year: true })}</span>
           <div className="truncate text-muted">{o.subject || "(no subject)"}</div>
         </div>
-        <div className={cn("whitespace-pre-wrap px-3 py-2 text-[13px] leading-[1.6]", !all && "max-h-[190px] overflow-y-auto")}>{text || "(This email has no words of its own. Open the whole email to see what it carried.)"}</div>
+        <div className={cn("whitespace-pre-wrap px-3 py-2", roomy ? "text-[15px] leading-[1.65]" : "text-[13px] leading-[1.6]", !all && (roomy ? "max-h-[260px] overflow-y-auto" : "max-h-[190px] overflow-y-auto"))}>{text || "(This email has no words of its own. Open the whole email to see what it carried.)"}</div>
         {((o.attachments || []).length > 0 || long) && (
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 border-t border-line px-3 py-1.5 text-[12px] text-muted">
             <span className="min-w-0 truncate">{(o.attachments || []).length > 0 ? `Attached: ${(o.attachments || []).join(", ")}` : ""}</span>
@@ -71,7 +95,8 @@ function Incoming({ o, onOpen }: { o: NonNullable<Draft["original"]>; onOpen: ()
   );
 }
 
-export function DraftCard({ draft, compact, onChange, showProperty = true }: { draft: Draft; compact?: boolean; onChange?: (d: Draft) => void; showProperty?: boolean }) {
+/* roomy: the reply on its own page (2026-12-01: "the email font should be large and take the whole width of the screen"). */
+export function DraftCard({ draft, compact, onChange, showProperty = true, roomy }: { draft: Draft; compact?: boolean; onChange?: (d: Draft) => void; showProperty?: boolean; roomy?: boolean }) {
   const [d, setD] = React.useState<Draft>(draft);
   const [body, setBody] = React.useState(draft.body || "");
   const [subject, setSubject] = React.useState(draft.subject || "");
@@ -135,9 +160,10 @@ export function DraftCard({ draft, compact, onChange, showProperty = true }: { d
     try {
       if (changed()) await api.patch<Draft>(`/brain/drafts/${d.draft_id}`, { body, subject });
       const next = await api.post<Draft>(`/brain/drafts/${d.draft_id}/send`);
-      setAsk(null); setD(next); refresh(); qc.invalidateQueries({ queryKey: ["brain", "myday"] });
-      toast.success(next.sent_as_reply === false ? "Sent — as a new email, not inside the conversation" : `Sent to ${(next.to || []).map((t) => t.name || t.email).join(", ")}`,
-        next.sent_as_reply === false && next.why_not ? { description: `Because ${next.why_not}.` } : undefined);
+      setAsk(null); setD(next);
+      const after = () => { refresh(); qc.invalidateQueries({ queryKey: ["brain", "myday"] }); qc.invalidateQueries({ queryKey: ["brain", "draft"] }); };
+      after();
+      followSend(d.draft_id, (next.to || []).map((t) => t.name || t.email).join(", "), after);
       onChange?.(next);
     } catch (e) { toast.error(errText(e, "Could not send it")); } finally { setBusy(null); }
   };
@@ -169,12 +195,12 @@ export function DraftCard({ draft, compact, onChange, showProperty = true }: { d
       <button type="button" onClick={() => setOpen((v) => !v)} className="w-full text-left px-4 pt-3 pb-2.5 flex items-start gap-3">
         <div className={cn("h-8 w-8 rounded-xl grid place-items-center shrink-0", done ? "bg-sunken text-muted" : "bg-accent-soft text-accent")}><Mail size={15} /></div>
         <div className="min-w-0 flex-1">
-          <div className="text-[13.5px] font-semibold leading-snug truncate">{subject || "(no subject)"}</div>
+          <div className={cn("font-semibold leading-snug truncate", roomy ? "text-[16px]" : "text-[13.5px]")}>{subject || "(no subject)"}</div>
           {d.in_reply_to?.subject && (
             <div className="text-xs mt-0.5 truncate"><span className="font-medium text-fg">Answers the email from {d.in_reply_to.from_name || (d.in_reply_to.from || [])[0] || "—"}</span>
               <span className="text-muted"> of {fmtET(d.in_reply_to.date)} — “{d.in_reply_to.subject}”</span></div>
           )}
-          <div className="text-xs text-muted mt-0.5 truncate">To {people(d.to) || "—"}{d.cc?.length ? ` · cc ${people(d.cc)}` : ""}</div>
+          <div className="text-xs text-muted mt-0.5 truncate">To {people(d.to) || "—"}{d.cc?.length ? ` · cc ${people(d.cc)}` : ""}{d.bcc?.length ? ` · bcc ${people(d.bcc)}` : ""}</div>
           <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-faint">
             {d.status === "ready" && <Badge tone="accent">For {forNames.join(", ")}</Badge>}
             {showProperty && names && <Badge>{names}</Badge>}
@@ -200,6 +226,12 @@ export function DraftCard({ draft, compact, onChange, showProperty = true }: { d
               {d.sent_sha && <button type="button" onClick={() => evidence.open({ sha: d.sent_sha! })} className="ml-2 underline text-good">See what was sent</button>}
             </div>
           )}
+          {!done && d.sending && <div className="mb-2.5 text-[12.5px] text-muted">Sending… it is on its way from Rakesh Sir&apos;s mailbox.</div>}
+          {!done && !d.sending && d.send_try?.error && (
+            <div className="mb-2.5 rounded-xl bg-critical-soft border border-critical/30 px-3 py-2 text-[12.5px] leading-relaxed">
+              <span className="font-semibold text-critical">Not sent. </span>{d.send_try.error}
+            </div>
+          )}
           {d.stale?.why && !done && (
             <div className="mb-2.5 rounded-xl bg-critical-soft border border-critical/30 px-3 py-2 text-[12.5px] leading-relaxed">
               <span className="font-semibold text-critical">Do not send this as it is. </span>{d.stale.why} Rewrite it before sending.
@@ -218,13 +250,13 @@ export function DraftCard({ draft, compact, onChange, showProperty = true }: { d
               <span className="font-semibold text-high">Before you send: </span>{ownNote(d.note)}
             </div>
           )}
-          {original && <Incoming o={original} onOpen={() => evidence.open({ sha: original.sha256 })} />}
+          {original && <Incoming o={original} roomy={roomy} onOpen={() => evidence.open({ sha: original.sha256 })} />}
           {original && <div className="mb-1 text-[11.5px] font-medium text-muted">Your reply</div>}
           {/* A reply that has gone (or was set aside) can still be read and copied in full: its words stay dark,
               the boxes only stop taking changes. (A switched-off box is drawn in pale grey by the browser.) */}
-          <Input value={subject} onChange={(e) => setSubject(e.target.value)} onBlur={saveIfChanged} readOnly={done} className="mb-2 text-[13px] font-medium text-fg" aria-label="Subject" />
+          <Input value={subject} onChange={(e) => setSubject(e.target.value)} onBlur={saveIfChanged} readOnly={done} className={cn("mb-2 font-medium text-fg", roomy ? "h-10 text-[15px]" : "text-[13px]")} aria-label="Subject" />
           <textarea ref={area} value={body} onChange={(e) => setBody(e.target.value)} onBlur={saveIfChanged} readOnly={done} spellCheck
-            className="w-full rounded-lg border border-line bg-elev px-3.5 py-3 text-[13px] leading-[1.65] text-fg whitespace-pre-wrap focus:outline-none focus:border-accent resize-none min-h-[120px]" aria-label="Email text" />
+            className={cn("w-full rounded-lg border border-line bg-elev px-3.5 py-3 text-fg whitespace-pre-wrap focus:outline-none focus:border-accent resize-none min-h-[120px]", roomy ? "px-4 py-3.5 text-[16px] leading-[1.7]" : "text-[13px] leading-[1.65]")} aria-label="Email text" />
           {redo && (
             <div className="mt-2 flex gap-2">
               <Input autoFocus value={instruction} onChange={(e) => setInstruction(e.target.value)} placeholder="What should change? e.g. firmer on the insurance, drop the second paragraph"
@@ -252,7 +284,7 @@ export function DraftCard({ draft, compact, onChange, showProperty = true }: { d
             <span className="flex-1" />
             {d.outlook?.web_link && <a href={d.outlook.web_link} target="_blank" rel="noreferrer" className="text-xs text-accent hover:underline flex items-center gap-1"><ExternalLink size={11} /> Open in Outlook</a>}
             {d.outlook?.saved_at && !d.outlook.as_reply && d.outlook.why_not && <span className="basis-full text-[11.5px] text-high">Saved as a new email because {d.outlook.why_not}.</span>}
-            {!done && copyOnly && <span className="basis-full text-[12px] text-faint">Copy it, send it from your own mailbox with Rakesh Sir in copy, then press I sent it.</span>}
+            {!done && copyOnly && <span className="basis-full text-[12px] text-faint">Copy it, send it from your own mailbox with Rakesh Sir in copy and JP Sir in Bcc, then press I sent it.</span>}
             {!done && !copyOnly && noSend && <span className="basis-full text-[12px] text-faint">Send is off here: {noSend.charAt(0).toLowerCase() + noSend.slice(1)}.</span>}
             {d.reply_to_sha && !original && <button type="button" onClick={() => evidence.open({ sha: d.reply_to_sha! })} className="text-xs text-accent hover:underline">See the email it answers</button>}
           </div>
@@ -265,6 +297,7 @@ export function DraftCard({ draft, compact, onChange, showProperty = true }: { d
           <dl className="grid grid-cols-[64px_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-[13px]">
             <dt className="text-muted">To</dt><dd className="break-words">{people(d.to) || "—"}</dd>
             {(d.cc || []).length > 0 && <><dt className="text-muted">Copy</dt><dd className="break-words">{people(d.cc)}</dd></>}
+            {(d.bcc || []).length > 0 && <><dt className="text-muted">Bcc</dt><dd className="break-words">{people(d.bcc)}</dd></>}
             <dt className="text-muted">Subject</dt><dd className="break-words">{subject || "(no subject)"}</dd>
             <dt className="text-muted">For</dt><dd className="break-words">{forNames.join(", ")}</dd>
           </dl>

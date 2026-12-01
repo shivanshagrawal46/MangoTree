@@ -167,6 +167,14 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
         # Whom the reply is for: the page says "For Manjunath Sir" / "For Rakesh Sir" (2026-11-30).
         d["for"] = holders(d, named)
         d["for_names"] = for_names(d["for"])
+        # JP Sir is never on To (unless the reply is written to him) or Copy; he goes in Bcc on every reply (2026-12-01).
+        # (A reply already sent or set aside is shown as it was.)
+        if d.get("status") == "ready":
+            lines = writer.lines_of(d)
+            d["cc"], d["bcc"] = lines["cc"], lines["bcc"]
+        # Send pressed and Outlook still at work (a few seconds): the reply is on its way, not waiting.
+        at = d.get("sending_at")
+        d["sending"] = bool(d.get("status") == "ready" and isinstance(at, datetime) and at.replace(tzinfo=at.tzinfo or timezone.utc) > now() - writer.SENDING_FOR)
         d.pop("usage", None)
         d.pop("retrieval", None)         # the search passages behind a draft are not shown on any screen
         return d
@@ -293,8 +301,21 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
         latest = _latest_by_property(now() - timedelta(days=RECENT_DAYS))
         seen = {s["property_id"]: s["at"].replace(tzinfo=s["at"].tzinfo or timezone.utc)
                 for s in mongo.db["property_seen"].find({"user_id": user["user_id"], "property_id": {"$in": list(latest)}}, {"_id": 0, "property_id": 1, "at": 1})}
+        # This person's own questions in a property's chat (2026-12-01): a property with a question still being answered
+        # shows a spinner; one whose answer came after they last had the property open is in bold until they open it.
+        asking = sorted({(j.meta or {}).get("property_id") or bc.GENERAL_ID for j in list(jobs.jobs.values())
+                         if j.kind == "brain_chat" and j.status in ("queued", "running") and (j.meta or {}).get("by") == user["user_id"]})
+        done_at: Dict[str, datetime] = {}
+        for j in mongo.db["jobs"].find({"kind": "brain_chat", "meta.by": user["user_id"], "status": "done", "finished_at": {"$gte": now() - timedelta(days=RECENT_DAYS)}},
+                                       {"_id": 0, "meta.property_id": 1, "finished_at": 1}):
+            pid, at = (j.get("meta") or {}).get("property_id") or bc.GENERAL_ID, j["finished_at"].replace(tzinfo=j["finished_at"].tzinfo or timezone.utc)
+            done_at[pid] = max(at, done_at.get(pid, at))
+        seen_done = {s["property_id"]: s["at"].replace(tzinfo=s["at"].tzinfo or timezone.utc)
+                     for s in mongo.db["property_seen"].find({"user_id": user["user_id"], "property_id": {"$in": list(done_at)}}, {"_id": 0, "property_id": 1, "at": 1})}
+        answered = [pid for pid, at in done_at.items() if pid not in asking and (pid not in seen_done or seen_done[pid] < at)]
         return data.clean({"days": RECENT_DAYS, "recent": dict(sorted(latest.items(), key=lambda kv: kv[1], reverse=True)),
-                           "unseen": [pid for pid, at in latest.items() if pid not in seen or seen[pid] < at]})
+                           "unseen": [pid for pid, at in latest.items() if pid not in seen or seen[pid] < at],
+                           "asking": asking, "answered": answered})
 
     @app.post("/brain/properties/{pid}/seen")
     def brain_property_seen(pid: str, user=CurrentUser):
@@ -773,7 +794,9 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
         named = named_drafts(store.list_files())
         if _own_replies_only(user):
             rows = [d for d in rows if user["user_id"] in holders(d, named)]
-        return data.clean([_draft_view(d, named) for d in rows])
+        views = [_draft_view(d, named) for d in rows]
+        # A reply on its way out is not waiting any more (it comes back, with the reason, if Outlook refuses it).
+        return data.clean([v for v in views if not (v.get("sending") and statuses == ["ready"])])
 
     def _own_replies_only(user: Dict[str, Any]) -> bool:
         """Manjunath Sir sees only the replies on his own list, and cannot send, hand on or put one in
@@ -874,15 +897,14 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
         The mailbox is his, so the press is his: anyone else hands the reply over with "Send to team"."""
         if user.get("role") != "ceo":
             raise HTTPException(403, "Only Rakesh Sir can send from his mailbox. Use Send to team, or put it in Outlook Drafts.")
+        # Answered at once (2026-12-01: "it should be a second, like Gmail"): the reply is checked and marked on its way,
+        # and Outlook sends it behind. The page asks again a few seconds later to say "Sent", or why it did not go.
         try:
-            out = writer.send(draft_id, user)
+            out = writer.send_soon(draft_id, user, on_done=swr.clear)
         except KeyError:
             raise HTTPException(404, "draft not found")
         except ValueError as exc:
             raise HTTPException(400, str(exc))
-        except Exception as exc:
-            logger.warning("send of draft %s failed: %s", draft_id, exc)
-            raise HTTPException(502, str(exc)[:400])
         swr.clear()
         return data.clean(_draft_view(out))
 

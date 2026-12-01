@@ -9,7 +9,7 @@ import { Command } from "cmdk";
 import { IconGavel as Gavel, IconTag as Tag, IconHome as LayoutGrid, IconBuildingSkyscraper as Building2, IconCheckbox as CheckSquare, IconInbox as Inbox, IconUsers as Users,
   IconMessageCircle as MessageSquare, IconSearch as Search, IconLogout as LogOut, IconMoon as Moon, IconSun as Sun, IconAlertTriangle as AlertTriangle, IconChevronRight as ChevronRight,
   IconHammer as HardHat, IconListCheck as ClipboardList, IconCertificate as FileBadge, IconCalculator as Calculator, IconArchive as Archive, IconChevronDown as ChevronDown,
-  IconMail as Reply, IconReceipt as Receipt, IconHeartHandshake as Handshake, IconPhone as Phone, IconFileCheck as FileCheck } from "@tabler/icons-react";
+  IconMail as Reply, IconReceipt as Receipt, IconHeartHandshake as Handshake, IconPhone as Phone, IconFileCheck as FileCheck, IconLoader2 as Spinner } from "@tabler/icons-react";
 import { api } from "@/lib/api";
 import { useUser } from "@/components/providers";
 import { Kbd } from "@/components/ui";
@@ -84,20 +84,19 @@ function contractorMayOpen(user: { side?: string; tools?: string[] } | null | un
 
 /* The side panel's lists. Until the stage of each deal has loaded the properties are
    shown as one plain list, so nothing jumps between headings. */
-function propertyGroups(props: { property_id: string; address: string }[], groups?: Record<string, string>, recent?: Record<string, string>) {
-  const rows = props.map((p) => ({ id: p.property_id, label: p.address }));
-  // Construction and On market: a property something happened on in the last two days goes to the top
-  // of its list, the newest first; the others keep their usual order under them.
-  const fresh = <T extends { id: string }>(list: T[]) => {
-    const t = (r: T) => (recent?.[r.id] ? Date.parse(recent[r.id]) : 0);
-    return [...list.filter((r) => t(r) > 0).sort((a, b) => t(b) - t(a)), ...list.filter((r) => t(r) === 0)];
-  };
+/* Every list is in alphabetical order by street name (2026-12-01), the house number and a N/S/E/W left aside:
+   E 21st St, Bayshore Dr, N Durham St, Lane Pl, Marmon Ave… A property with news keeps its green mark but no longer jumps to the top. */
+const streetKey = (label: string) => label.replace(/^\s*[\d-]+[a-z]?\s+/i, "").replace(/^(north|south|east|west|n|s|e|w|ne|nw|se|sw)\.?\s+/i, "").toLowerCase();
+const byStreet = <T extends { label: string }>(list: T[]) => [...list].sort((a, b) => streetKey(a.label).localeCompare(streetKey(b.label), undefined, { numeric: true }) || a.label.localeCompare(b.label));
+
+function propertyGroups(props: { property_id: string; address: string }[], groups?: Record<string, string>) {
+  const rows = byStreet(props.map((p) => ({ id: p.property_id, label: p.address })));
   const general = { key: "general", label: "Portfolio", icon: Building2, rows: [{ id: "_general", label: "General & portfolio" }] };
   if (!groups) return [{ key: "all", label: "Properties", icon: Building2, rows }, general];
   const of = (k: string) => rows.filter((r) => (groups[r.id] || "construction") === k);
   return [
-    { key: "construction", label: "Construction", icon: HardHat, rows: fresh(of("construction")) },
-    { key: "market", label: "On market", icon: Tag, rows: fresh(of("market")) },
+    { key: "construction", label: "Construction", icon: HardHat, rows: of("construction") },
+    { key: "market", label: "On market", icon: Tag, rows: of("market") },
     // The deals RKB is collecting through lawyers or the courts ("non-performing" in the data).
     { key: "nonperforming", label: "Foreclosure", icon: Gavel, rows: of("nonperforming") },
     { key: "sold", label: "Sold", icon: Archive, rows: of("sold") },
@@ -133,9 +132,35 @@ function ContractorFrame({ children, path }: { children: React.ReactNode; path: 
 }
 
 /* The frame (2026-11-26): the grey frame fills the window; the menu sits on it at the left; the page is one
-   white pane that scrolls by itself. Sizes follow components/ds.tsx: 28px menu rows, 13px text, 48px bars. */
-const ROW = "h-7 px-2 rounded flex items-center gap-2 text-[13px] transition-colors";
-const COUNT = "ml-auto text-[12px] font-normal tnum";
+   white pane that scrolls by itself. The side panel's text is larger than the page's (2026-12-01: 14px rows, 32px tall). */
+const ROW = "h-8 px-2 rounded flex items-center gap-2 text-[14px] transition-colors";
+const COUNT = "ml-auto text-[12.5px] font-normal tnum";
+/* The side panel can be made wider or narrower by dragging its right edge (2026-12-01); the width is kept for next time. */
+const PANEL = { min: 200, max: 480, start: 264, key: "mt-side-width" };
+function usePanelWidth() {
+  const [w, setW] = React.useState(PANEL.start);
+  React.useEffect(() => {
+    try { const v = Number(localStorage.getItem(PANEL.key)); if (v >= PANEL.min && v <= PANEL.max) setW(v); } catch { /* the default width */ } // eslint-disable-line react-hooks/set-state-in-effect
+  }, []);
+  const drag = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const x0 = e.clientX, w0 = w;
+    let last = w0;
+    const move = (ev: PointerEvent) => { last = Math.min(PANEL.max, Math.max(PANEL.min, w0 + ev.clientX - x0)); setW(last); };
+    const up = () => {
+      window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
+      document.body.style.cursor = ""; document.body.style.userSelect = "";
+      try { localStorage.setItem(PANEL.key, String(last)); } catch { /* kept for this visit only */ }
+    };
+    document.body.style.cursor = "col-resize"; document.body.style.userSelect = "none";
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+  };
+  const reset = () => { setW(PANEL.start); try { localStorage.removeItem(PANEL.key); } catch { /* nothing kept */ } };
+  return { w, drag, reset };
+}
+/* The place a person is in must be seen at a glance (2026-11-26: "it is not seen which is selected"): a soft green
+   row with a green bar on its left edge and its name in medium weight. A 5% grey on this near-white panel could not be seen. */
+const ACTIVE = "bg-accent-soft font-medium shadow-[inset_3px_0_0_var(--accent)]";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { user, loading } = useUser();
@@ -147,7 +172,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const contractorHere = contractorMayOpen(user, path);
   const props = useQuery({ queryKey: ["properties"], queryFn: () => api.get<PropertySummary[]>("/properties"), enabled: rkb, staleTime: 5 * 60_000 });
   // What happened lately: puts those properties first in their list, with a green mark until this person opens them.
-  const recent = useQuery({ queryKey: ["brain", "recent"], queryFn: () => api.get<{ recent: Record<string, string>; unseen: string[] }>("/brain/recent"), enabled: rkb, staleTime: 30_000, refetchInterval: 60_000 });
+  // And this person's own questions in a property's chat: running (a spinner), or answered and not yet opened (bold).
+  const recent = useQuery({ queryKey: ["brain", "recent"], queryFn: () => api.get<{ recent: Record<string, string>; unseen: string[]; asking?: string[]; answered?: string[] }>("/brain/recent"), enabled: rkb, staleTime: 3_000,
+    refetchInterval: (query) => ((query.state.data?.asking?.length ?? 0) > 0 ? 4_000 : 60_000) });
+  const panel = usePanelWidth();
   // The frame only needs the review badge and the degrade banner — a 200-byte call, not the whole dashboard.
   const dash = useQuery({ queryKey: ["shell"], queryFn: () => api.get<{ unplaced: number; degrades: string[]; answering?: { property_id: string | null; question: string; job_id: string }[] }>("/shell"), enabled: rkb, staleTime: 5 * 60_000,
     // Poll while any answer is running so the sidebar spinner clears on its own.
@@ -179,10 +207,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="h-screen flex overflow-hidden bg-elev text-[13px]">
-      <aside className="w-[220px] shrink-0 flex flex-col bg-bg border-r border-line-soft">
+      <aside style={{ width: panel.w }} className="relative shrink-0 flex flex-col bg-bg border-r border-line-soft">
+        {/* Drag to make the panel wider or narrower; a double-click puts it back. */}
+        <div role="separator" aria-orientation="vertical" aria-label="Side panel width" title="Drag to resize · double-click to reset" onPointerDown={panel.drag} onDoubleClick={panel.reset}
+          className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize hover:bg-accent/30 active:bg-accent/40 transition-colors" />
         <div className="h-12 shrink-0 px-3 flex items-center gap-2">
           <div className="h-5 w-5 rounded bg-accent text-white grid place-items-center text-[11px] font-semibold">M</div>
-          <span className="text-[13px] font-semibold">MangoTree</span>
+          <span className="text-[14px] font-semibold">MangoTree</span>
           <span className="ml-auto text-[11px] text-faint">RKB</span>
         </div>
         {/* One scrolling body for the menu and the property lists (2026-10-27): with eighteen
@@ -197,8 +228,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               const active = href === "/" ? path === "/" : path.startsWith(href);
               const n = href === "/replies" ? counts.data?.drafts : href === "/chase" ? counts.data?.followups : href === "/bills" ? counts.data?.bills : 0;
               return (
-                <Link key={href} href={href} className={cn(ROW, "text-fg", active ? "bg-fg/[0.05]" : "hover:bg-fg/[0.04]")}>
-                  <Icon size={16} strokeWidth={1.6} style={tint(href)} /> <span className="truncate">{label}</span>
+                <Link key={href} href={href} className={cn(ROW, "text-fg", active ? ACTIVE : "hover:bg-fg/[0.04]")}>
+                  <Icon size={18} strokeWidth={1.6} style={tint(href)} /> <span className="truncate">{label}</span>
                   {(n || 0) > 0 && <span title={href === "/chase" ? "Follow-ups waiting for you" : undefined} className={cn(COUNT, href === "/chase" && (counts.data?.followups_high || 0) > 0 ? "text-critical font-medium" : "text-faint")}>{n}</span>}
                 </Link>
               );
@@ -208,25 +239,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               on the market (with the days since it was listed), and in foreclosure — the ones
               RKB is collecting through lawyers or the courts. The sorting comes from the same
               reading that draws the progress bar on the property's page. */}
-          {rkb && propertyGroups(props.data || [], counts.data?.groups, recent.data?.recent).map((g) => (
+          {rkb && propertyGroups(props.data || [], counts.data?.groups).map((g) => (
             <React.Fragment key={g.key}>
-              <div className={cn("mt-3 h-7 px-2 flex items-center gap-1.5 text-[12px] font-medium", HEADING[g.key] || "text-faint")}>
-                <g.icon size={14} strokeWidth={1.6} style={HEADING[g.key] ? undefined : tint(g.key)} /> <span>{g.label}</span> <span className={cn(COUNT, "text-[11px]")}>{g.rows.length}</span>
+              <div className={cn("mt-3 h-8 px-2 flex items-center gap-1.5 text-[13px] font-medium", HEADING[g.key] || "text-faint")}>
+                <g.icon size={16} strokeWidth={1.6} style={HEADING[g.key] ? undefined : tint(g.key)} /> <span>{g.label}</span> <span className={cn(COUNT, "text-[12px]")}>{g.rows.length}</span>
               </div>
               <nav className="flex flex-col gap-0.5">
                 {g.rows.map((p) => {
                   const active = path === `/property/${p.id}` || path.startsWith(`/property/${p.id}/`);
-                  const n = counts.data?.open?.[p.id] || 0;
                   const days = g.key === "market" ? counts.data?.market_days?.[p.id] : undefined;
                   // Something happened here in the last two days and this person has not opened the property since: a green mark until they do.
                   const fresh = (g.key === "construction" || g.key === "market") && !!recent.data?.unseen?.includes(p.id);
+                  // A question of this person's is being answered here (spinner), or was answered since they last had it open (bold, as Claude does).
+                  const asking = !!recent.data?.asking?.includes(p.id);
+                  const answered = !active && !asking && !!recent.data?.answered?.includes(p.id);
                   return (
-                    <Link key={p.id} href={`/property/${p.id}`} className={cn(ROW, "text-fg", active ? "bg-fg/[0.05]" : "hover:bg-fg/[0.04]")}>
+                    <Link key={p.id} href={`/property/${p.id}`} className={cn(ROW, "text-fg", active ? ACTIVE : "hover:bg-fg/[0.04]")}>
                       <PropertyMark label={p.label} colour={colourOf(p.id)} />
-                      <span className="truncate flex-1">{p.label}</span>
+                      <span className={cn("truncate flex-1", answered && "font-semibold")} title={answered ? "Your question here has been answered" : undefined}>{p.label}</span>
+                      {asking && <Spinner size={14} strokeWidth={1.8} className="shrink-0 animate-spin text-accent" aria-label="Answering your question" />}
                       {fresh && <span title="New since you last opened it" className="h-1.5 w-1.5 shrink-0 rounded-full bg-good" />}
                       {days != null && <span title={`${days} day${days === 1 ? "" : "s"} on the market`} className="text-[12px] font-normal text-faint tnum shrink-0">{days}d</span>}
-                      {n > 0 && <span title={`${n} item${n === 1 ? "" : "s"} need you`} className="text-[12px] font-medium text-high tnum shrink-0">{n}</span>}
                     </Link>
                   );
                 })}
@@ -239,7 +272,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {(older || olderActive) && (
             <nav className="flex flex-col gap-0.5">
               {olderNav.map(({ href, label, icon: Icon }) => (
-                <Link key={href} href={href} className={cn(ROW, path.startsWith(href) ? "bg-fg/[0.07] text-fg font-medium" : "text-faint hover:bg-fg/[0.04] hover:text-fg")}>
+                <Link key={href} href={href} className={cn(ROW, path.startsWith(href) ? cn(ACTIVE, "text-fg") : "text-faint hover:bg-fg/[0.04] hover:text-fg")}>
                   <Icon size={16} strokeWidth={1.6} /> <span className="truncate">{label}</span>
                   {href === "/review" && unplaced > 0 && <span className={cn(COUNT, "text-high font-medium")}>{unplaced}</span>}
                 </Link>
@@ -249,7 +282,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
         <div className="h-12 shrink-0 px-3 flex items-center gap-2">
           <div className="h-6 w-6 shrink-0 rounded-full bg-accent-soft text-accent grid place-items-center text-[10px] font-semibold">{initials(user.full_name || user.name)}</div>
-          <div className="min-w-0 flex-1 text-[13px] font-medium truncate" title={user.role}>{user.name}</div>
+          <div className="min-w-0 flex-1 text-[14px] font-medium truncate" title={user.role}>{user.name}</div>
           <button onClick={toggleTheme} className="h-6 w-6 grid place-items-center rounded text-faint hover:bg-fg/[0.06] hover:text-fg" title="Light or dark"><Sun size={16} strokeWidth={1.6} className="dark:hidden" /><Moon size={16} strokeWidth={1.6} className="hidden dark:block" /></button>
           <button onClick={async () => { await api.post("/auth/logout").catch(() => {}); qc.clear(); window.location.assign("/login"); }} className="h-6 w-6 grid place-items-center rounded text-faint hover:bg-fg/[0.06] hover:text-fg" title="Sign out"><LogOut size={16} strokeWidth={1.6} /></button>
         </div>

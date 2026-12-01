@@ -94,7 +94,7 @@ class Outbox:
             return False
 
     def save_draft(self, *, to: Sequence[Tuple[str, str]], subject: str, html: str, cc: Sequence[Tuple[str, str]] = (),
-                   attachments: Sequence[Tuple[str, bytes, str]] = ()) -> Dict[str, Any]:
+                   attachments: Sequence[Tuple[str, bytes, str]] = (), bcc: Sequence[Tuple[str, str]] = ()) -> Dict[str, Any]:
         """Create an unsent message in the mailbox's Drafts folder
         (``POST /users/{mailbox}/messages``; needs Mail.ReadWrite). Nothing is
         sent; the person opens Drafts, reads it and presses Send himself.
@@ -107,6 +107,7 @@ class Outbox:
             "body": {"contentType": "HTML", "content": html},
             "toRecipients": [{"emailAddress": {"address": a, "name": n or a}} for n, a in to],
             "ccRecipients": [{"emailAddress": {"address": a, "name": n or a}} for n, a in cc],
+            "bccRecipients": [{"emailAddress": {"address": a, "name": n or a}} for n, a in bcc],
             "attachments": [{"@odata.type": "#microsoft.graph.fileAttachment", "name": f, "contentType": ct,
                              "contentBytes": base64.b64encode(b).decode("ascii")} for f, b, ct in attachments],
         }

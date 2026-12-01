@@ -98,6 +98,7 @@ export function BrainChat({ propertyId, className, initialQuestion, bar = true }
     try {
       const { job_id } = await api.post<{ job_id: string }>(`/brain/chat/threads/${thread.thread_id}/ask`, { text: question, file_ids: sending.map((f) => f.file_id) });
       attach(job_id, question, sending);
+      qc.invalidateQueries({ queryKey: ["brain", "recent"] });       // the side panel shows the question running on this property
     } catch (e) { toast.error(errText(e, "Could not send")); setText(question); setFiles(sending); }
   };
   const stop = async () => { if (live) { await api.post(`/brain/chat/jobs/${live.jobId}/stop`).catch(() => {}); } };

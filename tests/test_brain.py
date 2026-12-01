@@ -521,7 +521,8 @@ def test_an_outlook_draft_is_a_reply_all_in_the_conversation_of_the_email_it_ans
     assert body.index("The ALTA confirms it.") < body.index("QUOTED ORIGINAL") and body.startswith("<html><body dir=\"ltr\"><p>Wes,")   # our text above the quote
     assert "toRecipients" not in patch                                         # everyone Outlook addressed stays as addressed
     cc = [x["emailAddress"]["address"].lower() for x in patch["ccRecipients"]]
-    assert cc == ["kelly@roiblocks.com", "jp@mtreh.com", "manjunath@mtreh.com"]  # the draft's extra person added; the mailbox itself never
+    assert cc == ["kelly@roiblocks.com", "manjunath@mtreh.com"]  # the draft's extra person added; the mailbox itself never; JP Sir off the copy line
+    assert [x["emailAddress"]["address"] for x in patch["bccRecipients"]] == ["jp@mtreh.com"]   # ... and in Bcc (2026-12-01)
     assert updates["outlook"]["as_reply"] is True
 
 
@@ -529,6 +530,7 @@ def test_when_the_original_is_not_in_outlook_it_says_so_instead_of_pretending(mo
     w, calls, saved_new, updates = _outlook_writer(monkeypatch, original_found=False)
     info = w.to_outlook("d1")
     assert info["as_reply"] is False and len(saved_new) == 1 and "Gmail" in info["why_not"]
+    assert saved_new[0]["bcc"] == [("Jaspreet Pahwa", "jp@mtreh.com")]
     assert not any(c[0] == "POST" for c in calls)
 
 
@@ -1652,3 +1654,38 @@ def test_only_the_signature_comes_off_and_only_from_the_end():
     assert cm.tidy("Received: $500 from the title company today.\nPlease book it.") == "Received: $500 from the title company today.\nPlease book it."
     dump = "The message was blocked.\nARC-Seal: i=1; a=rsa-sha256;\n b=RH9HqyPLad6GxfTTUPlWM5v7L1TTZ59UzLUodXwdV45eLz+s0nP36xfu64PQdWP\nX-Received: by 2002:a05\nX-Gm-Gg: AYBFou216pY8Jh4+lRXHWMLnpURat00gZL9r5qSqfyB2\nSubject: Re: Windows"
     assert cm.tidy(dump) == "The message was blocked.\n(… 4 lines of mail-server headers left out)\nSubject: Re: Windows"
+
+
+def test_jp_sir_is_never_on_to_or_copy_and_always_in_bcc_unless_the_reply_is_written_to_him():
+    from types import SimpleNamespace
+    from mangotree.brain.drafts import DraftWriter
+    w = DraftWriter.__new__(DraftWriter)
+    w.mongo = SimpleNamespace()            # no people on file: JP Sir's own address is still known
+    d = {"to": [{"email": "wes@roiblocks.com"}], "cc": [{"email": "JP@mtreh.com", "name": "JP"}, {"email": "rakesh@mtreh.com"}]}
+    lines = w.lines_of(d)
+    assert [c["email"] for c in lines["cc"]] == ["rakesh@mtreh.com"] and [b["email"] for b in lines["bcc"]] == ["jp@mtreh.com"]
+    to_him = w.lines_of({"to": [{"email": "jp@mtreh.com"}], "cc": []})
+    assert to_him["bcc"] == [] and [t["email"] for t in to_him["to"]] == ["jp@mtreh.com"]
+
+
+def test_send_answers_at_once_and_outlook_sends_behind(monkeypatch):
+    import threading
+    from types import SimpleNamespace
+    from mangotree.brain.drafts import DraftWriter
+    import mongomock
+    db = mongomock.MongoClient().db
+    db.drafts.insert_one({"draft_id": "d1", "status": "ready", "to": [{"email": "wes@roiblocks.com"}], "body": "Hello"})
+    gate, delivered = threading.Event(), []
+    w = DraftWriter.__new__(DraftWriter)
+    w.store = SimpleNamespace(drafts=db.drafts, get_draft=lambda i: db.drafts.find_one({"draft_id": i}, {"_id": 0}),
+                              update_draft=lambda i, f: db.drafts.update_one({"draft_id": i}, {"$set": f}))
+    monkeypatch.setattr(DraftWriter, "_deliver", lambda self, d, by: (gate.wait(5), delivered.append(d["draft_id"])))
+    done = threading.Event()
+    out = w.send_soon("d1", {"user_id": "rakesh"}, on_done=done.set)
+    assert out["sending_at"] and not delivered                       # back before Outlook has done anything
+    try:
+        w.send_soon("d1", {"user_id": "rakesh"})                       # a second press while it is on its way
+        assert False, "a second press must be refused"
+    except ValueError as exc:
+        assert "being sent" in str(exc)
+    gate.set(); assert done.wait(5) and delivered == ["d1"]

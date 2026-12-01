@@ -35,8 +35,11 @@ export default function PropertyPage() {
   const qc = useQueryClient();
   const general = pid === "_general";
   // Opening a property is "seeing" it: its green mark in the side panel goes.
+  // Leaving it is "seeing" it too: an answer that came while it was open is not shown in bold afterwards.
   React.useEffect(() => {
-    api.post(`/brain/properties/${pid}/seen`).then(() => qc.invalidateQueries({ queryKey: ["brain", "recent"] })).catch(() => {});
+    const seen = () => api.post(`/brain/properties/${pid}/seen`).then(() => qc.invalidateQueries({ queryKey: ["brain", "recent"] })).catch(() => {});
+    seen();
+    return () => { seen(); };
   }, [pid, qc]);
   React.useEffect(() => {
     if (general) return;

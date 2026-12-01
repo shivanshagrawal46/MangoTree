@@ -54,6 +54,11 @@ SUBMIT_DRAFT = {
 
 _USERS = {"rakesh": "ceo", "jp": "accountant", "manjunath": "operations"}
 
+#: JP Sir is never on the To or Copy line of a written reply; he is in Bcc on every one (admin, 2026-12-01:
+#: "remove jp sir from every email drafted, keep him bcc in every email"). Only when the reply is written TO
+#: him (he is the one being answered) does he stay in To, and then a Bcc to him would be a second copy.
+JP = {"name": "Jaspreet Pahwa", "email": "jp@mtreh.com"}
+
 
 def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "")).strip().lower()
@@ -111,6 +116,33 @@ class DraftWriter:
         addr = next((a for a in his if a.endswith("@mtreh.com")), his[0])
         name = (self.records.people_by_address().get(addr) or {}).get("display_name") or "Rakesh Bhargava"
         return cc + [{"name": name, "email": addr}]
+
+    # ------------------------------------------------------- JP Sir in Bcc
+    def jp_addresses(self) -> set:
+        """Every address of JP Sir's (looked up once)."""
+        got = self.__dict__.get("_jp")
+        if got is None:
+            got = {JP["email"]}
+            try:
+                got |= set(self.sender_addresses("jp"))
+            except Exception:
+                pass
+            self._jp = got
+        return got
+
+    def is_jp(self, person: Dict[str, Any]) -> bool:
+        return str((person or {}).get("email") or "").strip().lower() in self.jp_addresses()
+
+    def without_jp(self, people_: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        return [p for p in people_ or [] if not self.is_jp(p)]
+
+    def bcc_of(self, d: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Who a reply goes to in Bcc: JP Sir, unless the reply is written to him."""
+        return [] if any(self.is_jp(t) for t in d.get("to") or []) else [dict(JP)]
+
+    def lines_of(self, d: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
+        """To, Copy and Bcc as the reply goes out: JP Sir off To (unless it is written to him) and off Copy, and in Bcc."""
+        return {"to": list(d.get("to") or []), "cc": self.without_jp(d.get("cc")), "bcc": self.bcc_of(d)}
 
     def _user(self, sender: str) -> Dict[str, Any]:
         u = self.mongo.db["users"].find_one({"user_id": sender}, {"_id": 0, "user_id": 1, "name": 1, "role": 1}) or {}
@@ -290,7 +322,7 @@ class DraftWriter:
                                 "open": open_problems}
         to_people = people or kit._people(to_default)
         doc = {"property_ids": [p for p in pids if p], "reply_to_sha": email_sha, "thread_key": art.get("thread_key"),
-               "to": to_people, "cc": self.with_rakesh_copied(sender, to_people, kit._people(out.get("cc") or [])),
+               "to": to_people, "cc": self.without_jp(self.with_rakesh_copied(sender, to_people, kit._people(out.get("cc") or []))),
                "subject": str(out.get("subject") or f"Re: {art.get('subject') or ''}").strip()[:300], "body": body,
                "note": note[:2500], "sender": sender, "origin": "auto", "why": why, "urgency": urgency,
                "points": list(points), "in_reply_to": self._answers(art),
@@ -537,6 +569,7 @@ class DraftWriter:
         token = g.auth.access_token(DRAFT_SCOPES)
         headers = {"Authorization": f"Bearer {token}"}
         content = body_html(d.get("body") or "")
+        lines = self.lines_of(d)
         base = f"{GRAPH_ROOT}/users/{quote(g.mailbox)}"
         wait = max(g.timeout, 60)
 
@@ -564,16 +597,22 @@ class DraftWriter:
                 at = re.search(r"<body[^>]*>", quoted, re.I)
                 patch: Dict[str, Any] = {"body": {"contentType": "HTML", "content": (quoted[:at.end()] + content + quoted[at.end():]) if at else content + quoted}}
                 # Reply all: everyone Outlook addressed stays. People the draft names who are not
-                # already on it are added; the mailbox itself is never added.
+                # already on it are added; the mailbox itself is never added. JP Sir comes off To
+                # (unless the reply is written to him) and off Copy, and goes in Bcc (2026-12-01).
                 to_now, cc_now = list(reply.get("toRecipients") or []), list(reply.get("ccRecipients") or [])
-                on_it = {addr(x) for x in to_now + cc_now} | {str(g.mailbox).lower()}
-                add_to = [person(t) for t in d.get("to") or [] if t.get("email") and t["email"].lower() not in on_it]
+                keep_jp_in_to = not lines["bcc"]
+                to_kept = [x for x in to_now if keep_jp_in_to or addr(x) not in self.jp_addresses()]
+                cc_kept = [x for x in cc_now if addr(x) not in self.jp_addresses()]
+                on_it = {addr(x) for x in to_kept + cc_kept} | {str(g.mailbox).lower()}
+                add_to = [person(t) for t in lines["to"] if t.get("email") and t["email"].lower() not in on_it]
                 on_it |= {addr(x) for x in add_to}
-                add_cc = [person(t) for t in d.get("cc") or [] if t.get("email") and t["email"].lower() not in on_it]
-                if add_to or not to_now:
-                    patch["toRecipients"] = to_now + add_to
-                if add_cc:
-                    patch["ccRecipients"] = cc_now + add_cc
+                add_cc = [person(t) for t in lines["cc"] if t.get("email") and t["email"].lower() not in on_it]
+                if add_to or not to_kept or len(to_kept) != len(to_now):
+                    patch["toRecipients"] = to_kept + add_to
+                if add_cc or len(cc_kept) != len(cc_now):
+                    patch["ccRecipients"] = cc_kept + add_cc
+                if lines["bcc"]:
+                    patch["bccRecipients"] = [person(t) for t in lines["bcc"]]
                 r2 = g._session.patch(f"{base}/messages/{quote(reply['id'])}", json=patch, headers=headers, timeout=wait)
                 if r2.status_code == 200:
                     created = r2.json()
@@ -586,8 +625,9 @@ class DraftWriter:
                 why_not = f"Outlook would not create a reply to the original email (HTTP {r.status_code})"
                 logger.info("outlook reply draft: createReplyAll HTTP %s — falling back to a new draft", r.status_code)
         if created is None:
-            saved = ob.save_draft(to=[(t.get("name") or "", t["email"]) for t in d.get("to") or [] if t.get("email")],
-                                  cc=[(t.get("name") or "", t["email"]) for t in d.get("cc") or [] if t.get("email")],
+            saved = ob.save_draft(to=[(t.get("name") or "", t["email"]) for t in lines["to"] if t.get("email")],
+                                  cc=[(t.get("name") or "", t["email"]) for t in lines["cc"] if t.get("email")],
+                                  bcc=[(t.get("name") or "", t["email"]) for t in lines["bcc"]],
                                   subject=d.get("subject") or "", html=content)
             info: Dict[str, Any] = {"message_id": saved.get("graph_message_id"), "web_link": saved.get("web_link"), "as_reply": False, "why_not": why_not}
         else:
@@ -623,28 +663,62 @@ class DraftWriter:
         in Sent Items in the same conversation. The draft is marked sent with who pressed Send and when, and the
         to-do that said "reply to this" leaves the list with it. One press sends once: a second press while the
         first is still on its way is refused."""
-        from urllib.parse import quote
-        from mangotree.ingest.graph_auth import SEND_SCOPES
-        from mangotree.mail.outbox import GRAPH_ROOT, Outbox
+        return self._deliver(self._claim(draft_id), by)
+
+    def _claim(self, draft_id: str) -> Dict[str, Any]:
+        """Check the reply can go and mark it as on its way, so a second press is refused. Database only: quick."""
         d = self.store.get_draft(draft_id)
         if not d:
             raise KeyError(draft_id)
         no = self.cannot_send(d)
         if no:
             raise ValueError(no)
-        g = Outbox(self.mongo)._graph()
-        token = g.auth.access_token(SEND_SCOPES)          # asked for before anything is made in Outlook: no half-made email is left behind
         claimed = self.store.drafts.find_one_and_update(
             {"draft_id": draft_id, "status": "ready", "$or": [{"sending_at": None}, {"sending_at": {"$exists": False}}, {"sending_at": {"$lt": now() - self.SENDING_FOR}}]},
-            {"$set": {"sending_at": now()}})
+            {"$set": {"sending_at": now(), "send_try": None}})
         if not claimed:
             raise ValueError("This reply is being sent right now.")
+        return {**d, "sending_at": now(), "send_try": None}
+
+    def send_soon(self, draft_id: str, by: Dict[str, Any], on_done=None) -> Dict[str, Any]:
+        """Send without making the page wait (admin, 2026-12-01: "it shows sending for 5 to 10 seconds; it should be a
+        second, like Gmail"). The reply is checked and marked as on its way at once; Outlook's part (making the reply in
+        the conversation and sending it, which takes those seconds) runs behind. If Outlook refuses, the reply comes back
+        to the list with ``send_try.error`` saying why, and nothing went out."""
+        import threading
+        d = self._claim(draft_id)
+
+        def work():
+            try:
+                self._deliver(d, by)
+            except Exception:
+                pass                      # _deliver has already put the reply back with the reason
+            finally:
+                if on_done:
+                    try:
+                        on_done()
+                    except Exception:
+                        logger.exception("after sending draft %s", draft_id)
+        threading.Thread(target=work, daemon=True, name=f"send-{draft_id}").start()
+        return d
+
+    def _deliver(self, d: Dict[str, Any], by: Dict[str, Any]) -> Dict[str, Any]:
+        """Outlook's part of Send, for a reply already claimed by ``_claim``."""
+        from urllib.parse import quote
+        from mangotree.ingest.graph_auth import SEND_SCOPES
+        from mangotree.mail.outbox import GRAPH_ROOT, Outbox
+        draft_id = d["draft_id"]
         who = by.get("name") or by.get("user_id") or "RKB"
 
         def failed(why: str, exc: Optional[BaseException] = None) -> RuntimeError:
             self.store.update_draft(draft_id, {"sending_at": None, "send_try": {"at": now(), "by": by.get("user_id"), "error": why[:300]}})
             logger.warning("draft %s: send failed: %s", draft_id, why)
             return RuntimeError(why)
+        try:
+            g = Outbox(self.mongo)._graph()
+            token = g.auth.access_token(SEND_SCOPES)      # asked for before anything is made in Outlook: no half-made email is left behind
+        except Exception as exc:
+            raise failed(f"The mailbox could not be reached, so nothing was sent: {str(exc)[:200]}") from exc
         try:
             info = self.to_outlook(draft_id)              # the whole email, placed in the conversation
         except Exception as exc:
