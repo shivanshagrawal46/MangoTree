@@ -1788,3 +1788,10 @@ def test_weekly_never_gives_rakesh_sir_a_bill_and_the_email_becomes_a_draft_only
     assert weekly_sendable(made[0]) and holders(made[0]) == ["rakesh", "manjunath"]
     other = {"draft_id": "d-x", "sender": "rakesh", "origin": "reply"}
     assert not weekly_sendable(other) and holders(other) == ["rakesh"]
+
+
+def test_bold_marks_go_out_bold_and_do_not_count_as_an_edit():
+    out = body_html("Dear Wes,\n\nSend **the signed change order** by **Friday**.\n2 ** 3 stays, so does **  x**.")
+    assert "<b>the signed change order</b>" in out and "<b>Friday</b>" in out
+    assert "2 ** 3 stays" in out and "**  x**" in out
+    assert similarity("Send **the order** now", "Send the order now") == 1.0

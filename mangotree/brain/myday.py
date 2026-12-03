@@ -463,11 +463,13 @@ class MyDay:
         steps = ("Read it, change what needs changing, and send it from your own mailbox with Rakesh Sir in copy. "
                  "It stays on the list in MangoTree until it has gone out; once it has, it leaves the list by itself.")
         body = str(d.get("body") or "").strip()
+        bolded = re.sub(r"\*\*(?=\S)([^\n]+?)(?<=\S)\*\*", r"<b>\1</b>", _html.escape(body))  # **words** shown bold (2026-12-03)
+        body = re.sub(r"\*\*(?=\S)([^\n]+?)(?<=\S)\*\*", r"\1", body)
         link = f"{PUBLIC_URL}/replies/{d['draft_id']}"
         head = [TEST_NOTE] if test else []
         note = [f"Note from {who}: {team['note']}"] if team.get("note") else []
         html = _wrap([_p(x) for x in head] + [_p(intro)] + [_p(x) for x in note] + [_table(rows), _h("The reply as written"),
-                     f'<div style="margin:6px 0 12px;padding:12px 14px;border:1px solid #d9d9d9;border-radius:6px;white-space:pre-wrap">{_html.escape(body)}</div>',
+                     f'<div style="margin:6px 0 12px;padding:12px 14px;border:1px solid #d9d9d9;border-radius:6px;white-space:pre-wrap">{bolded}</div>',
                      f'<p style="margin:14px 0"><a href="{_html.escape(link)}" style="color:#0b6b4f">Open it in MangoTree</a></p>', _p(steps), _p("All times are US Eastern.", small=True)])
         text = "\n".join(head + [intro] + note + ["", _text_rows(rows), "", "THE REPLY AS WRITTEN", "", body, "", f"Open it in MangoTree: {link}", "", steps, "All times are US Eastern."])
         return {"subject": f"{'TEST — ' if test else ''}From {who}, for you to send: {d.get('subject') or '(no subject)'}"[:180], "html": html, "text": text}

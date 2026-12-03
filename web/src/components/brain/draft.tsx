@@ -109,7 +109,6 @@ export function DraftCard({ draft, compact, onChange, showProperty = true, roomy
   const { user } = useUser();
   const qc = useQueryClient();
   const [ask, setAsk] = React.useState<"send" | "team" | null>(null);
-  const area = React.useRef<HTMLTextAreaElement>(null);
   // The email it answers comes with a single draft, not with a list of them: fetched when the card is opened.
   const whole = useQuery({ queryKey: ["brain", "draft-original", draft.draft_id], queryFn: () => api.get<Draft>(`/brain/drafts/${draft.draft_id}`),
     enabled: open && !!draft.reply_to_sha && !draft.original, staleTime: 10 * 60_000 });
@@ -120,7 +119,6 @@ export function DraftCard({ draft, compact, onChange, showProperty = true, roomy
   if (draft !== seen && (draft.draft_id !== seen.draft_id || draft.body !== seen.body || draft.subject !== seen.subject || draft.status !== seen.status)) {
     setSeen(draft); setD(draft); setBody(draft.body || ""); setSubject(draft.subject || "");
   }
-  React.useLayoutEffect(() => { const el = area.current; if (el) { el.style.height = "auto"; el.style.height = `${el.scrollHeight + 2}px`; } }, [body, open]);
 
   const patch = async (fields: Partial<Draft>, label?: string) => {
     setBusy(label || "save");
@@ -259,8 +257,7 @@ export function DraftCard({ draft, compact, onChange, showProperty = true, roomy
           {/* A reply that has gone (or was set aside) can still be read and copied in full: its words stay dark,
               the boxes only stop taking changes. (A switched-off box is drawn in pale grey by the browser.) */}
           <Input value={subject} onChange={(e) => setSubject(e.target.value)} onBlur={saveIfChanged} readOnly={done} className={cn("mb-2 font-medium text-fg", roomy ? "h-10 text-[15px]" : "text-[13px]")} aria-label="Subject" />
-          <textarea ref={area} value={body} onChange={(e) => setBody(e.target.value)} onBlur={saveIfChanged} readOnly={done} spellCheck
-            className={cn("w-full rounded-lg border border-line bg-elev px-3.5 py-3 text-fg whitespace-pre-wrap focus:outline-none focus:border-accent resize-none min-h-[120px]", roomy ? "px-4 py-3.5 text-[16px] leading-[1.7]" : "text-[13px] leading-[1.65]")} aria-label="Email text" />
+          <Body value={body} onChange={setBody} onBlur={saveIfChanged} readOnly={done} roomy={roomy} />
           <Files d={d} done={done} missing={missing} roomy={roomy} onChange={(next) => { setD(next); onChange?.(next); refresh(); }} />
           {redo && (
             <div className="mt-2 flex gap-2">
@@ -279,7 +276,7 @@ export function DraftCard({ draft, compact, onChange, showProperty = true, roomy
                     {!weeklyByManju && <Button size="sm" onClick={toOutlook} disabled={!!busy}><MailOpen size={13} /> {busy === "outlook" ? "Placing…" : d.outlook?.saved_at ? "Update in Outlook Drafts" : "Put in Outlook Drafts"}</Button>}
                   </>
                 )}
-                <Button size="sm" onClick={async () => { if (await copy(`Subject: ${subject}\n\n${body}`)) toast.success("Copied"); }}><Copy size={13} /> Copy</Button>
+                <Button size="sm" onClick={async () => { if (await copy(`Subject: ${subject}\n\n${unbold(body)}`)) toast.success("Copied"); }}><Copy size={13} /> Copy</Button>
                 {d.reply_to_sha && d.origin !== "chat" && <Button size="sm" variant="ghost" onClick={() => setRedo((v) => !v)}><RefreshCw size={13} /> Rewrite</Button>}
                 <Button size="sm" variant="ghost" onClick={() => patch({ status: "sent" }, "sent").then(() => toast.success("Marked as sent"))}><Check size={13} /> I sent it</Button>
                 <Button size="sm" variant="ghost" onClick={() => patch({ status: "dismissed" }, "dismiss")}><X size={13} /> Not needed</Button>
@@ -359,6 +356,67 @@ function TeamPick({ already, busy, onCancel, onSend }: { already: string[]; busy
         <Button variant="ghost" onClick={onCancel} disabled={busy}>Cancel</Button>
         <Button variant="primary" disabled={busy || picked.length === 0} onClick={() => onSend(all.filter((p) => picked.includes(p.person)), note.trim())}><Users size={13} /> {busy ? "Sending…" : "Send to team"}</Button>
       </div>
+    </div>
+  );
+}
+
+/* Bold in a reply (2026-12-03: "we also require bold if we need to bold anything"). The words are kept as plain text
+   and a bold run as **words** on one line — the server's rule (drafts.BOLD) — so the writer, the checks and the
+   comparison with what was sent all keep working on text. The box shows the bold, and it goes out as bold. */
+const BOLD = /\*\*(?=\S)([^\n]+?)(?<=\S)\*\*/g;
+export const unbold = (t: string) => (t || "").replace(BOLD, "$1");
+const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+function toHtml(text: string) {
+  const h = esc(text || "").replace(BOLD, "<b>$1</b>").replace(/\n/g, "<br>");
+  return text.endsWith("\n") ? h + "<br>" : h; // a last line break needs a second one to show
+}
+/** The box's contents back to text: <b>/<strong>/bold style become **…**, kept to one line and with spaces outside the marks. */
+function fromDom(root: HTMLElement) {
+  const walk = (n: Node, inBold: boolean): string => {
+    if (n.nodeType === Node.TEXT_NODE) return (n.textContent || "").replace(/ /g, " ");
+    if (!(n instanceof HTMLElement)) return "";
+    if (n.tagName === "BR") return "\n";
+    const w = n.style.fontWeight;
+    const bold = !inBold && (n.tagName === "B" || n.tagName === "STRONG" || w === "bold" || Number(w) >= 600);
+    let inner = Array.from(n.childNodes).map((c) => walk(c, inBold || bold)).join("");
+    if (bold) inner = inner.split("\n").map((s) => { const m = s.match(/^(\s*)(.*?)(\s*)$/)!; return m[2] ? `${m[1]}**${m[2]}**${m[3]}` : s; }).join("\n");
+    if ((n.tagName === "DIV" || n.tagName === "P") && n !== root) return (n.previousSibling ? "\n" : "") + inner;
+    return inner;
+  };
+  let t = walk(root, false);
+  if (root.lastChild instanceof HTMLElement && root.lastChild.tagName === "BR" && t.endsWith("\n")) t = t.slice(0, -1);
+  return t.replace(/\*\*\*\*/g, "");
+}
+
+/* The reply's words. It grows with its text by itself, so typing never makes the page jump (2026-12-03: "whenever
+   we click in the draft email to write in, it automatically scrolls down" — the old box shrank to nothing and grew
+   back on every key, and the page's scroll was cut short each time). */
+function Body({ value, onChange, onBlur, readOnly, roomy }: { value: string; onChange: (t: string) => void; onBlur: () => void; readOnly: boolean; roomy?: boolean }) {
+  const el = React.useRef<HTMLDivElement>(null);
+  const mine = React.useRef<string | null>(null);
+  // Text from outside (a rewrite, another version) is drawn again; the box's own typing is not, so the cursor stays put.
+  React.useLayoutEffect(() => { if (el.current && value !== mine.current) { el.current.innerHTML = toHtml(value); mine.current = value; } }, [value]);
+  const changed = () => { if (!el.current) return; const t = fromDom(el.current); mine.current = t; onChange(t); };
+  const bold = () => { el.current?.focus({ preventScroll: true }); document.execCommand("styleWithCSS", false, "false"); document.execCommand("bold"); changed(); };
+  return (
+    <div className="rounded-lg border border-line bg-elev focus-within:border-accent">
+      {!readOnly && (
+        <div className="flex items-center gap-1 border-b border-line px-1.5 py-1">
+          <button type="button" onMouseDown={(e) => { e.preventDefault(); bold(); }} title="Bold (Ctrl+B)" aria-label="Bold"
+            className="grid h-7 w-7 place-items-center rounded text-[14px] font-bold text-muted hover:bg-hover hover:text-fg">B</button>
+          <span className="text-[11.5px] text-faint">Select words and press B, or Ctrl+B</span>
+        </div>
+      )}
+      <div ref={el} contentEditable={!readOnly} suppressContentEditableWarning role="textbox" aria-multiline aria-label="Email text" spellCheck
+        onInput={changed} onBlur={onBlur}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); document.execCommand("insertLineBreak"); changed(); }
+          if ((e.ctrlKey || e.metaKey) && (e.key === "i" || e.key === "u")) e.preventDefault(); // bold only: the email is sent as plain text with bold
+        }}
+        onPaste={(e) => { e.preventDefault(); document.execCommand("insertText", false, e.clipboardData.getData("text/plain")); changed(); }}
+        onDrop={(e) => e.preventDefault()}
+        className={cn("min-h-[120px] w-full whitespace-pre-wrap break-words text-fg focus:outline-none [&_b]:font-bold [&_strong]:font-bold",
+          roomy ? "px-4 py-3.5 text-[16px] leading-[1.7]" : "px-3.5 py-3 text-[13px] leading-[1.65]")} />
     </div>
   );
 }
@@ -504,7 +562,7 @@ export function DraftRow({ draft, onOpen }: { draft: Draft; onOpen: () => void }
           {(draft.verification?.open?.length || 0) > 0 && <Badge tone="high">{draft.verification!.open.length} to check</Badge>}
         </div>
         <div className="text-xs text-muted mt-0.5 truncate">{draft.in_reply_to?.from_name ? `Answers ${draft.in_reply_to.from_name}'s email of ${fmtDate(draft.in_reply_to.date, "d MMM")}` : `To ${people(draft.to)}`}{names ? ` · ${names}` : ""}</div>
-        <div className="text-[12.5px] text-muted mt-1 line-clamp-2 leading-relaxed">{(draft.body || "").replace(/\s+/g, " ").slice(0, 220)}</div>
+        <div className="text-[12.5px] text-muted mt-1 line-clamp-2 leading-relaxed">{unbold(draft.body || "").replace(/\s+/g, " ").slice(0, 220)}</div>
       </div>
       <span className="text-[11px] text-faint shrink-0 mt-0.5">{ago(draft.created_at)}</span>
     </button>

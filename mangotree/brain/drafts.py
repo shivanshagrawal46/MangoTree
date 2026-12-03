@@ -64,8 +64,24 @@ _USERS = {"rakesh": "ceo", "jp": "accountant", "manjunath": "operations"}
 JP = {"name": "Jaspreet Pahwa", "email": "jp@mtreh.com"}
 
 
+#: Bold in a reply (2026-12-03: "we also require bold if we need to bold anything"). The body stays plain text and a
+#: bold run is kept as **words**, on one line, no space just inside the stars: the reply box shows it bold, and it
+#: goes out as <b>words</b>. The same rule is in the web page (draft.tsx, BOLD).
+BOLD = re.compile(r"\*\*(?=\S)([^\n]+?)(?<=\S)\*\*")
+
+
+def plain(text: str) -> str:
+    """The words without the bold marks: for comparing, and anywhere only plain text can go."""
+    return BOLD.sub(r"\1", text or "")
+
+
+def bold_html(escaped: str) -> str:
+    """Already HTML-escaped text: its **marks** become <b> (stars are not touched by escaping)."""
+    return BOLD.sub(r"<b>\1</b>", escaped)
+
+
 def _norm(text: str) -> str:
-    return re.sub(r"\s+", " ", (text or "")).strip().lower()
+    return re.sub(r"\s+", " ", plain(text)).strip().lower()
 
 
 def similarity(a: str, b: str) -> float:
@@ -91,7 +107,7 @@ def _left_open(verdict: Dict[str, Any]) -> str:
 
 def body_html(body: str) -> str:
     paras = [p for p in re.split(r"\n{2,}", (body or "").strip()) if p.strip()]
-    return "".join(f"<p>{html.escape(p).replace(chr(10), '<br>')}</p>" for p in paras)
+    return "".join(f"<p>{bold_html(html.escape(p)).replace(chr(10), '<br>')}</p>" for p in paras)
 
 
 class DraftWriter:

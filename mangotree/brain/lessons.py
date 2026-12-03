@@ -93,7 +93,8 @@ SCHEMA = {
 
 
 def _norm(t: str) -> str:
-    return re.sub(r"\s+", " ", (t or "")).strip().lower()
+    # Bold marks (**words**) are not an edit of the words.
+    return re.sub(r"\s+", " ", re.sub(r"\*\*(?=\S)([^\n]+?)(?<=\S)\*\*", r"\1", t or "")).strip().lower()
 
 
 def changed_enough(before: str, after: str) -> bool:
