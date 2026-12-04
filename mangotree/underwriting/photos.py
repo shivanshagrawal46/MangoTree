@@ -28,6 +28,7 @@ from typing import Any, Callable, Dict, List, Optional
 from . import engine as E
 
 MAX_PHOTOS = 80          # in one reading
+MAX_TOKENS = 40000       # for the answer and the thinking before it; at 16,000 a long reading was cut off part-way (4 Dec 2026)
 MATCHES, LOOK, NO = "matches", "look", "does_not_match"
 WORD = {MATCHES: "Matches what was entered", LOOK: "For a person to look", NO: "Does not match what was entered"}
 
@@ -53,6 +54,10 @@ Work like a careful construction manager, not a salesman:
 
 BE BRIEF. The reader looks at this for a few seconds, next to the photographs themselves (4 Dec 2026: "writing so long,
 what is wrong"; "while just giving a quick look the person should get to understand everything"). So:
+- rkb_view: ONE line, at most 28 words: your own view of this house as RKB's lender (4 Dec 2026: "the view of AI on the
+  property in one line ... from the RKB perspective"). Is RKB's money safe in this house on what the photographs show:
+  can the work be finished inside the budget and the house sold at the value entered? Say so plainly and give the one
+  main reason. Weigh the answer of RKB's rules given on the file. It is an opinion for a person to weigh, not a decision.
 - headline: one sentence, at most 14 words, the single most important thing.
 - key_points: at most 4, each at most 12 words, the things a person must check before RKB goes on.
 - summary: at most 2 sentences, 40 words.
@@ -71,6 +76,7 @@ Amounts in dollars come only from the proposal or the file: never estimate a cos
 SCHEMA: Dict[str, Any] = {
     "type": "object",
     "properties": {
+        "rkb_view": {"type": "string", "description": "One line, at most 28 words: your view of this house as RKB's lender. Is RKB's money safe in it on what the photographs show, and the one main reason."},
         "headline": {"type": "string", "description": "One sentence, at most 14 words: the single most important thing about this house."},
         "key_points": {"type": "array", "items": {"type": "string"}, "description": "At most 4 points, each at most 12 words: what a person must check before RKB goes on."},
         "summary": {"type": "string", "description": "At most two short sentences (40 words): the condition of the house and whether the budget fits it."},
@@ -98,7 +104,7 @@ SCHEMA: Dict[str, Any] = {
         "matches_why": {"type": "string"},
         "questions": {"type": "array", "items": {"type": "string"}, "description": "Up to six short questions RKB should put to ROI Blocks or the contractor."},
     },
-    "required": ["summary", "work_level", "occupied", "areas", "red_flags", "proposal_lines", "missing_from_proposal", "not_photographed", "scope_fits", "matches", "matches_why", "questions"],
+    "required": ["rkb_view", "headline", "summary", "work_level", "occupied", "areas", "red_flags", "proposal_lines", "missing_from_proposal", "not_photographed", "scope_fits", "matches", "matches_why", "questions"],
 }
 
 
@@ -139,6 +145,9 @@ def _facts_block(doc: Dict[str, Any]) -> str:
              "Owner lives in the house, as entered: %s" % ({True: "yes", False: "no"}.get(f.get("owner_lives_there"), "not answered"))]
     if m.get("purchase"):
         lines.append("Purchase price: $%s" % format(m["purchase"], ",.2f"))
+    if a.get("headline"):          # so its one-line view is the lender's, not only a builder's
+        r = a.get("rule_65") or {}
+        lines.append("What RKB's rules answer on these figures: %s%s" % (a["headline"], (" RKB's money would be %.1f%% of the value after repair; the limit is 65%%." % (E._n(r.get("ratio")) * 100)) if r.get("ratio") else ""))
     return "\n".join(lines)
 
 
@@ -168,8 +177,11 @@ def review(doc: Dict[str, Any], load: Callable[[str], Optional[bytes]], *, propo
         raise RuntimeError("none of the photos could be opened")
     before = METER.snapshot()
     raw = _structured(system=[{"type": "text", "text": SYSTEM}], user=blocks, tool_name="read_photos", schema=SCHEMA,
-                      description="What the photographs of the house show, for the lender.", max_tokens=16000)
+                      description="What the photographs of the house show, for the lender.", max_tokens=MAX_TOKENS)
     usage = METER.summarize(METER.diff(before, METER.snapshot()))
+    cut = [k for k in SCHEMA["required"] if k not in raw]
+    if cut:          # the answer ran out of room part-way: a half reading (no proposal lines, no questions) must never be kept as if whole
+        raise RuntimeError("the reading was cut off before it finished (%s not written); nothing was kept, read again" % ", ".join(cut))
     return tidy(raw, photos=photos, read=read, unread=unread, proposal=(proposal or {}).get("name"), usage=usage)
 
 
@@ -181,7 +193,7 @@ def tidy(raw: Dict[str, Any], *, photos: List[Dict[str, Any]], read: List[int], 
     word is never better than its own findings (someone living there is never "matches")."""
     ok = set(read)
     nums = lambda xs: [int(x) for x in (xs or []) if isinstance(x, int) and x in ok]      # noqa: E731
-    out: Dict[str, Any] = {k: raw.get(k) for k in ("headline", "summary", "work_level", "occupied", "occupied_why", "scope_fits", "scope_why", "matches", "matches_why")}
+    out: Dict[str, Any] = {k: raw.get(k) for k in ("rkb_view", "headline", "summary", "work_level", "occupied", "occupied_why", "scope_fits", "scope_why", "matches", "matches_why")}
     out["key_points"] = [str(x) for x in raw.get("key_points") or [] if x][:4]
     out["areas"] = [{**a, "photos": nums(a.get("photos"))} for a in raw.get("areas") or [] if a.get("area")][:30]
     rank = {"high": 0, "medium": 1, "low": 2}

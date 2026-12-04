@@ -72,6 +72,8 @@ export type PhotoReview = {
   at: string; word: string; matches: "matches" | "look" | "does_not_match"; matches_why?: string; summary?: string; work_level?: string;
   /* One sentence, and at most four short points: what a person reads first. */
   headline?: string; key_points?: string[];
+  /* The reader's own view of the house as RKB's lender, in one line. An opinion, never the rules' answer. */
+  rkb_view?: string;
   occupied?: "vacant" | "signs_someone_lives_there" | "cannot_tell"; occupied_why?: string; scope_fits?: "yes" | "no" | "cannot_tell"; scope_why?: string;
   areas: (Seen & { area: string; condition: string; what_it_shows: string; work_needed?: string })[];
   red_flags: (Seen & { flag: string; severity?: "high" | "medium" | "low"; why_it_matters: string; in_the_proposal: string })[];

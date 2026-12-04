@@ -65,9 +65,24 @@ def test_photos_are_kept_once_and_a_reading_is_never_better_than_its_findings():
     assert lived["matches"] == PH.NO and lived["proposal_lines"] == []
     clean = PH.tidy(dict(raw, proposal_lines=[]), photos=doc["photos"], read=[1, 2, 3], unread=[], proposal=None)
     assert clean["matches"] == PH.MATCHES
+    # the reader's own view as RKB's lender is one line, asked for in every reading, and kept as written
+    assert "rkb_view" in PH.SCHEMA["required"] and PH.tidy(dict(raw, rkb_view="Safe on what is shown."), photos=doc["photos"], read=[1, 2, 3], unread=[], proposal=None)["rkb_view"] == "Safe on what is shown."
+    assert "What RKB's rules answer" in PH._facts_block({"facts": dict(WALBROOK), "assessment": {"headline": "RKB can fund this deal", "rule_65": {"ratio": 0.5}}})
     doc["photo_review"] = clean
     PH.add(doc, [{"sha256": "d" * 64}])
     assert doc["photo_review"]["behind"]                                              # read before this photo came
+
+
+def test_a_reading_that_was_cut_off_part_way_is_never_kept(monkeypatch):
+    # 4 Dec 2026: at 16,000 tokens Evesham's answer stopped before the proposal lines and was saved as if whole
+    import mangotree.arv.analyst as A
+    whole = {k: [] if PH.SCHEMA["properties"][k]["type"] == "array" else "x" for k in PH.SCHEMA["required"]}
+    doc = {"facts": dict(WALBROOK), "photos": [{"sha256": "a" * 64}]}
+    monkeypatch.setattr(A, "_structured", lambda **kw: {k: v for k, v in whole.items() if k not in ("proposal_lines", "questions", "matches_why")})
+    with pytest.raises(RuntimeError, match="cut off"):
+        PH.review(doc, lambda sha: b"\xff\xd8jpeg")
+    monkeypatch.setattr(A, "_structured", lambda **kw: dict(whole, matches="look", occupied="vacant"))
+    assert PH.review(doc, lambda sha: b"\xff\xd8jpeg")["word"] == "For a person to look" and PH.MAX_TOKENS >= 32000
 
 
 def test_the_record_of_a_house_is_found_by_its_street():

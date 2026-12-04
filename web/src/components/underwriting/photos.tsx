@@ -100,6 +100,12 @@ export function PhotosBlock({ f, save }: { f: UwFile; save: (n: UwFile) => void 
 
       {r && (
         <div className="px-3.5 pt-3 pb-3 border-b border-line">
+          {r.rkb_view && (
+            <div className="mb-3 flex items-baseline gap-2.5 border-l-[3px] border-accent bg-sunken rounded-r-[4px] px-3 py-2">
+              <span className="text-[11.5px] font-semibold uppercase tracking-wide text-muted whitespace-nowrap">AI&apos;s view for RKB</span>
+              <span className="text-[14px] font-medium leading-snug">{r.rkb_view}</span>
+            </div>
+          )}
           <div className="text-[15px] font-semibold leading-snug">{r.headline || (r.matches_why || r.summary || "").split(". ")[0]}</div>
           {(r.key_points || []).length > 0 && <ul className="mt-1.5 grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-0.5 list-disc pl-4">{(r.key_points || []).map((x) => <li key={x}>{x}</li>)}</ul>}
           {r.behind && <div className="mt-1.5 text-[12.5px] text-high">Photos were added after this reading. Read again to include them.</div>}
@@ -118,7 +124,7 @@ export function PhotosBlock({ f, save }: { f: UwFile; save: (n: UwFile) => void 
       )}
       {r && r.proposal_lines.length > 0 && (
         <Section id="ph-lines" title="The proposal, line by line, against the photos" count={r.proposal_lines.length} head={["Line", "Amount", "What the photos say", "Why", "Photos"]} widths={["24%", "100px", "128px", "", "184px"]}
-          rows={r.proposal_lines.map((x) => [<b key="l" className="font-medium">{x.line}</b>, <span key="a" className="tnum whitespace-nowrap">{x.amount || ""}</span>, <Pill key="v" {...VERDICT[x.verdict]} />, x.why, <Thumbs key="t" ns={x.photos} />])} />
+          rows={r.proposal_lines.map((x) => [<b key="l" className="font-medium">{x.line}</b>, <span key="a" className="tnum">{x.amount || ""}</span>, <Pill key="v" {...VERDICT[x.verdict]} />, x.why, <Thumbs key="t" ns={x.photos} />])} />
       )}
       {r && r.missing_from_proposal.length > 0 && (
         <Section id="ph-missing" title="Work the house needs that the proposal does not price" count={r.missing_from_proposal.length} head={["Work", "Why", "Photos"]} widths={["30%", "", "184px"]}
