@@ -21,13 +21,21 @@ export type Facts = {
   interest?: string; signer_title?: string;
   /* The kind of deal: "renovation" (fund the renovation only) or "purchase" (buy, then renovate and sell), and the price of the house on a purchase. */
   deal?: string; purchase_price?: number;
+  /* For a purchase: the agents' commission when the finished house is sold, in percent (5 when blank). */
+  sale_commission_pct?: number;
 };
+/* A purchase, from the sale down to what is left: selling costs, buying the house, the work and holding it,
+   what RKB collects on its money in six months, and the rest. `estimate` marks a figure that is not on the file. */
+export type FlipRow = { label: string; amount: number; note: string; estimate: boolean; more?: string | null };
+export type Flip = { months: number; rate: number; points: number; loan: number; sale_price: number; net_sale: number; rkb_collects: number; rkb_back: number; left: number;
+  groups: { key: "sale" | "buy" | "work" | "rkb"; title: string; total: number; rows: FlipRow[] }[] };
 export type MoneyLine = { key: string; label: string; amount: number; note?: string | null };
 export type ForcedSale = { value: number; marked_down: number; after_selling: number; mortgage_ahead: number; mortgage_growth: number; holding: number; foreclosure_cost: number; months: number;
   left_for_rkb: number; rkb_out: number; passed: boolean | null; cover: number | null; checked?: boolean; applies?: boolean; why?: string };
 export type Assessment = {
   verdict: "fits" | "exception" | "does_not_fit" | "incomplete"; headline: string; reasons: string[]; notices: string[]; missing: string[];
   kind: string; kind_label: string; lien_position: "first" | "second"; state: string | null; state_name: string | null; new_state?: boolean; rejected_second_mortgage?: boolean;
+  flip?: Flip | null;
   /* `principal` is the note: the owner's number, what the documents carry. `at_risk` is RKB's own money in the deal
      (90% of the builder's cost, RKB's points and six months' interest on it, ROI Blocks at closing, and any payoff):
      the figure the 65% rule and the foreclosure test use. `commission` is ROI Blocks' share, worked out on the server. */

@@ -14,7 +14,7 @@ import * as React from "react";
 import { PartyPopper } from "lucide-react";
 import { Button } from "@/components/ui";
 import { cn } from "@/lib/utils";
-import { num, pct, usd, type Assessment } from "@/lib/uw";
+import { num, pct, usd, type Assessment, type Flip } from "@/lib/uw";
 import { MoneyTable, PageHead, Panel, Status, linkBtn, type Tone } from "./bits";
 import { Celebrate, celebrated } from "./celebrate";
 import { NewState } from "./newstate";
@@ -103,7 +103,40 @@ function Waterfall({ a }: { a: Assessment }) {
           <p className="mt-2 text-[12px] text-muted">{a.foreclosure.state_route ? `${a.state_name ?? "This state"}: ${a.foreclosure.state_route}.` : ""}{a.foreclosure.estimate ? " The months and the cost are RKB's estimate." : ""}{a.foreclosure.worst_case ? " This state is not set up, so the slowest and costliest foreclosure we know is assumed." : ""}</p>
         </div>
       </div>
+      {a.flip && <Sale flip={a.flip} />}
     </Panel>
+  );
+}
+
+/* A purchase, when the finished house is sold: every cost in the order it is met, each bar hanging where the one
+   before it ended, down to what is left. What RKB collects on its money is in the accent colour. */
+function Sale({ flip }: { flip: Flip }) {
+  const scale = flip.sale_price || 1;
+  const rkb = flip.groups.find((g) => g.key === "rkb");
+  // Where each bar starts: what is still left of the sale price after this row and every row before it.
+  const amounts = flip.groups.flatMap((g) => g.rows.map((r) => r.amount));
+  const before = flip.groups.map((_, i) => flip.groups.slice(0, i).reduce((n, g) => n + g.rows.length, 0));
+  const leftAfter = (n: number) => flip.sale_price - amounts.slice(0, n + 1).reduce((s, x) => s + x, 0);
+  return (
+    <div className="border-t border-line px-3.5 py-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 mb-2">
+        <h4 className="font-semibold">When the house is sold <span className="text-muted font-normal">· the whole deal, {flip.months} months</span></h4>
+        {rkb && <span className="text-[12.5px] text-muted">RKB collects <b className="font-semibold text-fg tnum">{usd(flip.rkb_collects)}</b> on {usd(flip.loan)} in {flip.months} months{rkb.rows.length > 0 && <> ({rkb.rows.map((r) => `${r.label.replace("RKB's ", "")} ${usd(r.amount)}`).join(" + ")})</>}</span>}
+      </div>
+      <Step label="Sale price (the value after repair)" from={0} size={flip.sale_price} scale={scale} amount={usd(flip.sale_price)} kind="start" />
+      {flip.groups.map((g, gi) => (
+        <React.Fragment key={g.key}>
+          <div className="flex items-baseline justify-between pt-2.5 pb-1 text-[11.5px] font-semibold uppercase tracking-wide text-muted"><span>{g.title}</span><span className="tnum">− {usd(g.total)}</span></div>
+          {g.rows.map((r, ri) => (
+            <div key={r.label} title={r.more || undefined}>
+              <Step label={r.label} note={`${r.note}${r.estimate ? `${r.note ? " · " : ""}estimate` : ""}`} from={Math.max(0, leftAfter(before[gi] + ri))} size={r.amount} scale={scale} amount={`− ${usd(r.amount)}`} kind={g.key === "rkb" ? "rkb" : "less"} />
+            </div>))}
+          {g.key === "sale" && <Step label="Net from the sale" from={0} size={flip.net_sale} scale={scale} amount={usd(flip.net_sale)} kind="start" />}
+        </React.Fragment>
+      ))}
+      <Step label={flip.left >= 0 ? "Left after everything is paid" : "Short after everything is paid"} note="the profit; how it is shared is not set" from={0} size={Math.abs(flip.left)} scale={scale} amount={usd(Math.abs(flip.left))} kind={flip.left >= 0 ? "left" : "short"} />
+      <p className="mt-2 text-[12px] text-muted">RKB&apos;s money here is the purchase price plus the renovation, the same figure the 65% rule counts. A line marked &quot;estimate&quot; is not on the file: it is RKB&apos;s usual figure for a flip, and the title company or the contract gives the real one. Taxes follow the law&apos;s default of half to each side.</p>
+    </div>
   );
 }
 

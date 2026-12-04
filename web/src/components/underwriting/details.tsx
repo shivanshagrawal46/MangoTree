@@ -41,6 +41,7 @@ function first(cfg: UwConfig | undefined, f: Facts): Section[] {
     { key: "deal", title: "The kind of deal", fields: [
       { key: "deal", label: "What is RKB doing on this house?", kind: "select", options: cfg?.deals ?? DEALS },
       { key: "purchase_price", label: "Purchase price of the house", kind: "money", required: f.deal === "purchase", show: (x) => x.deal === "purchase" },
+      { key: "sale_commission_pct", label: "Brokerage when the house is sold", kind: "percent", hint: "5% if left blank", show: (x) => x.deal === "purchase" },
     ] },
     { key: "property", title: "The property", fields: [
       { key: "address", label: "Address", kind: "text", required: true },

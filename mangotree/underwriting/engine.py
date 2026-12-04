@@ -263,6 +263,67 @@ def rule_65(facts: Dict[str, Any], m: Dict[str, Any]) -> Dict[str, Any]:
             "rate": rate, "points": points, "term_months": term, "interest_free_months": free}
 
 
+#: The sale of a house RKB's deal bought (a fix and flip), asked for on 4 Dec 2026 on Walbrook: "the waterfall should
+#: show all the fees with interest RKB will collect in 6 months at 18% then all the closing and selling fees, brokerage
+#: plus taxes if any include everything". Rakesh Sir had not set the terms of a purchase (his email of 2 Dec 2026), so
+#: what is not on the file is taken from RKB's own ARV sheet for a flip and marked as an estimate on the screen:
+FLIP_MONTHS = 6                   # how long the money is out, as in every other rule here
+FLIP_COMMISSION = 5.0             # % of the sale price to the agents; "sale_commission_pct" on the file replaces it
+FLIP_SELLER_SETTLEMENT = 900.0    # the seller's side of the settlement: broker's flat fee 300, home warranty 450, title 150
+FLIP_HOLDING_MONTHLY = 600.0      # insurance 300, utilities 250, upkeep 50; "monthly_holding" on the file replaces it and the tax below
+FLIP_PROPERTY_TAX = 0.011         # of the value a year, when no tax bill is entered
+
+
+def flip(facts: Dict[str, Any], m: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """A purchase from the sale down to what is left: the selling costs, the money that bought and renovated the
+    house, what RKB collects on its money (the file's points, and the file's rate for six months), and the rest.
+    It answers no rule: the 65% rule for a purchase stays as Rakesh Sir wrote it (purchase price plus renovation)."""
+    if not m.get("buying"):
+        return None
+    arv, state, county = _n(facts.get("arv")), facts.get("state") or "", facts.get("county")
+    rate = _n(facts.get("rate")) or DEFAULT_RATE
+    points = _n(facts.get("points")) if facts.get("points") not in (None, "") else DEFAULT_POINTS
+    entered = facts.get("sale_commission_pct") not in (None, "")
+    commission = _n(facts.get("sale_commission_pct")) if entered else FLIP_COMMISSION
+    loan = m["purchase"] + m["work"]                     # RKB's money: the same figure the 65% rule counts
+    on_sale = S.transfer_taxes(state, county, arv)
+    on_purchase = S.transfer_taxes(state, county, m["purchase"], recordation=False)
+    closing = _n(facts.get("closing_costs"))
+    recording = sum(l["amount"] for l in m["lines"] if l["key"] == "tax")
+    held = facts.get("monthly_holding") not in (None, "")
+    holding = (_n(facts.get("monthly_holding")) if held else FLIP_HOLDING_MONTHLY + arv * FLIP_PROPERTY_TAX / 12.0) * FLIP_MONTHS
+    rkb_points, rkb_interest = loan * points / 100.0, loan * rate / 100.0 * FLIP_MONTHS / 12.0
+
+    def row(label: str, amount: float, note: str = "", estimate: bool = False, more: Optional[str] = None) -> Dict[str, Any]:
+        return {"label": label, "amount": round(amount, 2), "note": note, "estimate": estimate, "more": more}
+
+    groups = [
+        {"key": "sale", "title": "Selling the house", "rows": [
+            row("Brokerage", arv * commission / 100.0, "%.4g%% of the sale price" % commission, not entered),
+            row("Transfer and recordation tax on the sale", on_sale["amount"], "the seller's share of %s" % _money(on_sale["total"]), not on_sale["sure"], "%s. %s" % (on_sale["basis"], on_sale["note"])),
+            row("Seller's settlement costs", FLIP_SELLER_SETTLEMENT, "broker's fee, home warranty, title", True)]},
+        {"key": "buy", "title": "Buying the house", "rows": [
+            row("Purchase price", m["purchase"]),
+            row("Closing costs at the purchase", closing, "title, settlement, recording"),
+            row("Recording tax", recording, "on the deed of trust", not m["tax_sure"]),
+            row("Transfer tax on the purchase", on_purchase["amount"], "the buyer's share of %s" % _money(on_purchase["total"]), not on_purchase["sure"], "%s. %s" % (on_purchase["basis"], on_purchase["note"]))]},
+        {"key": "work", "title": "The work, and holding the house", "rows": [
+            row("Renovation: the builder's cost", m["work"]),
+            row("Contingency", m["contingency"], "only if it is used"),
+            row("Holding the house", holding, "%d months: %s" % (FLIP_MONTHS, "as entered" if held else "insurance, utilities, upkeep, property tax"), not held)]},
+        {"key": "rkb", "title": "What RKB collects in %d months" % FLIP_MONTHS, "rows": [
+            row("RKB's points", rkb_points, "%.4g points on %s" % (points, _money(loan))),
+            row("RKB's interest", rkb_interest, "%.4g%% a year for %d months on %s" % (rate, FLIP_MONTHS, _money(loan)))]},
+    ]
+    for g in groups:
+        g["rows"] = [r for r in g["rows"] if r["amount"] > 0]
+        g["total"] = round(sum(r["amount"] for r in g["rows"]), 2)
+    total = {g["key"]: g["total"] for g in groups}
+    return {"months": FLIP_MONTHS, "rate": rate, "points": points, "loan": round(loan, 2), "sale_price": round(arv, 2), "groups": [g for g in groups if g["rows"]],
+            "net_sale": round(arv - total["sale"], 2), "rkb_collects": total["rkb"], "rkb_back": round(loan + total["rkb"], 2),
+            "left": round(arv - sum(total.values()), 2)}
+
+
 def _forced_sale(value: float, m: Dict[str, Any], st: Optional[Dict[str, Any]], facts: Dict[str, Any], *, occupied: bool) -> Dict[str, Any]:
     fc = (st or {}).get("foreclosure") or S.WORST_CASE
     months = int(fc.get("months_owner_occupied" if occupied else "months") or 0)
@@ -394,8 +455,8 @@ def assess(facts: Dict[str, Any]) -> Dict[str, Any]:
     if is_purchase(facts) and not missing:
         notices.append("This is a purchase (fix and flip). It is counted as Rakesh Sir wrote it on 1 Dec 2026: the purchase price plus the renovation must stay within 65%% "
                        "of the after-repair value. At this builder's cost the most that can be paid for the house is %s." % _money(r65["max_purchase"] or 0))
-        notices.append("Not set yet for a purchase, so not assumed here: whether RKB funds the purchase, the renovation or both; the rate, points and length of the loan; "
-                       "and ROI Blocks' share. The loan papers are written once Rakesh Sir has set them.")
+        notices.append("The sale waterfall counts RKB's money as the purchase price plus the renovation, with the file's own rate and points for %d months. "
+                       "Not set yet for a purchase: ROI Blocks' share and how the profit is shared. The loan papers are written once Rakesh Sir has set the terms." % FLIP_MONTHS)
     if new_state:
         notices.append("%s is a state RKB has not lent in. The tests above use the slowest and costliest foreclosure we know (%d months, %s). "
                        "The file and the documents open once this state's rules have been written and approved."
@@ -447,6 +508,7 @@ def assess(facts: Dict[str, Any]) -> Dict[str, Any]:
             "deal": PURCHASE if is_purchase(facts) else RENOVATION,
             "kind": kind, "kind_label": ("Purchase · " + KIND_LABEL[kind].lower()) if is_purchase(facts) else KIND_LABEL[kind], "lien_position": position, "state": (facts.get("state") or "").upper() or None,
             "state_name": (st or {}).get("name") or ((facts.get("state") or "").upper() or None), "money": m, "rule_65": r65, "foreclosure": fc, "budget": bud,
+            "flip": flip(facts, m) if not missing else None,
             "person_checks": ([{"who": "manjunath", "what": "Can this budget finish the work?", "why": bud["looks"]}] if bud["looks"] and not missing else [])}
 
 

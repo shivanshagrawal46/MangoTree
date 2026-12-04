@@ -43,7 +43,9 @@ FACT_KEYS = ("address", "state", "county", "arv", "as_is_value", "arv_analysis_i
              # how interest is charged (chosen on every file), and the signer's title as the company's papers give it
              "interest", "signer_title",
              # the kind of deal (fund the renovation only, or purchase then renovate) and, for a purchase, the price of the house
-             "deal", "purchase_price")
+             "deal", "purchase_price",
+             # for a purchase: the agents' commission when the finished house is sold, in percent (5 when left blank)
+             "sale_commission_pct")
 
 
 class Refused(Exception):
@@ -231,7 +233,7 @@ LABELS = {"arv": "Value after repair", "as_is_value": "Value today", "sqft_above
           "licence_holder": "Whose licence the work is done under", "contractor_name": "Contractor", "contractor_licence": "Contractor's licence number",
           "contract_date": "Customer agreement signed on", "members": "Members of the company", "deed_date": "Date of the owner's deed", "completion_date": "Work complete by",
           "closing_date": "Closing date", "title_company": "Title company", "interest": "How interest is charged", "signer_title": "Signer's title",
-          "minimum_interest_months": "Minimum interest (months)", "deal": "Kind of deal", "purchase_price": "Purchase price of the house"}
+          "minimum_interest_months": "Minimum interest (months)", "deal": "Kind of deal", "purchase_price": "Purchase price of the house", "sale_commission_pct": "Brokerage on the sale"}
 
 
 def set_facts(doc: Dict[str, Any], facts: Dict[str, Any], user: Dict[str, Any], from_arv: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:

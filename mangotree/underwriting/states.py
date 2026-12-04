@@ -121,6 +121,46 @@ def _county_key(county: Optional[str]) -> str:
     return {"prince georges": "prince george's", "pg": "prince george's", "baltimore": "baltimore city"}.get(c, c)
 
 
+#: Maryland's taxes when a house changes hands, on the price. The State's transfer tax is 0.5% (Tax-Property 13-203);
+#: the county's own transfer tax and the recordation tax are set by each county. Checked on 4 Dec 2026 for Baltimore
+#: City only (1.5% transfer tax, finance.baltimorecity.gov); a county not in this table is counted at the highest
+#: common rate and said to be unsure, as the recordation tax is.
+MD_STATE_TRANSFER_PCT = 0.5
+MD_LOCAL_TRANSFER_PCT: Dict[str, float] = {"baltimore city": 1.5}
+MD_LOCAL_TRANSFER_DEFAULT = 1.5
+#: Other states: the seller's usual share as a percent of the price, the figures RKB's ARV sheet uses (typical, counties vary).
+SELLER_TRANSFER_PCT: Dict[str, float] = {"DC": 1.45, "VA": 0.1, "FL": 0.7}
+
+
+def transfer_taxes(state: str, county: Optional[str], price: float, *, recordation: bool = True) -> Dict[str, Any]:
+    """The taxes on a deed when the house is bought or sold, and ONE side's share of them (``amount``).
+    In Maryland the law's default is half each (Real Property 14-104); the contract can move it, and when the
+    buyer is a first-time Maryland home buyer the seller pays all of it. ``recordation=False`` leaves the
+    recordation tax out, for a purchase where it is already counted on the deed of trust."""
+    s = (state or "").upper()
+    amt = max(0.0, float(price or 0))
+    if s == "MD":
+        key = _county_key(county)
+        local = MD_LOCAL_TRANSFER_PCT.get(key)
+        known = local is not None
+        local = local if known else MD_LOCAL_TRANSFER_DEFAULT
+        total = amt * (MD_STATE_TRANSFER_PCT + local) / 100.0
+        parts = "State transfer tax %.4g%%, %s transfer tax %.4g%%" % (MD_STATE_TRANSFER_PCT, county or "county", local)
+        if recordation:
+            rec = recording_tax(s, county, amt)
+            total += rec["amount"]
+            parts += ", recordation tax %s" % rec["basis"].split(" (")[0]
+            known = known and rec["sure"]
+        return {"total": round(total, 2), "amount": round(total / 2.0, 2), "basis": parts + "; half to each side", "sure": known,
+                "note": "Half each is the law's default. The contract can change it, and the seller pays all of it when the buyer is a first-time Maryland home buyer."
+                        + ("" if known else " This county's rates are not in our table: the highest common rates are used until the title company gives the figures.")}
+    pct = SELLER_TRANSFER_PCT.get(s)
+    if pct is not None and recordation:
+        return {"total": round(amt * pct / 100.0, 2), "amount": round(amt * pct / 100.0, 2), "basis": "%.4g%% of the price, the seller's usual share in %s" % (pct, s), "sure": False,
+                "note": "A usual figure, not this county's own: the title company gives the exact one."}
+    return {"total": 0.0, "amount": 0.0, "basis": "not counted", "sure": False, "note": "The transfer taxes of this state are not in our table: the title company gives the figure."}
+
+
 def recording_tax(state: str, county: Optional[str], secured_amount: float) -> Dict[str, Any]:
     """Tax due when the security instrument is recorded, on the full amount secured."""
     s = (state or "").upper()

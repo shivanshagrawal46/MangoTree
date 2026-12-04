@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import mongomock
 import pytest
 
-from mangotree.underwriting import checklist as C, engine as E, photos as PH, records as R, store as st
+from mangotree.underwriting import checklist as C, engine as E, photos as PH, records as R, states as S, store as st
 
 
 class FakeMongo:
@@ -71,6 +71,32 @@ def test_photos_are_kept_once_and_a_reading_is_never_better_than_its_findings():
     doc["photo_review"] = clean
     PH.add(doc, [{"sha256": "d" * 64}])
     assert doc["photo_review"]["behind"]                                              # read before this photo came
+
+
+def test_a_purchase_shows_the_sale_from_the_price_down_to_what_is_left():
+    # 4 Dec 2026, on Walbrook: "all the fees with interest RKB will collect in 6 months at 18% then all the closing and
+    # selling fees, brokerage plus taxes if any include everything"
+    f = dict(WALBROOK, deal="purchase", purchase_price=60000, contract_price=60000, closing_costs=3000, contingency=5000, rate=18, points=2, county="Baltimore City")
+    a = E.assess(f)
+    fl = a["flip"]
+    rows = {r["label"]: r for g in fl["groups"] for r in g["rows"]}
+    assert fl["loan"] == 60000 + f["builder_cost"] and fl["months"] == 6
+    assert rows["RKB's points"]["amount"] == pytest.approx(fl["loan"] * 0.02) and rows["RKB's interest"]["amount"] == pytest.approx(fl["loan"] * 0.18 / 2)
+    assert fl["rkb_collects"] == pytest.approx(fl["loan"] * 0.11)
+    arv = f["arv"]
+    assert rows["Brokerage"]["amount"] == pytest.approx(arv * 0.05) and rows["Brokerage"]["estimate"]            # 5% until a figure is entered
+    # Baltimore City: State transfer 0.5% + City transfer 1.5% + recordation $5 per $500 (1%) = 3% of the price, half to each side
+    assert rows["Transfer and recordation tax on the sale"]["amount"] == pytest.approx(arv * 0.03 / 2) and not rows["Transfer and recordation tax on the sale"]["estimate"]
+    assert rows["Transfer tax on the purchase"]["amount"] == pytest.approx(60000 * 0.02 / 2)                      # the recordation tax is already its own line
+    assert rows["Purchase price"]["amount"] == 60000 and rows["Closing costs at the purchase"]["amount"] == 3000 and rows["Contingency"]["amount"] == 5000
+    assert fl["net_sale"] == pytest.approx(arv - sum(r["amount"] for r in fl["groups"][0]["rows"]))
+    assert fl["left"] == pytest.approx(arv - sum(r["amount"] for r in rows.values()), abs=0.02)                 # nothing is counted twice or left out
+    assert E.assess(dict(f, sale_commission_pct=6))["flip"]["groups"][0]["rows"][0] == dict(rows["Brokerage"], amount=arv * 0.06, note="6% of the sale price", estimate=False)
+    assert E.assess(dict(f, monthly_holding=1000))["flip"]["groups"][2]["rows"][-1]["amount"] == 6000
+    # the 65% rule for a purchase is not touched by it, and a renovation-only file has no sale waterfall
+    assert a["rule_65"]["exposure"] == fl["loan"] and E.assess(dict(f, deal="renovation"))["flip"] is None
+    other = S.transfer_taxes("MD", "Howard", 100000)
+    assert not other["sure"] and "not in our table" in other["note"] and S.transfer_taxes("TX", None, 100000)["amount"] == 0
 
 
 def test_a_reading_that_was_cut_off_part_way_is_never_kept(monkeypatch):
