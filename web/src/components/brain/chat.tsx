@@ -59,13 +59,15 @@ export function BrainChat({ propertyId, className, initialQuestion, bar = true }
   const [live, setLive] = React.useState<Live | null>(null);
   const [showHistory, setShowHistory] = React.useState(false);
   const unsub = React.useRef<(() => void) | null>(null);
-  const bottom = React.useRef<HTMLDivElement>(null);
+  const list = React.useRef<HTMLDivElement>(null);
   const fileInput = React.useRef<HTMLInputElement>(null);
   const area = React.useRef<HTMLTextAreaElement>(null);
   const voice = useDictation(text, setText);        // speak instead of typing: the words land in the box, nothing is sent
 
   React.useEffect(() => () => { unsub.current?.(); }, []);
-  React.useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [thread?.messages?.length, live?.text, live?.steps.length]);
+  /* Only the chat's own list is moved to its last message. scrollIntoView moved every box around it too, so a
+     page with the chat at its foot (the underwriting quick check) opened at the bottom instead of the top. */
+  React.useEffect(() => { const el = list.current; if (el) el.scrollTo({ top: el.scrollHeight }); }, [thread?.messages?.length, live?.text, live?.steps.length]);
   React.useLayoutEffect(() => { const el = area.current; if (el) { el.style.height = "auto"; el.style.height = `${Math.min(el.scrollHeight, 180)}px`; } }, [text]);
 
   const attach = React.useCallback((jobId: string, question: string, sentFiles: ChatFile[] = []) => {
@@ -154,7 +156,7 @@ export function BrainChat({ propertyId, className, initialQuestion, bar = true }
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4">
+      <div ref={list} className="flex-1 min-h-0 overflow-y-auto px-4 py-4">
         <div className="mx-auto max-w-3xl space-y-6">
           {q.isLoading && <Skeleton className="h-24" />}
           {empty && (
@@ -179,7 +181,6 @@ export function BrainChat({ propertyId, className, initialQuestion, bar = true }
               </div>
             </>
           )}
-          <div ref={bottom} />
         </div>
       </div>
 
