@@ -81,14 +81,15 @@ def test_a_purchase_shows_the_sale_from_the_price_down_to_what_is_left():
     fl = a["flip"]
     rows = {r["label"]: r for g in fl["groups"] for r in g["rows"]}
     assert fl["loan"] == 60000 + f["builder_cost"] and fl["months"] == 6
-    assert rows["RKB's points"]["amount"] == pytest.approx(fl["loan"] * 0.02) and rows["RKB's interest"]["amount"] == pytest.approx(fl["loan"] * 0.18 / 2)
+    assert len(rows) == sum(len(g["rows"]) for g in fl["groups"]) == 12                                          # every line has its own name
+    assert rows["Points"]["amount"] == pytest.approx(fl["loan"] * 0.02) and rows["Interest"]["amount"] == pytest.approx(fl["loan"] * 0.18 / 2)
     assert fl["rkb_collects"] == pytest.approx(fl["loan"] * 0.11)
     arv = f["arv"]
     assert rows["Brokerage"]["amount"] == pytest.approx(arv * 0.05) and rows["Brokerage"]["estimate"]            # 5% until a figure is entered
     # Baltimore City: State transfer 0.5% + City transfer 1.5% + recordation $5 per $500 (1%) = 3% of the price, half to each side
-    assert rows["Transfer and recordation tax on the sale"]["amount"] == pytest.approx(arv * 0.03 / 2) and not rows["Transfer and recordation tax on the sale"]["estimate"]
-    assert rows["Transfer tax on the purchase"]["amount"] == pytest.approx(60000 * 0.02 / 2)                      # the recordation tax is already its own line
-    assert rows["Purchase price"]["amount"] == 60000 and rows["Closing costs at the purchase"]["amount"] == 3000 and rows["Contingency"]["amount"] == 5000
+    assert rows["Transfer and recordation tax"]["amount"] == pytest.approx(arv * 0.03 / 2) and not rows["Transfer and recordation tax"]["estimate"]
+    assert rows["Transfer tax"]["amount"] == pytest.approx(60000 * 0.02 / 2)                                      # on the purchase; the recordation tax is already its own line
+    assert rows["Purchase price"]["amount"] == 60000 and rows["Closing costs"]["amount"] == 3000 and rows["Contingency"]["amount"] == 5000
     assert fl["net_sale"] == pytest.approx(arv - sum(r["amount"] for r in fl["groups"][0]["rows"]))
     assert fl["left"] == pytest.approx(arv - sum(r["amount"] for r in rows.values()), abs=0.02)                 # nothing is counted twice or left out
     assert E.assess(dict(f, sale_commission_pct=6))["flip"]["groups"][0]["rows"][0] == dict(rows["Brokerage"], amount=arv * 0.06, note="6% of the sale price", estimate=False)

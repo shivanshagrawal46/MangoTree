@@ -108,34 +108,47 @@ function Waterfall({ a }: { a: Assessment }) {
   );
 }
 
-/* A purchase, when the finished house is sold: every cost in the order it is met, each bar hanging where the one
-   before it ended, down to what is left. What RKB collects on its money is in the accent colour. */
+/* One line of the sale waterfall, kept to a single line: the name with its note (cut short when long; the whole of
+   it shows on hover), the bar where the amount sits on the scale, the amount. */
+function Line({ label, note, est, more, from, size, scale, amount, kind }: { label: string; note?: string; est?: boolean; more?: string | null; from: number; size: number; scale: number; amount: string; kind: "start" | "less" | "left" | "rkb" | "short" }) {
+  const left = Math.max(0, Math.min(100, (100 * from) / scale)), width = Math.max(0.6, Math.min(100 - left, (100 * Math.max(0, size)) / scale));
+  const bar = { start: "bg-fg/55", less: "bg-fg/20", left: "bg-good", rkb: "bg-accent", short: "bg-critical" }[kind];
+  const total = kind !== "less" && kind !== "rkb";
+  return (
+    <div className={cn("grid grid-cols-[minmax(0,1fr)_92px] sm:grid-cols-[minmax(0,300px)_minmax(0,1fr)_92px] lg:grid-cols-[minmax(0,430px)_minmax(0,1fr)_92px] gap-x-3 items-center h-[25px] border-b border-line last:border-b-0", total && "font-semibold")}
+      title={`${label}${note ? ` · ${note}` : ""}: ${amount}${est ? " (estimate: RKB's usual figure for a flip, not on the file)" : ""}${more ? `. ${more}` : ""}`}>
+      <span className="truncate">{label}{est && <span className="ml-1 px-1 rounded-[3px] bg-high-soft text-high text-[10.5px] font-semibold align-[1px]">est.</span>}{note && <span className="text-muted font-normal"> · {note}</span>}</span>
+      <span className="hidden sm:block relative h-2 rounded-[3px] bg-sunken"><span className={cn("absolute top-0 h-2 rounded-[3px]", bar)} style={{ left: `${left}%`, width: `${width}%` }} /></span>
+      <span className="text-right tnum whitespace-nowrap">{amount}</span>
+    </div>
+  );
+}
+
+/* A purchase, when the finished house is sold: the same waterfall as above, one line a row. Every cost in the order
+   it is met, each bar hanging where the one before it ended, down to what is left. What RKB collects is in the
+   accent colour. */
 function Sale({ flip }: { flip: Flip }) {
-  const scale = flip.sale_price || 1;
-  const rkb = flip.groups.find((g) => g.key === "rkb");
+  const price = flip.sale_price || 1;
   // Where each bar starts: what is still left of the sale price after this row and every row before it.
   const amounts = flip.groups.flatMap((g) => g.rows.map((r) => r.amount));
   const before = flip.groups.map((_, i) => flip.groups.slice(0, i).reduce((n, g) => n + g.rows.length, 0));
   const leftAfter = (n: number) => flip.sale_price - amounts.slice(0, n + 1).reduce((s, x) => s + x, 0);
   return (
     <div className="border-t border-line px-3.5 py-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 mb-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 mb-1.5">
         <h4 className="font-semibold">When the house is sold <span className="text-muted font-normal">· the whole deal, {flip.months} months</span></h4>
-        {rkb && <span className="text-[12.5px] text-muted">RKB collects <b className="font-semibold text-fg tnum">{usd(flip.rkb_collects)}</b> on {usd(flip.loan)} in {flip.months} months{rkb.rows.length > 0 && <> ({rkb.rows.map((r) => `${r.label.replace("RKB's ", "")} ${usd(r.amount)}`).join(" + ")})</>}</span>}
+        <span className="text-[12.5px] text-muted">RKB collects <b className="font-semibold text-fg tnum">{usd(flip.rkb_collects)}</b> on {usd(flip.loan)} in {flip.months} months</span>
       </div>
-      <Step label="Sale price (the value after repair)" from={0} size={flip.sale_price} scale={scale} amount={usd(flip.sale_price)} kind="start" />
+      <Line label="Sale price" note="the value after repair" from={0} size={flip.sale_price} scale={price} amount={usd(flip.sale_price)} kind="start" />
       {flip.groups.map((g, gi) => (
         <React.Fragment key={g.key}>
-          <div className="flex items-baseline justify-between pt-2.5 pb-1 text-[11.5px] font-semibold uppercase tracking-wide text-muted"><span>{g.title}</span><span className="tnum">− {usd(g.total)}</span></div>
-          {g.rows.map((r, ri) => (
-            <div key={r.label} title={r.more || undefined}>
-              <Step label={r.label} note={`${r.note}${r.estimate ? `${r.note ? " · " : ""}estimate` : ""}`} from={Math.max(0, leftAfter(before[gi] + ri))} size={r.amount} scale={scale} amount={`− ${usd(r.amount)}`} kind={g.key === "rkb" ? "rkb" : "less"} />
-            </div>))}
-          {g.key === "sale" && <Step label="Net from the sale" from={0} size={flip.net_sale} scale={scale} amount={usd(flip.net_sale)} kind="start" />}
+          <div className="flex items-center justify-between h-[22px] mt-1 text-[11px] font-semibold uppercase tracking-wide text-muted border-b border-line"><span>{g.title}</span><span className="tnum">− {usd(g.total)}</span></div>
+          {g.rows.map((r, ri) => <Line key={r.label} label={r.label} note={r.note} est={r.estimate} more={r.more} from={Math.max(0, leftAfter(before[gi] + ri))} size={r.amount} scale={price} amount={`− ${usd(r.amount)}`} kind={g.key === "rkb" ? "rkb" : "less"} />)}
+          {g.key === "sale" && <Line label="Net from the sale" from={0} size={flip.net_sale} scale={price} amount={usd(flip.net_sale)} kind="start" />}
         </React.Fragment>
       ))}
-      <Step label={flip.left >= 0 ? "Left after everything is paid" : "Short after everything is paid"} note="the profit; how it is shared is not set" from={0} size={Math.abs(flip.left)} scale={scale} amount={usd(Math.abs(flip.left))} kind={flip.left >= 0 ? "left" : "short"} />
-      <p className="mt-2 text-[12px] text-muted">RKB&apos;s money here is the purchase price plus the renovation, the same figure the 65% rule counts. A line marked &quot;estimate&quot; is not on the file: it is RKB&apos;s usual figure for a flip, and the title company or the contract gives the real one. Taxes follow the law&apos;s default of half to each side.</p>
+      <Line label={flip.left >= 0 ? "Left after everything is paid" : "Short after everything is paid"} note="the profit; how it is shared is not set" from={0} size={Math.abs(flip.left)} scale={price} amount={usd(Math.abs(flip.left))} kind={flip.left >= 0 ? "left" : "short"} />
+      <p className="mt-2 text-[12px] text-muted">RKB&apos;s money is the purchase price plus the renovation, the figure the 65% rule counts. <b className="font-semibold">est.</b> is RKB&apos;s usual figure for a flip, not on the file; the contract or the title company gives the real one. Taxes: the law&apos;s default, half to each side.</p>
     </div>
   );
 }

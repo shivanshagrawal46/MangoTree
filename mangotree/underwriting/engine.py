@@ -298,22 +298,23 @@ def flip(facts: Dict[str, Any], m: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         return {"label": label, "amount": round(amount, 2), "note": note, "estimate": estimate, "more": more}
 
     groups = [
-        {"key": "sale", "title": "Selling the house", "rows": [
+        {"key": "sale", "title": "Selling", "rows": [
             row("Brokerage", arv * commission / 100.0, "%.4g%% of the sale price" % commission, not entered),
-            row("Transfer and recordation tax on the sale", on_sale["amount"], "the seller's share of %s" % _money(on_sale["total"]), not on_sale["sure"], "%s. %s" % (on_sale["basis"], on_sale["note"])),
-            row("Seller's settlement costs", FLIP_SELLER_SETTLEMENT, "broker's fee, home warranty, title", True)]},
-        {"key": "buy", "title": "Buying the house", "rows": [
+            row("Transfer and recordation tax", on_sale["amount"], "the seller's share of %s" % _money(on_sale["total"]), not on_sale["sure"], "%s. %s" % (on_sale["basis"], on_sale["note"])),
+            row("Seller's settlement", FLIP_SELLER_SETTLEMENT, "broker's fee, home warranty, title", True)]},
+        # short names: on the screen each line sits in a narrow column under its own step of the waterfall
+        {"key": "buy", "title": "Buying", "rows": [
             row("Purchase price", m["purchase"]),
-            row("Closing costs at the purchase", closing, "title, settlement, recording"),
+            row("Closing costs", closing, "title, settlement, recording"),
             row("Recording tax", recording, "on the deed of trust", not m["tax_sure"]),
-            row("Transfer tax on the purchase", on_purchase["amount"], "the buyer's share of %s" % _money(on_purchase["total"]), not on_purchase["sure"], "%s. %s" % (on_purchase["basis"], on_purchase["note"]))]},
-        {"key": "work", "title": "The work, and holding the house", "rows": [
-            row("Renovation: the builder's cost", m["work"]),
+            row("Transfer tax", on_purchase["amount"], "the buyer's share of %s" % _money(on_purchase["total"]), not on_purchase["sure"], "%s. %s" % (on_purchase["basis"], on_purchase["note"]))]},
+        {"key": "work", "title": "Work and holding", "rows": [
+            row("Renovation", m["work"], "the builder's cost"),
             row("Contingency", m["contingency"], "only if it is used"),
             row("Holding the house", holding, "%d months: %s" % (FLIP_MONTHS, "as entered" if held else "insurance, utilities, upkeep, property tax"), not held)]},
-        {"key": "rkb", "title": "What RKB collects in %d months" % FLIP_MONTHS, "rows": [
-            row("RKB's points", rkb_points, "%.4g points on %s" % (points, _money(loan))),
-            row("RKB's interest", rkb_interest, "%.4g%% a year for %d months on %s" % (rate, FLIP_MONTHS, _money(loan)))]},
+        {"key": "rkb", "title": "RKB collects", "rows": [
+            row("Points", rkb_points, "%.4g points on %s" % (points, _money(loan))),
+            row("Interest", rkb_interest, "%.4g%% a year for %d months on %s" % (rate, FLIP_MONTHS, _money(loan)))]},
     ]
     for g in groups:
         g["rows"] = [r for r in g["rows"] if r["amount"] > 0]
