@@ -37,7 +37,7 @@ export function ReviewPage({ f, go, run }: PageProps) {
           <KV k="Property">{f.facts.address}</KV>
           <KV k="Borrower">{f.facts.owner_name}{f.facts.owner_kind === "llc" && f.facts.guarantor_name ? `, guaranteed by ${f.facts.guarantor_name}` : ""}</KV>
           <KV k="Note to RKB (the contract price)">{usd(a.money.principal, true)}</KV>
-          <KV k="RKB's own money in the deal">{usd(a.money.at_risk, true)}<span className="font-normal text-muted">90% of the builder&apos;s cost, RKB&apos;s points and six months&apos; interest on it, ROI Blocks at closing</span></KV>
+          <KV k="RKB's own money in the deal">{usd(a.money.at_risk, true)}<span className="font-normal text-muted">90% of the builder&apos;s cost with RKB&apos;s points and six months&apos; interest on it, ROI Blocks at closing, and any mortgage money paid at closing with six months at 18%</span></KV>
           <KV k="ROI Blocks is paid">{usd(a.money.commission.at_closing, true)} at closing<span className="font-normal text-muted">and {usd(a.money.commission.at_sale, true)} at the sale</span></KV>
           <KV k="The note's rate, points, term">{r.rate}% · {r.points} points · {r.term_months} months{r.interest_free_months ? ` · ${r.interest_free_months} interest-free` : ""}</KV>
           <KV k="Security">{a.lien_position === "second" ? "Second lien, behind one mortgage" : "First lien"}, {a.state_name}</KV>

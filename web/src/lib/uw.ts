@@ -70,9 +70,11 @@ export type Photo = { sha256: string; name?: string; source?: string; folder?: s
 type Seen = { photos?: number[] };
 export type PhotoReview = {
   at: string; word: string; matches: "matches" | "look" | "does_not_match"; matches_why?: string; summary?: string; work_level?: string;
+  /* One sentence, and at most four short points: what a person reads first. */
+  headline?: string; key_points?: string[];
   occupied?: "vacant" | "signs_someone_lives_there" | "cannot_tell"; occupied_why?: string; scope_fits?: "yes" | "no" | "cannot_tell"; scope_why?: string;
   areas: (Seen & { area: string; condition: string; what_it_shows: string; work_needed?: string })[];
-  red_flags: (Seen & { flag: string; why_it_matters: string; in_the_proposal: string })[];
+  red_flags: (Seen & { flag: string; severity?: "high" | "medium" | "low"; why_it_matters: string; in_the_proposal: string })[];
   proposal_lines: (Seen & { line: string; amount?: string; verdict: "needed" | "partly_needed" | "already_done" | "cannot_see"; why: string })[];
   missing_from_proposal: (Seen & { work: string; why: string })[]; not_photographed: string[]; questions: string[];
   photos_read: number; photos_on_file: number; photos_unread?: number[]; proposal?: string | null; behind?: boolean; cost_usd?: number;

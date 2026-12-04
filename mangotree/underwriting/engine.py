@@ -47,6 +47,7 @@ FUNDED_SHARE = 0.90          # of each draw; the rest is held to the sale
 COST_POINTS = 2.0
 COST_RATE = 14.0
 COST_MONTHS = 6
+MORTGAGE_MONEY_RATE = 18.0   # a year, on money RKB pays for a mortgage at closing; the owner repays it at the sale
 ROI_SHARE = 0.25             # of the margin at closing, and the same again at the sale
 MIN_CONTINGENCY = 0.10       # of the builder's cost of work
 SENIOR_RATE_GUESS = 0.07     # a year, when the senior lender's payment is not known
@@ -167,8 +168,15 @@ def money(facts: Dict[str, Any]) -> Dict[str, Any]:
     contract = _n(facts.get("contract_price"))
     # What RKB funds, and RKB's own charge on it.
     funded = work * FUNDED_SHARE
+    # RKB's 2 points and its 14% for six months are on 90% of the builder's cost, and come out of ROI Blocks' margin.
     rkb_points = funded * COST_POINTS / 100.0
     rkb_interest = funded * COST_RATE / 100.0 * COST_MONTHS / 12.0
+    # The money RKB pays for a mortgage at closing is different (his final word of 4 Dec 2026, on Michele Dr): "it
+    # will not be cut from the roi blocks comission it will be get from the homeowner at the time of selling of the
+    # property with 18% interest but this interest will also be included in waterfall for around 6 months". So it
+    # carries no points and nothing from ROI's margin; the owner repays it at the sale with interest, and six
+    # months of that interest is counted with RKB's money in the 65% rule and the foreclosure test.
+    mortgage_interest = (payoffs + arrears) * MORTGAGE_MONEY_RATE / 100.0 * COST_MONTHS / 12.0
     # ROI Blocks' commission: a quarter of the margin at closing, a quarter at the sale.
     # Money in the note that is not the renovation (a mortgage paid off, missed payments,
     # cash to the owner) is not margin, so it is taken out of the note first.
@@ -215,12 +223,12 @@ def money(facts: Dict[str, Any]) -> Dict[str, Any]:
     # brings up to date, are now counted as well. This replaces the "four parts and nothing else" rule of
     # 20 Nov 2026 for a house with a mortgage. Cash to the owner is still only said in a notice.
     for_mortgage = round(payoffs + arrears, 2)
-    at_risk = round(at_risk + for_mortgage, 2)
+    at_risk = round(at_risk + for_mortgage + mortgage_interest, 2)
     return {"lines": lines, "cash_out": cash_out, "day_one": day_one, "principal": round(principal, 2), "principal_is_contract": contract > 0,
             "staying": round(staying, 2), "liens": liens, "work": work, "contingency": contingency, "tax_sure": tax["sure"],
             "funded": round(funded, 2), "rkb_points": round(rkb_points, 2), "rkb_interest": round(rkb_interest, 2), "roi_at_closing": roi,
             "payoffs": round(payoffs, 2), "arrears": round(arrears, 2), "cash_owner": round(cash_owner, 2), "at_risk": at_risk,
-            "purchase": round(purchase, 2), "buying": buying, "for_mortgage": for_mortgage,
+            "purchase": round(purchase, 2), "buying": buying, "for_mortgage": for_mortgage, "mortgage_interest": round(mortgage_interest, 2),
             "commission": {"known": contract > 0 and not buying, "not_set": buying, "note": round(contract, 2), "beside": round(beside, 2), "retail": round(retail, 2), "builder_cost": round(work, 2),
                            "points": round(rkb_points, 2), "interest": round(rkb_interest, 2), "margin": round(margin, 2),
                            "at_closing": roi, "at_sale": roi, "to_roi": round(2 * roi, 2)}}
@@ -250,7 +258,8 @@ def rule_65(facts: Dict[str, Any], m: Dict[str, Any]) -> Dict[str, Any]:
                        {"label": "Interest at %.4g%% for %d months on that" % (COST_RATE, COST_MONTHS), "amount": m["rkb_interest"]},
                        {"label": "Paid to ROI Blocks at closing", "amount": m["roi_at_closing"]}])
                      + [{"label": "Mortgage paid off at closing with RKB's money", "amount": m["payoffs"]},
-                        {"label": "Missed mortgage payments brought up to date with RKB's money", "amount": m["arrears"]}],
+                        {"label": "Missed mortgage payments brought up to date with RKB's money", "amount": m["arrears"]},
+                        {"label": "Interest at %.4g%% for %d months on that mortgage money, repaid by the owner at the sale" % (MORTGAGE_MONEY_RATE, COST_MONTHS), "amount": m["mortgage_interest"]}],
             "rate": rate, "points": points, "term_months": term, "interest_free_months": free}
 
 
@@ -398,8 +407,10 @@ def assess(facts: Dict[str, Any]) -> Dict[str, Any]:
         gone = [l["holder"] for l in m["liens"] if l["payoff_at_closing"]]
         notices.append("The house has more than one mortgage today. %s must be paid off and released at closing, so that RKB stands behind one mortgage only." % " and ".join(gone))
     if m["for_mortgage"] > 0 and not missing:
-        notices.append("%s of RKB's money goes to the mortgage at closing (%s). It is counted in the 65%% rule and in the foreclosure test, like the rest of RKB's money in the house."
-                       % (_money(m["for_mortgage"]), ", ".join("%s %s" % (n, _money(v)) for n, v in (("paid off", m["payoffs"]), ("missed payments", m["arrears"])) if v > 0)))
+        notices.append("%s of RKB's money goes to the mortgage at closing (%s). The owner repays it at the sale with %.4g%% interest; it is not taken from ROI Blocks' share. "
+                       "It is counted in the 65%% rule and the foreclosure test with %d months of that interest (%s)."
+                       % (_money(m["for_mortgage"]), ", ".join("%s %s" % (n, _money(v)) for n, v in (("paid off", m["payoffs"]), ("missed payments", m["arrears"])) if v > 0),
+                          MORTGAGE_MONEY_RATE, COST_MONTHS, _money(m["mortgage_interest"])))
     if m["cash_owner"] > 0 and not missing:
         notices.append("As entered, %s is also paid to the owner at closing. This is not counted in the 65%% rule or the foreclosure test. "
                        "If RKB pays it, RKB's money in this deal is %s, not %s." % (_money(m["cash_owner"]), _money(m["at_risk"] + m["cash_owner"]), _money(m["at_risk"])))

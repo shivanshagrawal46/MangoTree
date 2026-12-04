@@ -90,7 +90,8 @@ function Waterfall({ a }: { a: Assessment }) {
           <MoneyTable rows={[...r.parts.filter((p) => p.amount > 0).map((p) => ({ label: p.label, amount: usd(p.amount, true) })),
             ...(m.commission.known ? [] : [{ label: "Paid to ROI Blocks at closing", amount: "after the price to the owner" }])]}
             total={{ label: `Stands against the house · ${pct(r.ratio)} of ARV`, amount: usd(r.exposure, true) }} />
-          <MoneyTable rows={[{ label: "65% of the after-repair value", amount: usd(r.limit_amount, true) }, { label: r.room >= 0 ? "Room under the limit" : "Over the limit by", amount: usd(Math.abs(r.room), true) }]} />
+          <MoneyTable rows={[{ label: "65% of the after-repair value", amount: usd(r.limit_amount, true) }, { label: r.room >= 0 ? "Room under the limit" : "Over the limit by", amount: usd(Math.abs(r.room), true) },
+            ...(r.max_purchase != null ? [{ label: "Most that can be paid for the house at this builder's cost", amount: usd(r.max_purchase, true) }] : [])]} />
         </div>
         <div className="px-3.5 py-3">
           <h4 className="font-semibold mb-2">If RKB had to foreclose</h4>
@@ -103,6 +104,18 @@ function Waterfall({ a }: { a: Assessment }) {
         </div>
       </div>
     </Panel>
+  );
+}
+
+/* One number of the deal: a small grey label, the number large, one comparison under it. Red only when it breaks a rule. */
+function Tile({ label, value, sub, bad, children }: { label: string; value: string; sub?: string; bad?: boolean; children?: React.ReactNode }) {
+  return (
+    <div className="px-3.5 py-3 border-r border-b md:border-b-0 border-line last:border-r-0 min-w-0">
+      <div className="text-[12px] text-muted truncate">{label}</div>
+      <div className={cn("text-[21px] font-semibold tnum leading-tight mt-0.5", bad && "text-critical")}>{value}</div>
+      {children}
+      {sub && <div className="text-[12px] text-muted mt-1 truncate">{sub}</div>}
+    </div>
   );
 }
 
@@ -123,23 +136,23 @@ export function CheckPage({ f, go, save }: PageProps) {
   const more = (g.more_missing || []).length;
   const rules = [
     { order: r.passed ? 2 : 0, el: <Rule key="r" tone={r.passed ? "pass" : "fail"} word={r.passed ? "Pass" : "Fail"} name="65% rule"
-      line={<>{usd(r.exposure)} stands against the house. The limit is {usd(r.limit_amount)}.{!m.commission.known && <span className="text-high"> ROI Blocks&apos; commission is not counted yet: it is worked out from the price to the owner.</span>}</>} figure={pct(r.ratio)} under="of ARV, limit 65%"
+      line={<><b className="font-semibold text-fg">{pct(r.ratio)}</b> against a limit of 65% · <b className={cn("font-semibold", r.room >= 0 ? "text-good" : "text-critical")}>{usd(Math.abs(r.room))} {r.room >= 0 ? "under" : "over"}</b></>} figure={pct(r.ratio)} under="of ARV, limit 65%"
       working={<>{r.parts.filter((p) => p.amount > 0).map((p) => `${p.label}: ${usd(p.amount, true)}`).join(" · ")}. {m.commission.known ? <>The note ({usd(m.principal, true)}) is the owner&apos;s number and is not counted here.</> : <>The note is the owner&apos;s number and is not counted here.</>}</>} /> },
     { order: fc.passed ? 2 : 0, el: <Rule key="f" tone={fc.passed ? "pass" : "fail"} word={fc.passed ? "Pass" : "Fail"} name="Foreclosure test"
-      line={`If the house never sells and is sold in a foreclosure at its after-repair value, ${usd(fc.finished.left_for_rkb)} is left for RKB against ${usd(fc.finished.rkb_out)} of RKB's money in the deal.`}
+      line={<><b className="font-semibold text-fg">{usd(fc.finished.left_for_rkb)}</b> left for RKB, {usd(fc.finished.rkb_out)} needed · <b className={cn("font-semibold", fc.passed ? "text-good" : "text-critical")}>{usd(Math.abs(fc.finished.left_for_rkb - fc.finished.rkb_out))} {fc.passed ? "cushion" : "short"}</b></>}
       figure={fc.finished.cover !== null ? `${fc.finished.cover.toFixed(1)}×` : ""} under="covered"
       working={<>Finished house {usd(fc.finished.value)}, less 15% = {usd(fc.finished.marked_down)}, less 8% selling cost = {usd(fc.finished.after_selling)}
         {fc.finished.mortgage_ahead > 0 && <>, less the mortgage ahead {usd(fc.finished.mortgage_ahead)} and its growth {usd(fc.finished.mortgage_growth)}</>}, less a foreclosure of about {fc.finished.months} months ({usd(fc.finished.foreclosure_cost)}).
         {fc.estimate && " The months and the cost are RKB's estimate for this state."}{fc.worst_case && " This state is not set up, so the slowest and costliest foreclosure we know is assumed."}</>} /> },
     { order: b.passed ? 2 : 1, el: <Rule key="b" tone={b.passed ? "pass" : waiting ? "needed" : "look"} word={b.passed ? "Pass" : waiting ? "After the remaining details" : "For Manju Sir"} name="Budget test · Manju Sir"
-      line={b.passed ? `Within the usual range for this scope${b.range ? ` ($${b.range[0]} to $${b.range[1]} a square foot)` : ""}, with contingency of ${pct(b.contingency_share)}.`
-        : waiting ? `Run once these are in: ${(b.pending || []).join(", ")}. It does not hold the answer above.` : `${b.looks.join(" ")} This does not hold the answer above: Manju Sir looks and answers on the file page.`}
+      line={<>{b.per_sqft !== null && <><b className="font-semibold text-fg">${Math.round(b.per_sqft)}</b> a square foot{b.range ? ` · usual $${b.range[0]} to $${b.range[1]}` : ""}</>}
+        {waiting ? ` · waits for: ${(b.pending || []).join(", ")}` : !b.passed && b.looks.length ? ` · ${b.looks[0]}` : b.contingency_share !== null ? ` · contingency ${pct(b.contingency_share)}` : ""}</>}
       figure={b.per_sqft !== null ? `$${Math.round(b.per_sqft)}` : "—"} under="a square foot"
       working={<>Builder&apos;s cost {usd(m.work, true)} over {num(b.area)} sq ft.{b.contingency_share !== null && !(b.pending || []).includes("the contingency") ? ` Contingency is ${pct(b.contingency_share)} of the work; at least 10% is asked.` : " At least 10% contingency is asked."} A budget outside the range is not refused: one person looks and answers on the file page.</>} /> },
     /* The photos: read by the system, shown with its own word. It does not change the answer above by itself; a person decides. */
     { order: pr ? (pr.matches === "matches" ? 2 : pr.matches === "look" ? 1 : 0) : 1, el: <Rule key="p" tone={!pr ? "needed" : pr.matches === "matches" ? "pass" : pr.matches === "look" ? "look" : "fail"}
       word={!pr ? (np ? "Not read yet" : "No photos yet") : pr.matches === "matches" ? "Matches" : pr.matches === "look" ? "For a person to look" : "Does not match"} name="Photos of the house"
-      line={pr ? <>{pr.matches_why || pr.summary} {pr.behind && <span className="text-high">Photos were added after this reading.</span>}</> : np ? `${np} photos are on the file. Have them read below.` : "Add the inspection photos below, then have them read."}
+      line={pr ? <>{pr.headline || (pr.matches_why || pr.summary || "").split(". ")[0]} · <b className="font-semibold text-fg">{pr.red_flags.length}</b> to look at, <b className="font-semibold text-fg">{pr.missing_from_proposal.length}</b> not priced{pr.behind && <span className="text-high"> · photos added since</span>}</> : np ? `${np} photos on the file, not read yet` : "No photos on the file yet"}
       figure={String(np)} under={np === 1 ? "photo" : "photos"}
       working={pr ? <>{pr.photos_read} photos read{pr.proposal ? `, against ${pr.proposal}` : "; no proposal on record"}. {pr.red_flags.length} point{pr.red_flags.length === 1 ? "" : "s"} to look at, {pr.proposal_lines.filter((x) => x.verdict === "already_done").length} proposal line(s) for work already done, {pr.missing_from_proposal.length} thing(s) the proposal does not price. The detail is under &quot;Photos of the house&quot; below. This does not change the answer of the rules: a person decides.</>
         : "One reading of every photo together with the builder's proposal: the condition of the house, whether the budget pays for work that is needed, what is missing from it, and whether anyone lives there."} /> },
@@ -163,18 +176,26 @@ export function CheckPage({ f, go, save }: PageProps) {
           <Button variant="primary" disabled={!g.steps[2]?.open} onClick={() => go(g.steps[3]?.open && !more ? 4 : 3)}>{more ? `Go on: ${more} more detail${more === 1 ? "" : "s"}` : g.steps[3]?.open ? "Go to the file" : "Go to the remaining details"}</Button>
         </div>
       </Panel>
+      {/* The deal in five numbers: read before anything else on the page. */}
+      {a.verdict !== "incomplete" && (
+        <Panel className="mt-3 grid grid-cols-2 md:grid-cols-5 overflow-hidden">
+          <Tile label="RKB's money against the value" value={pct(r.ratio)} sub="limit 65%" bad={!r.passed}>
+            <div className="relative h-1.5 rounded-full bg-sunken mt-2"><span className={cn("absolute inset-y-0 left-0 rounded-full", r.passed ? "bg-accent" : "bg-critical")} style={{ width: `${Math.min(100, (r.ratio || 0) * 100)}%` }} />
+              <span className="absolute -top-1 -bottom-1 w-[2px] bg-fg" style={{ left: "65%" }} /></div>
+          </Tile>
+          <Tile label="RKB's money in the house" value={usd(r.exposure - m.staying)} sub={m.staying > 0 ? `plus ${usd(m.staying)} mortgage ahead` : `limit ${usd(r.limit_amount)}`} />
+          <Tile label="Value after repair" value={usd(Number(f.facts.arv || 0))} sub={m.buying ? `purchase ${usd(m.purchase || 0)}` : f.facts.as_is_value ? `today ${usd(f.facts.as_is_value)}` : "ARV"} />
+          <Tile label={fc.passed ? "Cushion if RKB forecloses" : "Short if RKB forecloses"} value={usd(Math.abs(fc.finished.left_for_rkb - fc.finished.rkb_out))} sub={`about ${fc.finished.months} months`} bad={!fc.passed} />
+          <Tile label="Builder's cost" value={usd(m.work)} sub={b.per_sqft !== null ? `$${Math.round(b.per_sqft)} a square foot` : ""} />
+        </Panel>
+      )}
       {a.reasons.length > 0 && (
         <Panel className="mt-3 px-3.5 py-3 border-critical/40"><h3 className="font-semibold mb-1">Why</h3>
           <ul className="flex flex-col gap-1.5">{a.reasons.map((x) => <li key={x} className="flex gap-2"><Status tone="fail">{""}</Status><span>{x}</span></li>)}</ul></Panel>
       )}
       {a.new_state && <NewState f={f} />}
       <Panel className="mt-3">{rules.map((x) => x.el)}</Panel>
-      {a.verdict !== "incomplete" && !m.buying && <Waterfall a={a} />}
-      {a.verdict !== "incomplete" && m.buying && r.max_purchase != null && (
-        <Panel className="mt-3 px-3.5 py-3"><h3 className="font-semibold mb-1.5">The purchase</h3>
-          <MoneyTable rows={[...r.parts.filter((p) => p.amount > 0).map((p) => ({ label: p.label, amount: usd(p.amount, true) }))]} total={{ label: `Stands against the house · ${pct(r.ratio)} of ARV`, amount: usd(r.exposure, true) }} />
-          <MoneyTable rows={[{ label: "65% of the after-repair value", amount: usd(r.limit_amount, true) }, { label: "Most that can be paid for the house at this builder's cost", amount: usd(r.max_purchase, true) }]} /></Panel>
-      )}
+      {a.verdict !== "incomplete" && <Waterfall a={a} />}
       <PhotosBlock f={f} save={save} />
       {f.me.can_chat && (
         <Panel className="mt-3 overflow-hidden">

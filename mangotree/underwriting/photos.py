@@ -51,6 +51,16 @@ Work like a careful construction manager, not a salesman:
 - Say which parts of the house were not photographed: every room, kitchen, every bathroom, basement, roof, furnace or
   boiler, water heater, electrical panel, each side of the outside.
 
+BE BRIEF. The reader looks at this for a few seconds, next to the photographs themselves (4 Dec 2026: "writing so long,
+what is wrong"; "while just giving a quick look the person should get to understand everything"). So:
+- headline: one sentence, at most 14 words, the single most important thing.
+- key_points: at most 4, each at most 12 words, the things a person must check before RKB goes on.
+- summary: at most 2 sentences, 40 words.
+- a red flag's name: at most 8 words; why it matters: at most 20 words. Give each a severity: high (could stop the deal or
+  cost thousands outside the budget), medium (must be priced or checked), low (worth a question).
+- every other "why" or description: at most 15 words.
+Never repeat the same point in two places. The photo numbers carry the detail; the words only point.
+
 Write short plain sentences for a reader whose first language is not English. No technical terms where a simple word does.
 Amounts in dollars come only from the proposal or the file: never estimate a cost that is not written there, except to say
 "not priced"."""
@@ -58,7 +68,9 @@ Amounts in dollars come only from the proposal or the file: never estimate a cos
 SCHEMA: Dict[str, Any] = {
     "type": "object",
     "properties": {
-        "summary": {"type": "string", "description": "Three to five short sentences: the condition of the house and whether the budget fits it."},
+        "headline": {"type": "string", "description": "One sentence, at most 14 words: the single most important thing about this house."},
+        "key_points": {"type": "array", "items": {"type": "string"}, "description": "At most 4 points, each at most 12 words: what a person must check before RKB goes on."},
+        "summary": {"type": "string", "description": "At most two short sentences (40 words): the condition of the house and whether the budget fits it."},
         "work_level": {"type": "string", "enum": ["light", "moderate", "heavy", "full_gut", "cannot_tell"], "description": "How much work the photographs show the house needs."},
         "occupied": {"type": "string", "enum": ["vacant", "signs_someone_lives_there", "cannot_tell"]},
         "occupied_why": {"type": "string"},
@@ -67,8 +79,9 @@ SCHEMA: Dict[str, Any] = {
             "condition": {"type": "string", "enum": ["good", "fair", "poor", "damaged", "gutted"]}, "what_it_shows": {"type": "string"}, "work_needed": {"type": "string"}},
             "required": ["area", "photos", "condition", "what_it_shows"]}},
         "red_flags": {"type": "array", "items": {"type": "object", "properties": {
-            "flag": {"type": "string"}, "photos": {"type": "array", "items": {"type": "integer"}}, "why_it_matters": {"type": "string"}, "in_the_proposal": {"type": "string", "enum": ["yes", "partly", "no", "no_proposal"]}},
-            "required": ["flag", "photos", "why_it_matters", "in_the_proposal"]}},
+            "flag": {"type": "string"}, "severity": {"type": "string", "enum": ["high", "medium", "low"]}, "photos": {"type": "array", "items": {"type": "integer"}},
+            "why_it_matters": {"type": "string"}, "in_the_proposal": {"type": "string", "enum": ["yes", "partly", "no", "no_proposal"]}},
+            "required": ["flag", "severity", "photos", "why_it_matters", "in_the_proposal"]}},
         "proposal_lines": {"type": "array", "description": "One row for each main line of the proposal. Empty when no proposal is on file.", "items": {"type": "object", "properties": {
             "line": {"type": "string"}, "amount": {"type": "string"}, "verdict": {"type": "string", "enum": ["needed", "partly_needed", "already_done", "cannot_see"]},
             "photos": {"type": "array", "items": {"type": "integer"}}, "why": {"type": "string"}},
@@ -165,9 +178,12 @@ def tidy(raw: Dict[str, Any], *, photos: List[Dict[str, Any]], read: List[int], 
     word is never better than its own findings (someone living there is never "matches")."""
     ok = set(read)
     nums = lambda xs: [int(x) for x in (xs or []) if isinstance(x, int) and x in ok]      # noqa: E731
-    out: Dict[str, Any] = {k: raw.get(k) for k in ("summary", "work_level", "occupied", "occupied_why", "scope_fits", "scope_why", "matches", "matches_why")}
+    out: Dict[str, Any] = {k: raw.get(k) for k in ("headline", "summary", "work_level", "occupied", "occupied_why", "scope_fits", "scope_why", "matches", "matches_why")}
+    out["key_points"] = [str(x) for x in raw.get("key_points") or [] if x][:4]
     out["areas"] = [{**a, "photos": nums(a.get("photos"))} for a in raw.get("areas") or [] if a.get("area")][:30]
-    out["red_flags"] = [{**a, "photos": nums(a.get("photos"))} for a in raw.get("red_flags") or [] if a.get("flag")][:20]
+    rank = {"high": 0, "medium": 1, "low": 2}
+    out["red_flags"] = sorted([{**a, "severity": a.get("severity") if a.get("severity") in rank else "medium", "photos": nums(a.get("photos"))}
+                               for a in raw.get("red_flags") or [] if a.get("flag")][:20], key=lambda a: rank[a["severity"]])      # the worst first
     out["proposal_lines"] = [{**a, "photos": nums(a.get("photos"))} for a in raw.get("proposal_lines") or [] if a.get("line")][:60] if proposal else []
     out["missing_from_proposal"] = [{**a, "photos": nums(a.get("photos"))} for a in raw.get("missing_from_proposal") or [] if a.get("work")][:20]
     out["not_photographed"] = [str(x) for x in raw.get("not_photographed") or [] if x][:20]

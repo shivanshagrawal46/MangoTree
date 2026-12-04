@@ -152,7 +152,7 @@ function Commission({ c }: { c: Assessment["money"]["commission"] }) {
         <div className="px-3.5 py-2 text-[12px] text-muted">
           A quarter of the margin each time. Margin {usd(c.margin, true)} = the note {usd(c.note, true)}
           {c.beside > 0 && <>, less {usd(c.beside, true)} in it that is not renovation (mortgage paid off, missed payments, cash to the owner)</>}
-          , less the builder&apos;s cost {usd(c.builder_cost, true)}, less RKB&apos;s 2 points {usd(c.points, true)} and six months at 14% {usd(c.interest, true)}, both on 90% of the builder&apos;s cost.
+          , less the builder&apos;s cost {usd(c.builder_cost, true)}, less RKB&apos;s 2 points {usd(c.points, true)} and six months at 14% {usd(c.interest, true)}, both on 90% of the builder&apos;s cost. Money RKB pays for a mortgage at closing is not taken from this share: the owner repays it at the sale with 18% interest.
           {c.margin <= 0 && <b className="text-high"> No margin is left, so nothing is paid to ROI Blocks.</b>}
         </div>
       )}
