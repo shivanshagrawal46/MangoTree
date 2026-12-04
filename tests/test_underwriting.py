@@ -80,11 +80,21 @@ def test_roi_blocks_commission_a_quarter_at_closing_and_a_quarter_at_the_sale():
              {"holder": "Aqua", "balance": 47699.26, "status": "current", "payoff_at_closing": True}]
     m = E.money(dict(E21, builder_cost=50483.40, contract_price=113625.66, has_mortgage=True, liens=liens))
     assert m["commission"]["retail"] == pytest.approx(59981.08, abs=0.01) and m["roi_at_closing"] == pytest.approx((59981.08 - 50483.40 - 908.70 - 3180.45) / 4, abs=0.01)
-    # RKB's money in the deal is the four parts and nothing else; a payoff entered on the file is said beside the tests, not counted
-    assert m["at_risk"] == pytest.approx(50483.40 * 0.9 * 1.09 + m["roi_at_closing"], abs=0.02)
+    # RKB's money in the deal is the four parts, and what RKB pays for the mortgage at closing: a mortgage paid off and missed
+    # payments brought up to date (4 Dec 2026, on Evesham; before that a payoff was only said beside the tests)
+    assert m["for_mortgage"] == pytest.approx(47699.26 + 5945.32, abs=0.01)
+    assert m["at_risk"] == pytest.approx(50483.40 * 0.9 * 1.09 + m["roi_at_closing"] + 47699.26 + 5945.32, abs=0.02)
     said = E.assess(dict(E21, arv=340000, builder_cost=50483.40, contract_price=113625.66, has_mortgage=True, scope="moderate", liens=liens))
-    assert said["rule_65"]["exposure"] == pytest.approx(108023.17 + m["at_risk"], abs=0.02)
-    assert any("is also paid at closing" in n and "$53,645" in n and "not counted" in n for n in said["notices"])
+    assert said["rule_65"]["exposure"] == pytest.approx(108023.17 + m["at_risk"], abs=0.02) and said["rule_65"]["passed"]          # Michele Dr: 62.5%
+    assert any("goes to the mortgage at closing" in n and "$53,645" in n and "is counted" in n for n in said["notices"])
+    # Evesham: the house passes on the work alone and fails once the mortgage RKB pays off is counted
+    eve = dict(E21, arv=255000, builder_cost=70000, contract_price=0, contingency=0, has_mortgage=True, scope="moderate",
+               liens=[{"holder": "Lakeview", "balance": 107025.00, "status": "foreclosure", "payoff_at_closing": True}])
+    e = E.assess(eve)
+    assert e["money"]["at_risk"] == pytest.approx(68670 + 107025, abs=0.01) and not e["rule_65"]["passed"] and e["verdict"] == E.DOES_NOT_FIT
+    assert e["rule_65"]["room"] == pytest.approx(-9945, abs=0.01) and E.assess(dict(eve, liens=[], has_mortgage=False))["rule_65"]["passed"]
+    plain = dict(E21, contract_price=0)
+    assert E.assess(dict(plain, cash_to_owner=5000))["money"]["at_risk"] == E.assess(plain)["money"]["at_risk"]                # cash to the owner: said, not counted
     # a note that leaves no margin pays ROI Blocks nothing, and says so
     thin = E.assess(dict(E21, contract_price=90000, contingency=0))
     assert thin["money"]["roi_at_closing"] == 0 and any("nothing is paid to ROI Blocks" in n for n in thin["notices"])

@@ -209,11 +209,18 @@ def money(facts: Dict[str, Any]) -> Dict[str, Any]:
     if buying:
         # A purchase is counted as Rakesh Sir wrote it: the purchase price plus the renovation, in full.
         at_risk = round(purchase + work, 2)
+    # Money RKB pays for a mortgage at closing is RKB's money in the house too (4 Dec 2026, on Evesham:
+    # "on foreclosure the first mortgage will be paid first ... mortgage will also be added right"). A
+    # mortgage that stays is ahead of RKB and was always counted; one RKB pays off, and missed payments RKB
+    # brings up to date, are now counted as well. This replaces the "four parts and nothing else" rule of
+    # 20 Nov 2026 for a house with a mortgage. Cash to the owner is still only said in a notice.
+    for_mortgage = round(payoffs + arrears, 2)
+    at_risk = round(at_risk + for_mortgage, 2)
     return {"lines": lines, "cash_out": cash_out, "day_one": day_one, "principal": round(principal, 2), "principal_is_contract": contract > 0,
             "staying": round(staying, 2), "liens": liens, "work": work, "contingency": contingency, "tax_sure": tax["sure"],
             "funded": round(funded, 2), "rkb_points": round(rkb_points, 2), "rkb_interest": round(rkb_interest, 2), "roi_at_closing": roi,
             "payoffs": round(payoffs, 2), "arrears": round(arrears, 2), "cash_owner": round(cash_owner, 2), "at_risk": at_risk,
-            "purchase": round(purchase, 2), "buying": buying,
+            "purchase": round(purchase, 2), "buying": buying, "for_mortgage": for_mortgage,
             "commission": {"known": contract > 0 and not buying, "not_set": buying, "note": round(contract, 2), "beside": round(beside, 2), "retail": round(retail, 2), "builder_cost": round(work, 2),
                            "points": round(rkb_points, 2), "interest": round(rkb_interest, 2), "margin": round(margin, 2),
                            "at_closing": roi, "at_sale": roi, "to_roi": round(2 * roi, 2)}}
@@ -233,15 +240,17 @@ def rule_65(facts: Dict[str, Any], m: Dict[str, Any]) -> Dict[str, Any]:
     return {"passed": bool(arv > 0 and exposure <= limit + 0.005), "ratio": ratio, "limit": LIMIT, "exposure": round(exposure, 2), "limit_amount": round(limit, 2),
             "room": round(limit - exposure, 2), "rkb_money": m["at_risk"],
             # On a purchase: the most that can be paid for the house and still stay inside the limit.
-            "max_purchase": round(max(0.0, limit - m["staying"] - m["work"]), 2) if m.get("buying") else None,
-            "parts": [{"label": "Mortgage that stays ahead of RKB", "amount": m["staying"]},
-                      {"label": "Purchase price of the house", "amount": m["purchase"]},
-                      {"label": "Renovation: the builder's cost, in full", "amount": m["work"]}] if m.get("buying") else
-                     [{"label": "Mortgage that stays ahead of RKB", "amount": m["staying"]},
-                      {"label": "90% of the builder's cost, funded by RKB", "amount": m["funded"]},
-                      {"label": "RKB's %.2g points on that" % COST_POINTS, "amount": m["rkb_points"]},
-                      {"label": "Interest at %.4g%% for %d months on that" % (COST_RATE, COST_MONTHS), "amount": m["rkb_interest"]},
-                      {"label": "Paid to ROI Blocks at closing", "amount": m["roi_at_closing"]}],
+            "max_purchase": round(max(0.0, limit - m["staying"] - m["for_mortgage"] - m["work"]), 2) if m.get("buying") else None,
+            "parts": ([{"label": "Mortgage that stays ahead of RKB", "amount": m["staying"]},
+                       {"label": "Purchase price of the house", "amount": m["purchase"]},
+                       {"label": "Renovation: the builder's cost, in full", "amount": m["work"]}] if m.get("buying") else
+                      [{"label": "Mortgage that stays ahead of RKB", "amount": m["staying"]},
+                       {"label": "90% of the builder's cost, funded by RKB", "amount": m["funded"]},
+                       {"label": "RKB's %.2g points on that" % COST_POINTS, "amount": m["rkb_points"]},
+                       {"label": "Interest at %.4g%% for %d months on that" % (COST_RATE, COST_MONTHS), "amount": m["rkb_interest"]},
+                       {"label": "Paid to ROI Blocks at closing", "amount": m["roi_at_closing"]}])
+                     + [{"label": "Mortgage paid off at closing with RKB's money", "amount": m["payoffs"]},
+                        {"label": "Missed mortgage payments brought up to date with RKB's money", "amount": m["arrears"]}],
             "rate": rate, "points": points, "term_months": term, "interest_free_months": free}
 
 
@@ -388,12 +397,12 @@ def assess(facts: Dict[str, Any]) -> Dict[str, Any]:
     if len(m["liens"]) >= 2 and not rejected_second:
         gone = [l["holder"] for l in m["liens"] if l["payoff_at_closing"]]
         notices.append("The house has more than one mortgage today. %s must be paid off and released at closing, so that RKB stands behind one mortgage only." % " and ".join(gone))
-    beside = m["payoffs"] + m["arrears"] + m["cash_owner"]
-    if beside > 0 and not missing:
-        parts = [("a mortgage paid off", m["payoffs"]), ("missed mortgage payments", m["arrears"]), ("cash to the owner", m["cash_owner"])]
-        notices.append("As entered, %s is also paid at closing for %s. By RKB's rule this is not counted in the 65%% rule or the foreclosure test. "
-                       "If RKB pays it, RKB's money in this deal is %s, not %s."
-                       % (_money(beside), ", ".join("%s (%s)" % (n, _money(v)) for n, v in parts if v > 0), _money(m["at_risk"] + beside), _money(m["at_risk"])))
+    if m["for_mortgage"] > 0 and not missing:
+        notices.append("%s of RKB's money goes to the mortgage at closing (%s). It is counted in the 65%% rule and in the foreclosure test, like the rest of RKB's money in the house."
+                       % (_money(m["for_mortgage"]), ", ".join("%s %s" % (n, _money(v)) for n, v in (("paid off", m["payoffs"]), ("missed payments", m["arrears"])) if v > 0)))
+    if m["cash_owner"] > 0 and not missing:
+        notices.append("As entered, %s is also paid to the owner at closing. This is not counted in the 65%% rule or the foreclosure test. "
+                       "If RKB pays it, RKB's money in this deal is %s, not %s." % (_money(m["cash_owner"]), _money(m["at_risk"] + m["cash_owner"]), _money(m["at_risk"])))
     if m["commission"]["known"] and m["commission"]["margin"] <= 0 and not missing:
         notices.append("The note leaves no margin after the builder's cost and RKB's points and interest (%s short), so nothing is paid to ROI Blocks."
                        % _money(-m["commission"]["margin"]))
