@@ -31,6 +31,9 @@ from .tools import Toolkit
 
 Emit = Callable[[str, Dict[str, Any]], None]
 
+#: A chat thread whose ``property_id`` starts with this belongs to an underwriting file ("uw:<file id>").
+UW_SCOPE = "uw:"
+
 _ROLE = {"ceo": "Rakesh Sir (CEO)", "accountant": "JP Sir (accountant)", "operations": "Manjunath Sir (operations)"}
 PDF_INLINE_MAX = 18 * 1024 * 1024
 
@@ -112,6 +115,11 @@ class ChatEngine:
         return sorted(out, key=lambda s: s["index"])
 
     def _context(self, pid: Optional[str]) -> str:
+        if pid and pid.startswith(UW_SCOPE):
+            # The chat of an underwriting file: a house RKB has not funded, so it is not a registered
+            # property. Its file and every email and paper that names its street are put in view.
+            from mangotree.underwriting.records import chat_block
+            return chat_block(self.mongo, pid[len(UW_SCOPE):])
         if pid:
             return property_block(self.mongo, self.store, pid)
         return portfolio_block(self.store)
@@ -154,7 +162,9 @@ class ChatEngine:
         thread = self.store.get_thread(thread_id)
         if not thread:
             raise ValueError("chat thread not found")
-        pid = thread.get("property_id")
+        scope = thread.get("property_id")
+        # An underwriting file's chat has no property behind it: the record tools then search everything on file.
+        pid = None if (scope or "").startswith(UW_SCOPE) else scope
         records = Records(self.mongo)
         prior = self.store.thread_messages(thread_id, limit=bc.CHAT_HISTORY_MESSAGES)
         asked = eastern.to_et(datetime.now(timezone.utc))
@@ -165,7 +175,7 @@ class ChatEngine:
         if not thread.get("title"):
             self.store.threads.update_one({"thread_id": thread_id}, {"$set": {"title": text.strip().replace("\n", " ")[:80]}})
 
-        context = self._context(pid)
+        context = self._context(scope)
         # In a property chat the record itself is in view — every email and every file of the last 14 days.
         shared = [prompts.CORE] + ([records.record_block(pid)] if pid else []) + [context]
         learned = Lessons(self.mongo, self.store).block(sender=user.get("user_id") or bc.DEFAULT_SENDER, recipients=[], pids=[pid] if pid else [])

@@ -1105,6 +1105,12 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
     def _thread_pid(pid: Optional[str]) -> Optional[str]:
         if pid in (None, "", "portfolio"):
             return None
+        if pid.startswith("uw:"):
+            # The chat of an underwriting file ("uw:<file id>"): the file must exist. These routes are RKB's own,
+            # so a contractor login never reaches this chat and the internal emails it reads.
+            if not mongo.db["uw_files"].find_one({"file_id": pid[3:], "deleted": {"$exists": False}}, {"_id": 1}):
+                raise HTTPException(404, "no such underwriting file")
+            return pid
         return _file_id(pid)
 
     def _thread_view(t: Dict[str, Any], *, with_messages: bool) -> Dict[str, Any]:

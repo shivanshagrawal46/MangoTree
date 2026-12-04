@@ -32,9 +32,16 @@ const blank = (v: unknown) => v === undefined || v === null || v === "";
    so "not entered" before and "not entered" after do not count as a change. */
 const same = (facts: Facts) => JSON.stringify(Object.entries(facts).filter(([, v]) => !blank(v) && !(Array.isArray(v) && !v.length)).sort(([a], [b]) => a.localeCompare(b)));
 
-/* Page 1: the property, the builder's cost, the mortgage. */
+const DEALS = [{ key: "renovation", label: "Fund the renovation only: the owner keeps the house until it is sold" }, { key: "purchase", label: "Purchase the house, then renovate and sell it (fix and flip)" }];
+
+/* Page 1: the kind of deal, the property, the builder's cost, the mortgage. */
 function first(cfg: UwConfig | undefined, f: Facts): Section[] {
   return [
+    /* Fund the renovation only (the owner keeps the house until it is sold), or purchase the house first and then renovate (fix and flip). */
+    { key: "deal", title: "The kind of deal", fields: [
+      { key: "deal", label: "What is RKB doing on this house?", kind: "select", options: cfg?.deals ?? DEALS },
+      { key: "purchase_price", label: "Purchase price of the house", kind: "money", required: f.deal === "purchase", show: (x) => x.deal === "purchase" },
+    ] },
     { key: "property", title: "The property", fields: [
       { key: "address", label: "Address", kind: "text", required: true },
       { key: "state", label: "State (two letters)", kind: "text", required: true, list: (cfg?.states || []).map((s) => s.code) },
@@ -115,9 +122,11 @@ function rest(cfg: UwConfig | undefined, f: Facts): Section[] {
 }
 
 /* What the loan runs on when nothing is entered. These count as answered. */
-const DEFAULTS: Partial<Record<keyof Facts, string>> = { rate: "18", points: "0", term_months: "12", cash_to_owner: "0", minimum_interest_months: "0" };
+const DEFAULTS: Partial<Record<keyof Facts, string>> = { deal: "renovation", rate: "18", points: "0", term_months: "12", cash_to_owner: "0", minimum_interest_months: "0" };
 
 function show(field: F, v: unknown, cfg?: UwConfig): React.ReactNode {
+  /* A choice nobody has made yet shows what the file runs on, in words (not the stored key). */
+  if (blank(v) && field.kind === "select" && DEFAULTS[field.key] !== undefined) return <span className="text-faint font-normal">{field.options?.find((o) => o.key === DEFAULTS[field.key])?.label ?? DEFAULTS[field.key]}</span>;
   if (blank(v)) return <span className="text-faint font-normal">{DEFAULTS[field.key] !== undefined ? `${DEFAULTS[field.key]}${field.unit ? (field.kind === "percent" ? "" : " ") + field.unit : ""}` : "Not entered"}</span>;
   if (field.kind === "money") return usd(v as number, true);
   if (field.kind === "yesno") return v ? "Yes" : "No";

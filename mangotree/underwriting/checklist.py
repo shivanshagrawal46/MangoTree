@@ -47,7 +47,7 @@ NAMES = {
     "owner_contact": "Owner's contact details", "occupancy": "Occupancy statement and proof of address", "owners_all": "All owners and marital status",
     "estate_authority": "Estate papers", "trust_authority": "Trust papers", "llc_authority": "Company papers", "guarantor": "Personal guarantor",
     "mortgage_statement": "Mortgage statement", "payoff_permission": "Permission to ask the mortgage lender", "listing": "Listing agent",
-    "contract": "Customer agreement", "budget": "Proposal and builder's cost", "measurement": "Signed measurement", "photos": "Photos", "comps": "Comparable sales",
+    "contract": "Customer agreement", "purchase_contract": "Purchase contract", "budget": "Proposal and builder's cost", "measurement": "Signed measurement", "photos": "Photos", "comps": "Comparable sales",
     "schedule": "Completion date and draw schedule", "related": "Related-party statement", "no_work": "No work started",
     "licence": "Contractor's licence", "liability": "Liability insurance", "workers_comp": "Workers' compensation", "scope": "Signed scope of work", "w9": "Form W-9",
     "no_lien": "No-lien covenant", "commitment": "Title commitment", "searches": "Judgment and bankruptcy search", "taxes": "Tax and water certificate",
@@ -174,6 +174,14 @@ def build(facts: Dict[str, Any], assessment: Optional[Dict[str, Any]] = None) ->
                                % ((" (%s)" % contractor) if contractor else ""))
     add(_item("contract", ROI, "Signed customer agreement on the current template",
               "The note is given for the contract price. The clauses that give ROI Blocks a lien and send disputes to arbitration are deleted by the Amendment signed at closing.", hard=True, checks=contract_checks))
+    if E.is_purchase(facts):
+        # A fix and flip (Rakesh Sir's list to Wes for Walbrook, 1 Dec 2026): the signed purchase contract comes first.
+        price = E._n(facts.get("purchase_price"))
+        add(_item("purchase_contract", ROI, "Signed purchase contract: the price, the deposit, the settlement date, and any as-is terms or contingencies",
+                  "RKB funds a purchase only on the signed contract, at a price the 65% rule allows.", hard=True,
+                  checks=["Signed by the seller and by the buyer named on this file", "The property address is exactly %s" % address,
+                          ("The price is ${:,.2f}, the purchase price on this file".format(price)) if price else "The purchase price is stated",
+                          "The deposit and the settlement date are stated", "Any as-is terms and contingencies are stated"]))
     add(_item("budget", ROI, "Proposal, and the builder's cost line by line", "Draws are measured against the builder's cost, never against the price to the owner.",
               checks=["Every line of the proposal has a cost; no line shows $0 for work the proposal says is included", "Contingency is on its own line with no markup",
                       "Permit fees are a line, or the sheet says who pays them", "The total equals the builder's cost entered in the quick check"]))

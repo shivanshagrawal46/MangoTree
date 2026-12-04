@@ -19,6 +19,8 @@ export type Facts = {
   contract_date?: string; members?: string; deed_date?: string; deed_reference?: string;
   /* How interest is charged to the owner: "free_6" | "free_3" | "free_12" | "day_one" (chosen on every file). The signer's title as the company's papers give it. */
   interest?: string; signer_title?: string;
+  /* The kind of deal: "renovation" (fund the renovation only) or "purchase" (buy, then renovate and sell), and the price of the house on a purchase. */
+  deal?: string; purchase_price?: number;
 };
 export type MoneyLine = { key: string; label: string; amount: number; note?: string | null };
 export type ForcedSale = { value: number; marked_down: number; after_selling: number; mortgage_ahead: number; mortgage_growth: number; holding: number; foreclosure_cost: number; months: number;
@@ -29,10 +31,10 @@ export type Assessment = {
   /* `principal` is the note: the owner's number, what the documents carry. `at_risk` is RKB's own money in the deal
      (90% of the builder's cost, RKB's points and six months' interest on it, ROI Blocks at closing, and any payoff):
      the figure the 65% rule and the foreclosure test use. `commission` is ROI Blocks' share, worked out on the server. */
-  money: { lines: MoneyLine[]; cash_out: number; day_one: number; principal: number; principal_is_contract: boolean; staying: number; work: number; contingency: number; liens: Lien[];
+  money: { purchase?: number; buying?: boolean; lines: MoneyLine[]; cash_out: number; day_one: number; principal: number; principal_is_contract: boolean; staying: number; work: number; contingency: number; liens: Lien[];
     funded: number; rkb_points: number; rkb_interest: number; roi_at_closing: number; at_risk: number;
     commission: { known: boolean; note: number; beside: number; retail: number; builder_cost: number; points: number; interest: number; margin: number; at_closing: number; at_sale: number; to_roi: number } };
-  rule_65: { passed: boolean; ratio: number | null; limit: number; exposure: number; limit_amount: number; room: number; rkb_money: number; parts: { label: string; amount: number }[];
+  rule_65: { max_purchase?: number | null; passed: boolean; ratio: number | null; limit: number; exposure:number; limit_amount: number; room: number; rkb_money: number; parts: { label: string; amount: number }[];
     rate: number; points: number; term_months: number; interest_free_months: number };
   /* One case only, at the after-repair value. The house's value today is not used. */
   foreclosure: { passed: boolean; finished: ForcedSale; state_route: string; estimate: boolean; worst_case?: boolean };
@@ -64,18 +66,33 @@ export type Block = { t: "title" | "terms" | "h" | "p" | "list" | "sign" | "nota
 export type DocMeta = { key: string; title: string; signers: string; early: boolean; missing: string[]; for_title?: string[]; audience?: string; basis: string; version: number; edited?: boolean; behind_the_file?: boolean; foot?: string;
   saved_by?: string; saved_at?: string; approved?: { at?: string; by_name?: string; version?: number; voided_because?: string } | null };
 export type Doc = DocMeta & { blocks: Block[] };
-export type UwEvent = { at: string; by_name?: string; side?: string; what: string };
+export type Photo = { sha256: string; name?: string; source?: string; folder?: string; taken?: string | null; added_by?: string | null; added_at?: string };
+type Seen = { photos?: number[] };
+export type PhotoReview = {
+  at: string; word: string; matches: "matches" | "look" | "does_not_match"; matches_why?: string; summary?: string; work_level?: string;
+  occupied?: "vacant" | "signs_someone_lives_there" | "cannot_tell"; occupied_why?: string; scope_fits?: "yes" | "no" | "cannot_tell"; scope_why?: string;
+  areas: (Seen & { area: string; condition: string; what_it_shows: string; work_needed?: string })[];
+  red_flags: (Seen & { flag: string; why_it_matters: string; in_the_proposal: string })[];
+  proposal_lines: (Seen & { line: string; amount?: string; verdict: "needed" | "partly_needed" | "already_done" | "cannot_see"; why: string })[];
+  missing_from_proposal: (Seen & { work: string; why: string })[]; not_photographed: string[]; questions: string[];
+  photos_read: number; photos_on_file: number; photos_unread?: number[]; proposal?: string | null; behind?: boolean; cost_usd?: number;
+  /* photo -> its number in the reading */
+  numbers?: Record<string, number>;
+};
+export type UwEvent ={ at: string; by_name?: string; side?: string; what: string };
 export type UwFile = {
   file_id: string; facts: Facts; from_arv?: Facts; assessment: Assessment; items: Item[]; gates: Gates; documents: DocMeta[]; events: UwEvent[];
   edited: { field: string; arv_file: number | string; now: number | string }[]; created_by_name?: string; created_side?: string; created_at?: string; updated_at?: string;
   signed?: { at?: string; by_name?: string; ratio?: number; principal?: number; on_rkbs_word?: string[]; voided_because?: string } | null;
-  me: { user_id: string; name?: string; contractor: boolean; can_sign: boolean; can_confirm: boolean; confirm_password_set: boolean };
+  me: { user_id: string; name?: string; contractor: boolean; can_sign: boolean; can_confirm: boolean; confirm_password_set: boolean; can_chat?: boolean };
+  /* The photos of the house on the file, and the system's reading of them (one reading by Opus 5.5). */
+  photos?: Photo[]; photo_review?: PhotoReview | null;
 };
 export type UwRow = { file_id: string; facts: Facts; assessment?: Partial<Assessment> & { money?: { principal: number } }; gates?: Gates; signed?: { at?: string } | null; created_by_name?: string; created_side?: string; updated_at?: string };
 export type UwConfig = {
   states: { code: string; name: string; instrument: string; foreclosure: { route: string; months: number; cost: number; estimate: boolean }; licence_register: string; notes: string[]; mechanics_lien: string }[];
   md_counties: string[]; owner_kinds: { key: string; label: string }[]; lien_status: { key: string; label: string }[]; scopes: { key: string; label: string; covers: string }[];
-  interest_plans?: { key: string; label: string }[];
+  interest_plans?: { key: string; label: string }[]; deals?: { key: string; label: string }[];
   limits: { arv: number; rate: number; points: number; term_months: number };
 };
 export type ArvChoice = { analysis_id: string; address: string; state?: string; arv: number; as_is?: number; sqft?: number; by?: string; at?: string };
@@ -101,6 +118,9 @@ export const uw = {
   approveDocument: (id: string, key: string, approved: boolean) => api.patch<UwFile & { document: Doc }>(`/uw/files/${id}/documents/${key}`, { approved }),
   wordUrl: (id: string, key: string) => `/api/uw/files/${id}/documents/${key}/word`,
   zipUrl: (id: string) => `/api/uw/files/${id}/documents.zip`,
+  photoUrl: (id: string, sha: string) => `/api/uw/files/${id}/photos/${sha}`,
+  addPhotos: (id: string, files: File[]) => { const f = new FormData(); files.forEach((x) => f.append("files", x)); return api.upload<UwFile>(`/uw/files/${id}/photos`, f); },
+  readPhotos: (id: string) => api.post<UwFile & { job_id: string }>(`/uw/files/${id}/photos/review`),
   allowLater: (id: string, key: string, password: string, note?: string) => api.post<UwFile>(`/uw/files/${id}/items/${key}/defer`, { password, note }),
   beforeClosingAgain: (id: string, key: string) => api.post<UwFile>(`/uw/files/${id}/items/${key}/defer`, { undo: true }),
   sign: (id: string) => api.post<UwFile>(`/uw/files/${id}/sign`),

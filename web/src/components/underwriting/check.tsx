@@ -18,6 +18,8 @@ import { num, pct, usd, type Assessment } from "@/lib/uw";
 import { MoneyTable, PageHead, Panel, Status, linkBtn, type Tone } from "./bits";
 import { Celebrate, celebrated } from "./celebrate";
 import { NewState } from "./newstate";
+import { PhotosBlock } from "./photos";
+import { BrainChat } from "@/components/brain/chat";
 import type { PageProps } from "./workspace";
 
 function Rule({ tone, word, name, line, figure, under, working }: { tone: Tone; word: string; name: string; line: React.ReactNode; figure: string; under: string; working: React.ReactNode }) {
@@ -112,8 +114,9 @@ function useFirstTime(fileId: string, good: boolean, mark: string): boolean {
   return first;
 }
 
-export function CheckPage({ f, go }: PageProps) {
+export function CheckPage({ f, go, save }: PageProps) {
   const a = f.assessment, r = a.rule_65, fc = a.foreclosure, b = a.budget, m = a.money, g = f.gates;
+  const pr = f.photo_review, np = (f.photos || []).length;
   const good = a.verdict === "fits" && !a.new_state, exc = a.verdict === "exception";
   const fire = useFirstTime(f.file_id, good, pct(r.ratio));
   const waiting = (b.pending || []).length > 0 && !b.looks.length;      // the budget test has not got its answers yet
@@ -133,6 +136,13 @@ export function CheckPage({ f, go }: PageProps) {
         : waiting ? `Run once these are in: ${(b.pending || []).join(", ")}. It does not hold the answer above.` : `${b.looks.join(" ")} This does not hold the answer above: Manju Sir looks and answers on the file page.`}
       figure={b.per_sqft !== null ? `$${Math.round(b.per_sqft)}` : "—"} under="a square foot"
       working={<>Builder&apos;s cost {usd(m.work, true)} over {num(b.area)} sq ft.{b.contingency_share !== null && !(b.pending || []).includes("the contingency") ? ` Contingency is ${pct(b.contingency_share)} of the work; at least 10% is asked.` : " At least 10% contingency is asked."} A budget outside the range is not refused: one person looks and answers on the file page.</>} /> },
+    /* The photos: read by the system, shown with its own word. It does not change the answer above by itself; a person decides. */
+    { order: pr ? (pr.matches === "matches" ? 2 : pr.matches === "look" ? 1 : 0) : 1, el: <Rule key="p" tone={!pr ? "needed" : pr.matches === "matches" ? "pass" : pr.matches === "look" ? "look" : "fail"}
+      word={!pr ? (np ? "Not read yet" : "No photos yet") : pr.matches === "matches" ? "Matches" : pr.matches === "look" ? "For a person to look" : "Does not match"} name="Photos of the house"
+      line={pr ? <>{pr.matches_why || pr.summary} {pr.behind && <span className="text-high">Photos were added after this reading.</span>}</> : np ? `${np} photos are on the file. Have them read below.` : "Add the inspection photos below, then have them read."}
+      figure={String(np)} under={np === 1 ? "photo" : "photos"}
+      working={pr ? <>{pr.photos_read} photos read{pr.proposal ? `, against ${pr.proposal}` : "; no proposal on record"}. {pr.red_flags.length} point{pr.red_flags.length === 1 ? "" : "s"} to look at, {pr.proposal_lines.filter((x) => x.verdict === "already_done").length} proposal line(s) for work already done, {pr.missing_from_proposal.length} thing(s) the proposal does not price. The detail is under &quot;Photos of the house&quot; below. This does not change the answer of the rules: a person decides.</>
+        : "One reading of every photo together with the builder's proposal: the condition of the house, whether the budget pays for work that is needed, what is missing from it, and whether anyone lives there."} /> },
   ].sort((x, y) => x.order - y.order);
   const st = a.state_name;
   const title = good ? "RKB can fund the deal" : exc ? "For Rakesh Sir to decide" : a.verdict === "incomplete" ? "Not enough to check yet" : a.rejected_second_mortgage ? "Rejected: second mortgage" : a.verdict === "fits" ? "The numbers pass; this state is not set up" : "RKB cannot fund this deal as entered";
@@ -159,7 +169,20 @@ export function CheckPage({ f, go }: PageProps) {
       )}
       {a.new_state && <NewState f={f} />}
       <Panel className="mt-3">{rules.map((x) => x.el)}</Panel>
-      {a.verdict !== "incomplete" && <Waterfall a={a} />}
+      {a.verdict !== "incomplete" && !m.buying && <Waterfall a={a} />}
+      {a.verdict !== "incomplete" && m.buying && r.max_purchase != null && (
+        <Panel className="mt-3 px-3.5 py-3"><h3 className="font-semibold mb-1.5">The purchase</h3>
+          <MoneyTable rows={[...r.parts.filter((p) => p.amount > 0).map((p) => ({ label: p.label, amount: usd(p.amount, true) }))]} total={{ label: `Stands against the house · ${pct(r.ratio)} of ARV`, amount: usd(r.exposure, true) }} />
+          <MoneyTable rows={[{ label: "65% of the after-repair value", amount: usd(r.limit_amount, true) }, { label: "Most that can be paid for the house at this builder's cost", amount: usd(r.max_purchase, true) }]} /></Panel>
+      )}
+      <PhotosBlock f={f} save={save} />
+      {f.me.can_chat && (
+        <Panel className="mt-3 overflow-hidden">
+          <div className="px-3.5 py-2.5 border-b border-line"><h3 className="text-[13.5px] font-semibold">Ask about this house</h3>
+            <p className="text-[12.5px] text-muted">Answers from this file, the photo reading, and every email and paper on record that names the house. For RKB&apos;s people only.</p></div>
+          <div className="h-[560px]"><BrainChat key={f.file_id} propertyId={`uw:${f.file_id}`} bar={false} /></div>
+        </Panel>
+      )}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3 items-start">
         <Panel className="px-3.5 py-3"><h3 className="font-semibold mb-1.5">Where RKB&apos;s money goes</h3>
           <MoneyTable rows={m.lines.map((l) => ({ label: l.label, amount: usd(l.amount, true) }))} total={{ label: "RKB pays out", amount: usd(m.cash_out, true) }} /></Panel>

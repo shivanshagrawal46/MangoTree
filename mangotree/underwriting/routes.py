@@ -124,7 +124,14 @@ def install(app, mongo, jobs) -> None:
         d["documents"] = [{k: v for k, v in x.items() if k not in ("blocks", "versions")} for x in d.get("documents") or []]
         d["events"] = (d.get("events") or [])[-60:]
         d["me"] = {"user_id": user.get("user_id"), "name": user.get("name"), "contractor": is_contractor(user), "can_sign": user.get("user_id") == st.SIGNER,
-                   "can_confirm": not is_contractor(user), "confirm_password_set": secret.is_set(mongo)}
+                   "can_confirm": not is_contractor(user), "confirm_password_set": secret.is_set(mongo),
+                   # The file's chat reads RKB's own emails about the house: for RKB's people only, never a contractor login.
+                   "can_chat": user.get("side") != "contractor"}
+        # The photos travel as rows (the picture itself is fetched by its own address); the reading's working data stays behind.
+        d["photos"] = [{k: p.get(k) for k in ("sha256", "name", "source", "folder", "taken", "added_by", "added_at")} for p in d.get("photos") or []]
+        if d.get("photo_review"):
+            d["photo_review"] = {k: v for k, v in d["photo_review"].items() if k != "order"} | {
+                "numbers": {sha: n for n, sha in enumerate(doc["photo_review"].get("order") or [], start=1)}}
         return d
 
     def _arv_facts(aid: Optional[str], user: Dict[str, Any]) -> Dict[str, Any]:
@@ -152,6 +159,7 @@ def install(app, mongo, jobs) -> None:
                 "scopes": [{"key": k, "label": v["label"], "covers": v["covers"]} for k, v in SCOPE_TIERS.items()],
                 "kinds": E.KIND_LABEL, "parties": [{"key": p, "label": C.PARTY_LABEL[p]} for p in C.PARTY_ORDER],
                 "interest_plans": [{"key": k, "label": label} for k, (_, label) in E.INTEREST_PLANS.items()],
+                "deals": [{"key": k, "label": label} for k, label in E.DEALS.items()],
                 "limits": {"arv": E.LIMIT, "markdown": E.MARKDOWN, "selling_cost": E.SELLING_COST, "funded_share": E.FUNDED_SHARE, "contingency": E.MIN_CONTINGENCY,
                            "rate": E.DEFAULT_RATE, "points": E.DEFAULT_POINTS, "term_months": E.DEFAULT_TERM}}
 
@@ -361,6 +369,63 @@ def install(app, mongo, jobs) -> None:
             raise HTTPException(404, "the paper is not in the store")
         safe = re.sub(r"[^A-Za-z0-9._-]+", "-", rec.get("filename") or sha)
         return Response(blob, media_type=rec.get("content_type") or "application/octet-stream", headers={"Content-Disposition": 'inline; filename="%s"' % safe})
+
+    # ------------------------------------------------------------- the photos of the house, and their reading
+    def _photo_bytes(sha: str) -> Optional[bytes]:
+        return mongo.get_original(sha)
+
+    @app.get("/uw/files/{fid}/photos/{sha}")
+    def uw_photo(fid: str, sha: str, user=CurrentUwUser):
+        doc = _get(fid, user)
+        if not any(p.get("sha256") == sha for p in doc.get("photos") or []):
+            raise HTTPException(404, "no such photo on this file")
+        blob = _photo_bytes(sha)
+        if blob is None:
+            raise HTTPException(404, "the photo is not in the store")
+        kind = "image/png" if blob[:4] == b"\x89PNG" else "image/webp" if blob[8:12] == b"WEBP" else "image/jpeg"
+        return Response(blob, media_type=kind, headers={"Cache-Control": "private, max-age=86400"})
+
+    @app.post("/uw/files/{fid}/photos")
+    async def uw_photos_add(fid: str, files: List[UploadFile] = File(...), user=CurrentUwUser):
+        """Add photos of the house to the file. Nothing is read here: the reading is its own step."""
+        from mangotree.arv.documents import sha256
+        from mangotree.storage.objectstore import get_object_store
+        from . import photos as PH
+        doc = _get(fid, user)
+        rows = []
+        for f in files[:60]:
+            blob = await f.read()
+            name = f.filename or "photo"
+            if not name.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+                raise HTTPException(422, "%s: a photo must be a JPG, PNG or WEBP picture" % name)
+            if len(blob) > 15 * 1024 * 1024:
+                raise HTTPException(422, "%s is larger than 15 MB" % name)
+            sha = sha256(blob)
+            get_object_store().put(sha, blob, name, {"kind": "uw_photo", "file_id": fid, "uploaded_by": user.get("user_id") or ""})
+            rows.append({"sha256": sha, "bytes": len(blob), "source": "upload", "folder": "Added here", "name": name, "added_by": user.get("name"), "added_at": st._now()})
+        n = PH.add(doc, rows)
+        st.log(doc, user, "Added %d photo%s of the house" % (n, "" if n == 1 else "s"))
+        return _out(store.save(doc), user)
+
+    @app.post("/uw/files/{fid}/photos/review")
+    def uw_photos_review(fid: str, user=CurrentUwUser):
+        """Have the photos read (one reading by Opus 5.5, with the builder's proposal when one is on record). A job of a minute or two."""
+        from . import photos as PH, records as R
+        doc = _get(fid, user)
+        if not doc.get("photos"):
+            raise HTTPException(409, "There are no photos on this file yet.")
+
+        def run(job):
+            job.emit("status", {"text": "Looking at %d photos…" % min(len(doc["photos"]), PH.MAX_PHOTOS)})
+            fresh = st.refresh(store.get(fid))
+            reading = PH.review(fresh, _photo_bytes, proposal=R.proposal(mongo, fresh.get("facts") or {}))
+            latest = store.get(fid)
+            latest["photo_review"] = reading
+            st.log(latest, user, "The photos were read: %s" % reading["word"])
+            store.save(latest)
+            return {"word": reading["word"], "photos_read": reading["photos_read"], "cost_usd": reading.get("cost_usd")}
+        job = jobs.start("uw_photos", {"file_id": fid, "by": user["user_id"], "photos": len(doc["photos"])}, run)
+        return {**_out(doc, user), "job_id": job.job_id}
 
     @app.post("/uw/files/{fid}/sign")
     def uw_sign(fid: str, user=CurrentUwUser):

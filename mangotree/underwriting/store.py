@@ -41,7 +41,9 @@ FACT_KEYS = ("address", "state", "county", "arv", "as_is_value", "arv_analysis_i
              # every member of a company, and the date of the deed the owner holds under
              "contract_date", "members", "deed_date", "deed_reference",
              # how interest is charged (chosen on every file), and the signer's title as the company's papers give it
-             "interest", "signer_title")
+             "interest", "signer_title",
+             # the kind of deal (fund the renovation only, or purchase then renovate) and, for a purchase, the price of the house
+             "deal", "purchase_price")
 
 
 class Refused(Exception):
@@ -81,6 +83,8 @@ def clean_facts(raw: Dict[str, Any]) -> Dict[str, Any]:
         out["liens"] = []           # "no mortgage" clears any lender typed earlier
     if "licence_holder" in out and out["licence_holder"] not in C.LICENCE_HOLDERS:
         out["licence_holder"] = None        # "Choose" left as it was
+    if "deal" in out and out["deal"] not in E.DEALS:
+        out["deal"] = None
     if "interest" in out:
         if out["interest"] in E.INTEREST_PLANS:
             out["interest_free_months"] = E.INTEREST_PLANS[out["interest"]][0]      # the one number the tests and the papers read
@@ -227,7 +231,7 @@ LABELS = {"arv": "Value after repair", "as_is_value": "Value today", "sqft_above
           "licence_holder": "Whose licence the work is done under", "contractor_name": "Contractor", "contractor_licence": "Contractor's licence number",
           "contract_date": "Customer agreement signed on", "members": "Members of the company", "deed_date": "Date of the owner's deed", "completion_date": "Work complete by",
           "closing_date": "Closing date", "title_company": "Title company", "interest": "How interest is charged", "signer_title": "Signer's title",
-          "minimum_interest_months": "Minimum interest (months)"}
+          "minimum_interest_months": "Minimum interest (months)", "deal": "Kind of deal", "purchase_price": "Purchase price of the house"}
 
 
 def set_facts(doc: Dict[str, Any], facts: Dict[str, Any], user: Dict[str, Any], from_arv: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -281,6 +285,8 @@ def _show(v: Any) -> str:
         return C.LICENCE_HOLDERS[v]
     if isinstance(v, str) and v in E.INTEREST_PLANS:
         return E.INTEREST_PLANS[v][1]
+    if isinstance(v, str) and v in E.DEALS:
+        return E.DEALS[v]
     if isinstance(v, (int, float)) and abs(v) >= 1000:
         return "{:,.2f}".format(v).rstrip("0").rstrip(".")
     return str(v)
@@ -435,6 +441,9 @@ def make_documents(doc: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
         raise Refused("The documents are written once the quick check passes.")
     if doc["gates"]["more_missing"]:
         raise Refused("The documents are written once the remaining details are in: " + "; ".join(doc["gates"]["more_missing"][:5]))
+    if E.is_purchase(doc.get("facts") or {}):
+        # The papers on file are for a loan on a house its owner keeps. A purchase has its own terms, and they are not set.
+        raise Refused("The loan papers for a purchase (fix and flip) are not set up yet: Rakesh Sir has not set what RKB funds, the rate, the points and ROI Blocks' share.")
     first = not doc.get("documents")
     doc["documents"] = D.refresh(doc)
     log(doc, user, "%s the %d documents" % ("Wrote" if first else "Rewrote", len(doc["documents"])))

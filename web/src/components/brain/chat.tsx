@@ -19,6 +19,12 @@ import { errText, type ChatFile, type ChatMessage, type ChatThread } from "@/lib
 
 type Live = { jobId: string; question: string; files: ChatFile[]; text: string; steps: string[]; startedAt: number };
 
+const STARTERS_UW = [
+  "Should RKB fund this house? Give me the reasons for and against.",
+  "What is still missing before this can close, and who owes it?",
+  "What do the photos show that the proposal does not pay for?",
+  "What must be paid off at closing, and what does the title work say?",
+];
 const STARTERS_PROPERTY = [
   "Where does this stand, and what do I need to do this week?",
   "What came in over the last 7 days?",
@@ -124,7 +130,8 @@ export function BrainChat({ propertyId, className, initialQuestion, bar = true }
 
   const msgs = (thread?.messages || []).filter((m) => !(live && m.role === "user" && m.text === live.question && m === thread!.messages![thread!.messages!.length - 1]));
   const empty = !q.isLoading && msgs.length === 0 && !live;
-  const starters = propertyId ? STARTERS_PROPERTY : STARTERS_ALL;
+  /* "uw:<file id>" is the chat of an underwriting file: a house RKB has not funded yet. */
+  const starters = propertyId?.startsWith("uw:") ? STARTERS_UW : propertyId ? STARTERS_PROPERTY : STARTERS_ALL;
   const past = (threads.data || []).filter((t) => t.thread_id !== thread?.thread_id);
 
   return (
