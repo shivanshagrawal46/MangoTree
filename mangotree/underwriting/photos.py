@@ -56,10 +56,13 @@ what is wrong"; "while just giving a quick look the person should get to underst
 - headline: one sentence, at most 14 words, the single most important thing.
 - key_points: at most 4, each at most 12 words, the things a person must check before RKB goes on.
 - summary: at most 2 sentences, 40 words.
-- a red flag's name: at most 8 words; why it matters: at most 20 words. Give each a severity: high (could stop the deal or
-  cost thousands outside the budget), medium (must be priced or checked), low (worth a question).
-- every other "why" or description: at most 15 words.
-Never repeat the same point in two places. The photo numbers carry the detail; the words only point.
+- a red flag's name: at most 8 words. Give each a severity: high (could stop the deal or cost thousands outside the
+  budget), medium (must be priced or checked), low (worth a question).
+The TABLES are where the detail lives, and they must be complete and specific (4 Dec 2026: "the line item wise analysis
+... was great"): judge EVERY priced line of the proposal, one row each, with its amount; in each "why" say exactly what
+the photos show and name figures from the proposal (one or two full sentences, up to 35 words). The same for why a red
+flag matters, for work that is not priced, and room by room.
+Never repeat the same point in two places.
 
 Write short plain sentences for a reader whose first language is not English. No technical terms where a simple word does.
 Amounts in dollars come only from the proposal or the file: never estimate a cost that is not written there, except to say
