@@ -227,11 +227,45 @@ class MoneySheet:
                 if not amount:
                     continue
                 self._put(row, amount, b, paid_here)
+        if isinstance(tied, dict):
+            for r in extras.values():
+                if r["kind"] == "change_order":
+                    budget = self._co_budget(r, tied)
+                    if budget is not None:
+                        r["change_orders"] = budget
         rows += sorted(extras.values(), key=lambda r: (r["kind"] != "change_order", r["cost_code"], r["title"]))
         for r in rows:
             r.pop("_unit", None)
             self._derive(r)
         return rows, notes
+
+    @staticmethod
+    def _co_budget(row: Dict[str, Any], tie: Dict[Any, Dict[str, Any]]) -> Optional[float]:
+        """A change-order row's budget: units x unit price of the change-order line(s) it is billed
+        through, as Buildertrend ties them (19 windows at $650 is $12,350; a credit of -620 x $12 is
+        -$7,440). A bill line only carries the price of ONE unit, so it is never the budget
+        (2026-12-05: Lane Pl windows showed $650, Lodestone valves $45.24).
+
+        By Buildertrend's purchase-order line first; without its units on file, the change-order
+        line of the same name, or the change order's only line. None when neither says: the caller
+        keeps what it had."""
+        total, found, used = 0.0, False, set()
+        for i in row.get("po_line_ids") or []:
+            c = tie.get(i)
+            if not c:
+                continue
+            pl = next((p for p in c.get("po_lines") or [] if p.get("po_line_id") == i and p.get("builder_cost") is not None), None)
+            if pl:
+                total, found = total + pl["builder_cost"], True
+                continue
+            lines = c.get("lines") or []
+            same = [l for l in lines if _norm(l.get("title")) == _norm(row.get("title"))]
+            pick = same[0] if len(same) == 1 else (lines[0] if len(lines) == 1 else None)
+            key = (c.get("co_id"), (pick or {}).get("line_id"))
+            if pick and pick.get("builder_cost") is not None and key not in used:
+                used.add(key)
+                total, found = total + pick["builder_cost"], True
+        return round(total, 2) if found else None
 
     @staticmethod
     def change_order_brief(c: Dict[str, Any]) -> Dict[str, Any]:

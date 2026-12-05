@@ -127,3 +127,44 @@ def test_the_follow_up_for_a_change_order_goes_when_buildertrend_shows_it_approv
     after = {i["title"].split(" — ")[0]: i for i in fu.build(today=today) if i["kind"] == "change_order"}
     assert set(after) == {"Change order: New HVAC system", "Change order: Extra door"}      # the approved Roof one is gone
     assert all("signed by the homeowner" in i["detail"] for i in after.values())           # a pending one counts as none
+
+
+WINDOWS = {
+    "pulled_at": "2026-12-05T12:00:00Z", "job_ids": [45],
+    "change_orders": [
+        {**_co(5, "0005", "Window replacement", "Approved", "Approved by Tisha Elliott on Nov 12, 2026", 12350.0),
+         "lines": [{"id": 50, "title": "Window replacement", "unitCost": 650.0, "quantity": 19}]},
+        {**_co(6, "0006", "Underground wire credit", "Approved", "Approved by Wes Stone on Nov 2, 2026", -7440.0),
+         "lines": [{"id": 60, "title": "Underground Wire Installation", "unitCost": 12.0, "quantity": -620}]},
+    ],
+    "po_lines": [{"poLineId": 8005, "poId": 80, "coId": 5, "title": "Window replacement", "unitCost": 650.0, "quantity": 19},
+                 {"poLineId": 8006, "poId": 80, "coId": 6, "title": "Underground Wire Installation", "unitCost": 12.0, "quantity": -620}],
+}
+
+
+def test_a_change_order_line_is_budgeted_at_units_times_price_not_one_unit(monkeypatch):
+    bc, m = _setup(monkeypatch)
+    bc.bt.import_change_orders(WINDOWS)
+    assert m.db["bt_change_orders"].find_one({"co_id": 5})["po_lines"][0]["builder_cost"] == 12350.0
+    _bill(m, 11, [_line("Window replacement", 650.0, 8005, 3780.0)])        # 5.8 windows' worth billed: the bill line carries $650, one window
+    s = bc.sheet.build("durham_st")
+    row = next(r for r in s["rows"] if r["kind"] == "change_order")
+    assert (row["change_orders"], row["revised"], row["billed"], row["left"]) == (12350.0, 12350.0, 3780.0, 8570.0)
+    line = bc.draw(11)["lines"][0]
+    assert line["budget"] == 12350.0 and line["left"] == 8570.0 and not [f for f in line["flags"] if f["kind"] == "over"]
+
+
+def test_a_credit_change_order_stays_a_credit(monkeypatch):
+    bc, m = _setup(monkeypatch)
+    bc.bt.import_change_orders(WINDOWS)
+    _bill(m, 12, [_line("Underground Wire Installation", 12.0, 8006, -7440.0)])
+    row = next(r for r in bc.sheet.build("durham_st")["rows"] if r["kind"] == "change_order")
+    assert row["change_orders"] == -7440.0                                    # was +$12 when one unit's price was taken
+
+
+def test_without_the_purchase_order_units_the_change_order_line_of_the_same_name_gives_the_budget(monkeypatch):
+    bc, m = _setup(monkeypatch)
+    bc.bt.import_change_orders({**WINDOWS, "po_lines": [{"poLineId": 8005, "poId": 80, "coId": 5}]})     # an older pull: ids only
+    _bill(m, 13, [_line("Window replacement", 650.0, 8005, 3780.0)])
+    row = next(r for r in bc.sheet.build("durham_st")["rows"] if r["kind"] == "change_order")
+    assert row["change_orders"] == 12350.0

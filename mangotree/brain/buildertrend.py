@@ -340,9 +340,17 @@ class Buildertrend:
         job_pid = self._job_pid()
         at = _dt(d.get("pulled_at")) or now()
         by_co: Dict[int, List[int]] = {}
+        # Each purchase-order line's own units and unit price: a change-order line's budget is units x price
+        # (19 windows at $650 = $12,350), never the price of one unit.
+        po_detail: Dict[int, Dict[int, Dict[str, Any]]] = {}
         for pl in d.get("po_lines") or []:
             if pl.get("coId") and pl.get("poLineId"):
                 by_co.setdefault(int(pl["coId"]), []).append(int(pl["poLineId"]))
+                u, q = _money(pl.get("unitCost")), pl.get("quantity")
+                q = float(q) if isinstance(q, (int, float)) else None
+                po_detail.setdefault(int(pl["coId"]), {})[int(pl["poLineId"])] = {
+                    "po_line_id": int(pl["poLineId"]), "title": str(pl.get("title") or "").strip(), "unit_cost": u, "quantity": q,
+                    "builder_cost": _money(u * q) if u is not None and q is not None else None}
         out, sent = {"change_orders": 0, "approved": 0, "tied_to_bill_lines": 0, "unmatched_jobs": [], "removed": 0}, {}
         for c in d.get("change_orders") or []:
             job = int(c["jobId"])
@@ -363,6 +371,7 @@ class Buildertrend:
                 "builder_cost": _money(c.get("builderCost")), "owner_price": _money(c.get("ownerPrice")),
                 "description": str(c.get("description") or "").strip()[:4000], "notes": str(c.get("notes") or "").strip()[:2000],
                 "po_ids": [int(x) for x in c.get("poIds") or []], "po_line_ids": sorted(set(by_co.get(int(c["id"]), []))),
+                "po_lines": sorted((po_detail.get(int(c["id"])) or {}).values(), key=lambda p: p["po_line_id"]),
                 "files": int(c.get("files") or 0),
                 "lines": [{"line_id": li.get("id"), "title": str(li.get("title") or "").strip(), "description": str(li.get("description") or "").strip()[:1500],
                            "cost_code": str(li.get("costCode") or "").strip(), "unit_cost": _money(li.get("unitCost")), "quantity": li.get("quantity"),
@@ -389,7 +398,7 @@ class Buildertrend:
     def change_order_by_po_line(self, pid: str) -> Dict[int, Dict[str, Any]]:
         """purchase-order line id -> the approved change order Buildertrend names on that line."""
         out: Dict[int, Dict[str, Any]] = {}
-        for c in self.change_orders.find({"property_id": pid, "approved": True, "po_line_ids.0": {"$exists": True}}, {"_id": 0, "lines": 0, "description": 0, "notes": 0}):
+        for c in self.change_orders.find({"property_id": pid, "approved": True, "po_line_ids.0": {"$exists": True}}, {"_id": 0, "description": 0, "notes": 0}):
             for i in c["po_line_ids"]:
                 out[int(i)] = c
         return out
