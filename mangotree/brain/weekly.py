@@ -132,10 +132,17 @@ def _d(v: Any) -> str:
     return f"{v:%d %b}".lstrip("0") if isinstance(v, datetime) else ""
 
 
+#: Construction properties the weekly update leaves out, though they stay in the Construction list
+#: (admin, 2026-12-07: "remove the 904 bayshore property from weekly report" — no site work logged since
+#: September 2025, so its page only ever said so).
+LEFT_OUT = frozenset({"bayshore_904"})
+
+
 def construction_ids(store: BrainStore) -> List[str]:
-    """The properties in the Construction list, as the side panel shows them."""
+    """The properties the weekly update covers: the Construction list, as the side panel shows it,
+    less ``LEFT_OUT``."""
     return [f["property_id"] for f in store.files.find({"stage": {"$exists": True}}, {"property_id": 1, "stage": 1})
-            if f.get("stage") and snapshot.group_of(f["stage"]) == "construction"]
+            if f.get("stage") and snapshot.group_of(f["stage"]) == "construction" and f["property_id"] not in LEFT_OUT]
 
 
 class Weekly:

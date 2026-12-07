@@ -1749,6 +1749,18 @@ def test_weekly_work_done_is_the_proposal_weighted_by_price_and_a_persons_figure
     assert week_start(datetime(2026, 11, 30, 13, tzinfo=timezone.utc)) == datetime(2026, 11, 23, tzinfo=timezone.utc)
 
 
+def test_weekly_leaves_out_904_bayshore_though_it_stays_in_construction():
+    # admin, 2026-12-07: "remove the 904 bayshore property from weekly report"
+    import mongomock
+    from types import SimpleNamespace
+    from mangotree.brain.weekly import construction_ids
+    db = mongomock.MongoClient().db
+    db.property_files.insert_many([{"property_id": "bayshore_904", "stage": {"stage": "construction"}},
+                                   {"property_id": "durham_st", "stage": {"stage": "construction"}},
+                                   {"property_id": "tahona", "stage": {"stage": "listed"}}])
+    assert construction_ids(SimpleNamespace(files=db.property_files)) == ["durham_st"]
+
+
 def test_weekly_never_gives_rakesh_sir_a_bill_and_the_email_becomes_a_draft_only_when_opened(monkeypatch):
     import mongomock
     from types import SimpleNamespace
