@@ -685,6 +685,14 @@ def test_the_contractor_list_fills_the_back_office_lines_and_reminds_before_a_li
     assert lp["label"].startswith("LP · ") and kvc["status"]["liability"]["expires"] == "2027-09-10"
     k = {i["key"]: i for i in C.build(dict(E21, **got))}
     assert "KVC Home Solutions LLC who does the work" in k["liability"]["label"]
+    # another pick replaces what the licence line held from the last one
+    s2, f2 = _file(dict(E21, contractor_id=kvc["entry_id"]))
+    st.set_on_file(f2, d)
+    st.refresh(f2)
+    f2 = st.set_facts(f2, {"contractor_id": lp["entry_id"]}, SHIV)
+    st.set_on_file(f2, d)
+    st.refresh(f2)
+    assert st.item_of(f2, "licence")["values"]["legal_name"] == "Listing Prophet, LLC" and st.item_of(f2, "licence")["values"]["licence_number"] == "118361"
     assert next(r for r in d.list("title") if r.get("preferred"))["company"] == "KVS Title, LLC"
     s, doc = _file(dict(E21, contractor_id=tutt["entry_id"], completion_date="2027-01-31"))
     st.set_on_file(doc, d)

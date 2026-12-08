@@ -414,6 +414,12 @@ def set_on_file(doc: Dict[str, Any], directory) -> None:
     filled from them, and the names the documents print follow the choice."""
     from . import directory as DIR
     facts = doc.get("facts") or {}
+    before = ((doc.get("on_file") or {}).get("contractor") or {}).get("entry_id")
+    if before and before != facts.get("contractor_id"):
+        # Another contractor picked: what the licence line held came from the last one, so it goes (a line RKB confirmed stays).
+        for item in doc.get("items") or []:
+            if item["key"] == "licence" and not item.get("confirmed"):
+                item["values"] = {}
     on = {}
     for key, fid in (("contractor", facts.get("contractor_id")), ("performer", facts.get("performer_id")), ("title", facts.get("title_id"))):
         rec = directory.get(fid) if fid else None
