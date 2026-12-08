@@ -371,10 +371,9 @@ def test_every_member_of_the_company_signs_the_resolution_before_a_notary():
 def test_the_commitment_says_what_came_in_and_what_is_still_needed():
     s, doc = _file(**dict(TUTT, contract_date="2026-11-18"))
     items = {i["key"]: i for i in doc["items"]}
-    # the contractor's own emailed proposal and the PO he accepted in Buildertrend, no signature (call of 8 Dec 2026); the owner is not on it
-    assert any("by Duwayne Peirce Tutt" in c for c in items["scope"]["checks"]) and any("accepted by the contractor in Buildertrend" in c for c in items["scope"]["checks"])
-    assert not any("owner" in c for c in items["scope"]["checks"])
-    assert not any("right to cancel" in c for c in items["contract"]["checks"])
+    # the retail proposal the owner received; the customer agreement is signed at the closing table (8 Dec 2026)
+    assert items["scope"]["checks"] == ["The proposal sent to the homeowner for this house, with the work and the price"]
+    assert items["contract"]["when"] == C.CLOSING and not items["contract"]["checks"]
     cert = {"sha256": "a" * 64, "filename": "Tutt COI.pdf", "uploaded_at": "2026-11-23T16:28:00+00:00"}
     st.add_file(doc, "liability", dict(cert), SHIV)
     reading = {"what_it_is": "certificate", "right_paper": True, "passed": False, "checks": [
@@ -386,7 +385,7 @@ def test_the_commitment_says_what_came_in_and_what_is_still_needed():
         {"n": 1, "check": items["budget"]["checks"][0], "result": "not_met", "quote": "", "note": "Contingency carries a 25% markup on the builder's cost of $9,304.78."}]})
     t = _text(_by(D.build(doc))["commitment_letter"])
     assert "Received November 23, 2026. Still needed: RKB is the certificate holder only. Name it as additional insured. No property is named." in t
-    assert "Received: Customer Agreement signed by George Parker on November 18, 2026, contract price $120,304.86. Still needed: the Amendment to Customer Agreement" in t
+    assert "Customer Agreement signed by George Parker" not in t        # signed at the closing table since 8 Dec 2026: not a condition before it
     assert "markup" not in t and "$9,304.78" not in t and "Manju Sir" not in t and '"lead": "From RKB"}' not in t  # nothing of the cost, and no step of RKB's own, in a letter the Borrower signs
     # Workers' compensation, the licence and the W-9 are RKB's back office since 8 Dec 2026 (kept on RKB's contractor list), so they are not
     # conditions in the Borrower's letter; the liability certificate for this house still is.

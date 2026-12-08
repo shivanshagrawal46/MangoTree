@@ -275,8 +275,8 @@ def test_every_paper_names_the_lender_exactly():
     assert any("RKB Consulting Group, Inc." in c for c in k["commitment"]["checks"])
     assert any("$0.00" in c for c in k["settlement"]["checks"])
     assert any("24 Oak Lane, Roslyn Heights, NY 11577" in c for c in k["insurance"]["checks"])
-    # ROI Blocks' lien and arbitration clauses are deleted by the Amendment at closing; the line checks that the Amendment names the right sections
-    assert any("7.2" in c and "7.3" in c and "10.10" in c for c in k["contract"]["checks"])
+    # ROI Blocks' agreement is signed in ink at the closing table with the Amendment, which deletes its lien and arbitration clauses (8 Dec 2026)
+    assert k["contract"]["when"] == C.CLOSING and not k["contract"]["needs_file"]
 
 
 def test_compulsory_and_optional_lines():
@@ -482,7 +482,6 @@ def test_the_work_may_be_done_under_a_subcontractors_licence_where_roi_blocks_ho
     assert lic["checks"] == ["Licence is active and not expired",
                              "The licence is in the name of the subcontractor: Duwayne Peirce Tutt, trading as Tutt Painting and Remodeling (as the licensee or its trade name)"]
     assert lic["values"] == {"legal_name": "Duwayne Peirce Tutt, trading as Tutt Painting and Remodeling", "licence_number": "111574"}      # the line follows the fact
-    assert any("subcontractor whose licence" in c and "Duwayne Peirce Tutt" in c for c in st.item_of(doc, "contract")["checks"])
     assert doc["gates"]["step"] == step and "Whose licence the work is done under changed from blank to A subcontractor's licence" in [e["what"] for e in doc["events"]]
     # a paper that was sent back and is then read as passing waits for RKB again; RKB still confirms the line
     st.add_file(doc, "licence", {"sha256": "lic", "filename": "MHIC license.pdf"}, WES)
@@ -549,7 +548,7 @@ def test_review_and_sign_opens_only_when_every_step_before_it_is_complete():
     assert not doc["gates"]["can_fund"]                                  # recording, no-work and the no-lien covenant still hold the money
     # and, since 8 Dec 2026, what the owner signs at the table (vacant, not owner-occupied) and the Patriot Act form sent to the custodian
     # and the title company's closing-day papers, which RKB takes from the title company directly (call of 8 Dec 2026)
-    assert {w["key"] for w in doc["gates"]["waiting_closing"]} == {"no_work", "no_lien", "recording", "occupancy", "identity", "settlement", "cpl"}
+    assert {w["key"] for w in doc["gates"]["waiting_closing"]} == {"no_work", "no_lien", "recording", "occupancy", "identity", "settlement", "cpl", "contract"}
     _finish(doc, C.CLOSING)
     assert doc["gates"]["can_fund"] and not doc["gates"]["foreclosure_file"]["complete"]     # the original note and the recorded copy are still to come back
     _finish(doc, C.AFTER)
@@ -636,8 +635,9 @@ def test_the_call_of_8_dec_moves_what_is_signed_at_the_table_out_of_the_file():
     assert "searches" not in k and any("bankruptcy" in c for c in k["commitment"]["checks"])          # the title company's own work
     assert "comps" not in k                                                                             # RKB's ARV file is on the deal
     assert any("CubiCasa" in c for c in k["measurement"]["checks"]) and not any(c.startswith("Signed and dated") for c in k["measurement"]["checks"])
-    assert any("included in" in c for c in k["budget"]["checks"])                                     # a $0 line says where it is included
-    assert any("accepted by the contractor in Buildertrend" in c for c in k["scope"]["checks"]) and k["scope"]["party"] == C.ROI
+    # just the builder's cost proposal ($0 = included in other work), and the retail proposal the owner received (8 Dec 2026)
+    assert k["budget"]["checks"] == ["The builder's cost proposal for this house, with its total"]
+    assert "homeowner" in k["scope"]["checks"][0] and not any("Buildertrend" in c for c in k["scope"]["checks"]) and k["scope"]["party"] == C.ROI
     assert {k[x]["party"] for x in ("licence", "workers_comp", "w9")} == {C.RKB}                       # RKB's back office
     assert k["identity"]["party"] == C.TITLE and "custodian" in k["identity"]["label"]
     assert any("A quote is not enough" in c for c in k["insurance"]["checks"])

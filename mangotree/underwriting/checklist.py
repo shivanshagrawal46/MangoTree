@@ -48,9 +48,9 @@ NAMES = {
     "estate_authority": "Estate papers", "trust_authority": "Trust papers", "llc_authority": "Company papers", "guarantor": "Personal guarantor",
     "mortgage_statement": "Mortgage statement", "payoff_permission": "Authorization to request payoff (signed at closing)", "listing": "Listing agent",
     "mortgage_going": "Owner keeps paying the mortgage", "mortgage_monthly": "Monthly proof the mortgage was paid", "insurance_quote": "Answers for the insurance quote",
-    "contract": "Customer agreement", "purchase_contract": "Purchase contract", "budget": "Proposal and builder's cost", "measurement": "Measurement (CubiCasa scan)", "photos": "Photos", "comps": "Comparable sales",
+    "contract": "Customer agreement (signed at closing)", "purchase_contract": "Purchase contract", "budget": "Builder's cost proposal", "measurement": "Measurement (CubiCasa scan)", "photos": "Photos", "comps": "Comparable sales",
     "schedule": "Completion date and construction schedule", "related": "Related-party statement", "no_work": "No work started",
-    "licence": "Contractor's licence", "liability": "Contractor's liability insurance", "workers_comp": "Workers' compensation", "scope": "Contractor's proposal and accepted PO", "w9": "Form W-9",
+    "licence": "Contractor's licence", "liability": "Contractor's liability insurance", "workers_comp": "Workers' compensation", "scope": "Proposal sent to the homeowner", "w9": "Form W-9",
     "no_lien": "Contractor lien covenant", "final_lien_release": "Final lien release", "commitment": "Title commitment (with judgment and bankruptcy searches)", "taxes": "Tax and water certificate",
     "payoff_letters": "Payoff letters", "foreclosure_status": "Old lender's foreclosure status", "settlement": "Settlement statement",
     "cpl": "Closing protection letter and wire details", "endorsements": "Construction-loan endorsement", "recording": "Deed of trust recorded",
@@ -109,7 +109,9 @@ CONTRACTOR_PAPERS = ("licence", "liability", "workers_comp", "w9")
 #: The title company's own work (call of 8 Dec 2026: "you guys are going to work directly with it ... this should all come in the
 #: title company"). On a file that picked its title company these are handled by it under RKB's closing instructions, and are not
 #: asked of anyone. The recording stays: no money moves until the title company has confirmed it.
-TITLE_HANDLES = ("commitment", "taxes", "payoff_letters", "foreclosure_status", "settlement", "cpl", "endorsements", "identity",
+#: Who must sign (every owner on the deed, the spouse) comes from the title company's own search too (Wes on Michele, 19 Nov 2026:
+#: "Title will determine proper parties needing signing").
+TITLE_HANDLES = ("commitment", "taxes", "payoff_letters", "foreclosure_status", "settlement", "cpl", "endorsements", "identity", "owners_all",
                  "request_for_notice", "original_note", "recorded_copy")
 
 
@@ -168,8 +170,11 @@ def build(facts: Dict[str, Any], assessment: Optional[Dict[str, Any]] = None, on
         add(_item("guarantor", OWNER, "Personal guaranty: who guarantees the loan", "A company with one house has nothing else to collect from.", file=False, hard=True, foreclosure=True,
                   fields=[_f("guarantor_name", "Guarantor's full legal name"), _f("guarantor_address", "Home address")]))
     if liens:
-        add(_item("mortgage_statement", OWNER, "Latest statement for every mortgage on the house", "The balance and whether it is paid up to date decide the kind of deal.", hard=True,
-                  checks=["Statement dated within 30 days", "Unpaid principal balance", "Next payment due date and any amount past due", "Lender's name and loan number"]))
+        # A recent statement is enough to size the deal: the exact figure to the day (payoff or reinstatement) is the title company's,
+        # at closing (Wes on Michele, 27 Oct 2026: "Title will resolve"). Shivansh, 8 Dec 2026: this is real estate, not a parts list.
+        add(_item("mortgage_statement", OWNER, "A recent statement for every mortgage on the house", "The balance and whether it is paid up to date decide the kind of deal. "
+                  "The exact figure on the day comes from the title company at closing.", hard=True,
+                  checks=["A statement from the lender showing the balance", "The monthly payment and any amount past due"]))
     if staying:
         # A document of RKB's set, signed at the table (call of 8 Dec 2026). Rakesh Sir: "the homeowner authorizes us to request
         # the payoff from any mortgage lender ... we can send that blanket statement to anybody"; Wes: title companies use a
@@ -225,8 +230,13 @@ def build(facts: Dict[str, Any], assessment: Optional[Dict[str, Any]] = None, on
     if holder == SUB:
         contract_checks.append("The contract names the subcontractor whose licence the work is done under%s, and the licence number on it is that subcontractor's"
                                % ((" (%s)" % contractor) if contractor else ""))
-    add(_item("contract", ROI, "Signed customer agreement on the current template",
-              "The note is given for the contract price. The clauses that give ROI Blocks a lien and send disputes to arbitration are deleted by the Amendment signed at closing.", hard=True, checks=contract_checks))
+    # Signed in ink at the closing table with the Amendment (Wes on Michele, 27 Oct and 4 Dec 2026: "Proposal is not contract. That will be
+    # signed in ink at closing"). Nothing to chase before it: the Amendment signed at the same table deletes ROI Blocks' lien and arbitration clauses.
+    add(_item("contract", ROI, "Customer agreement signed in ink by the owner at closing, with the Amendment",
+              "The note is given for the contract price. The clauses that give ROI Blocks a lien and send disputes to arbitration are deleted by the Amendment signed at the same table.",
+              when=CLOSING, file=False, hard=True,
+              confirm="Confirmed when the owner has signed the customer agreement and the Amendment at the table."))
+    del contract_checks
     if E.is_purchase(facts):
         # A fix and flip (Rakesh Sir's list to Wes for Walbrook, 1 Dec 2026): the signed purchase contract comes first.
         price = E._n(facts.get("purchase_price"))
@@ -238,17 +248,17 @@ def build(facts: Dict[str, Any], assessment: Optional[Dict[str, Any]] = None, on
     # $0 lines (call of 8 Dec 2026). Rakesh Sir: a $0 line can say "this work is done, inside the line above"; in time the
     # proposal should be categories and subcategories. Wes: until then, a $0 line carries a note saying which line it is
     # included in, so that a figure that was simply forgotten still shows up.
-    add(_item("budget", ROI, "Proposal, and the builder's cost line by line", "Draws are measured against the builder's cost, never against the price to the owner.",
-              checks=["Every line has a cost, or, where it shows $0, a note saying which priced line it is included in (for example \"included in the paint\"). "
-                      "A $0 line with no such note may be a figure that was missed",
-                      "Contingency is on its own line with no markup",
-                      "Permit fees are a line, or the sheet says who pays them", "The total equals the builder's cost entered in the quick check"]))
+    # Shivansh, 8 Dec 2026: "just we have to get the builder's cost proposal that's it and in that 0 dollar means it has been included in
+    # above work, this is real estate we cannot be very fine". So the paper is the builder's cost proposal, and nothing more is checked on it.
+    add(_item("budget", ROI, "The builder's cost proposal", "Draws are measured against the builder's cost, never against the price to the owner. A $0 line is work "
+              "included in the lines above it.", checks=["The builder's cost proposal for this house, with its total"]))
     # The measurement (call of 8 Dec 2026). Wes: CubiCasa asks you to confirm the address and geolocates where you measure, so a
     # signature adds nothing; "if it's not CubiCasa, then we need somebody to sketch one out and sign it". Agreed.
     add(_item("measurement", ROI, "Measurement: a CubiCasa scan of this house (no signature needed), or a sketch signed by whoever measured. Square feet above and below grade, beds and baths",
               "The value, the insurance and the budget all rest on the area.", hard=True,
-              checks=["A CubiCasa floor plan or report for %s; or, if it is not CubiCasa, a sketch signed and dated by whoever measured" % address,
-                      "Above-grade and below-grade areas given separately", "Bedrooms and bathrooms after the work"]))
+              # Not fine-grained (Shivansh, 8 Dec 2026): the CubiCasa scan of the house, with its area, is the measurement.
+              checks=["A CubiCasa floor plan or scan of the house (no signature or address needed on it), or a sketch signed by whoever measured",
+                      "The area of the house is shown"]))
     add(_item("photos", ROI, "Photos today: every room, basement, roof, mechanicals, outside", "The starting condition, before a dollar is spent. Inspection photos taken "
               "in Buildertrend are brought onto the file by RKB, so they need not be uploaded here.",
               checks=["Dated", "Kitchen, every bathroom, basement, roof, furnace or boiler, electrical panel, water heater, each side of the outside"]))
@@ -307,14 +317,12 @@ def build(facts: Dict[str, Any], assessment: Optional[Dict[str, Any]] = None, on
     # is needed "as long as it comes from them as an email to us" and the email chain is kept (an .eml download is fine); RKB then
     # writes to the contractor that its funding rests on that proposal, accepted by it. It carries the contractor's prices, so it
     # goes with Schedule 2 and is never attached to a paper the owner signs.
+    # Changed again the same day (Shivansh, 8 Dec 2026): "in the contractor's proposal we need that proposal which is sent to homeowner or
+    # retail and we do not need the buildertrend approval for it now". So the paper is the retail proposal the owner received.
     person = _TRADING.split(contractor, maxsplit=1)[0].strip() if len(_TRADING.split(contractor, maxsplit=1)) == 2 else ""
-    add(_item("scope", ROI, "The contractor's own proposal, as the contractor emailed it, and the purchase order the contractor accepted in Buildertrend",
-              "It fixes the scope and the builder's cost the loan is sized on, so neither can be disputed later. No signature is needed: the contractor's own email "
-              "and its acceptance of the purchase order in Buildertrend are the agreement.", hard=True,
-              checks=["The contractor's proposal for %s, sent from the contractor's own email (an .eml file, or a PDF of the email with its header showing)%s"
-                      % (address, (" by %s" % (person or contractor)) if (person or contractor) else ""),
-                      "The purchase order for this house, accepted by the contractor in Buildertrend, at the builder's cost on this file",
-                      "Areas, bedrooms and bathrooms agree with the measurement"]))
+    add(_item("scope", ROI, "The proposal sent to the homeowner (the retail proposal)",
+              "It is the work and the price the owner agreed to, which the note and the customer agreement stand on.", hard=True,
+              checks=["The proposal sent to the homeowner for this house, with the work and the price"]))
     add(_item("w9", RKB, "Contractor's Form W-9", "RKB pays the contractor directly.", checks=["Name matches the licence", "Tax number present"]))
     add(_item("no_lien", CONTRACTOR, "No-lien and subordination covenant signed by ROI Blocks and the contractor",
               "Whatever they are owed stands behind RKB's lien. Signed before the %s is released for recording." % instrument.lower(), when=CLOSING, hard=True, foreclosure=True,
