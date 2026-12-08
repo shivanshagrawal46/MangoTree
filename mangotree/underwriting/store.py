@@ -172,7 +172,7 @@ def refresh(doc: Dict[str, Any]) -> Dict[str, Any]:
     if facts.get("interest") not in E.INTEREST_PLANS and E.interest_plan(facts):
         facts["interest"] = E.interest_plan(facts)      # a file from before the choice existed: said by its months
     a = E.assess(facts)
-    items = C.merge(doc.get("items") or [], C.build(facts, a))
+    items = C.merge(doc.get("items") or [], C.build(facts, a, on_file=doc.get("on_file") or {}))
     ctx = {"on_file": doc.get("on_file") or {}, "photos": len(doc.get("photos") or [])}
     contact = next((i.get("values") or {} for i in items if i["key"] == "owner_contact"), {})
     for item in items:
@@ -223,25 +223,10 @@ def _on_file_values(item: Dict[str, Any], on_file: Dict[str, Any]) -> Dict[str, 
 
 
 def _from_list(item: Dict[str, Any], facts: Dict[str, Any], on_file: Dict[str, Any]) -> Optional[str]:
-    """A contractor line that RKB's contractor list settles, and why; None when it does not. Only lines that are
-    the same on every job: the licence (current through the completion date and looked up on the register), the
-    W-9 and workers' compensation. The liability certificate names RKB and this house, so it is asked per job."""
-    c = (on_file or {}).get("contractor") or {}
-    if not c:
-        return None
-    from .directory import _day
-    end_work = _day(facts.get("completion_date")) or _day(datetime.now(timezone.utc).date())
-    if item["key"] == "licence":
-        expires = _day(c.get("licence_expires"))
-        if c.get("licence_number") and expires and end_work and expires >= end_work and c.get("licence_checked_on"):
-            return "Licence %s, current to %s, looked up on the register %s (RKB's contractor list)" % (c["licence_number"], expires.isoformat(), c["licence_checked_on"])
-    if item["key"] == "w9" and c.get("w9_on_file"):
-        return "Form W-9 on RKB's contractor list"
-    if item["key"] == "workers_comp" and c.get("workers_comp"):
-        expires = _day(c.get("workers_comp_expires"))
-        if not expires or (end_work and expires >= end_work):
-            return "%s (RKB's contractor list)" % c["workers_comp"]
-    return None
+    """A contractor line settled by RKB's contractor list (the list decides it when the list is built: ``checklist._from_the_lists``),
+    and the sentence that says what the list holds. None when the list does not hold it."""
+    has = (item.get("list") or {}).get("has")
+    return ("%s (RKB's contractor list)" % has) if has else None
 
 
 def _auto(item: Dict[str, Any], facts: Dict[str, Any], ctx: Optional[Dict[str, Any]] = None) -> None:

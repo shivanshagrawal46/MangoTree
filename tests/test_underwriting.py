@@ -697,13 +697,25 @@ def test_the_contractor_list_fills_the_back_office_lines_and_reminds_before_a_li
     s, doc = _file(dict(E21, contractor_id=tutt["entry_id"], completion_date="2027-01-31"))
     st.set_on_file(doc, d)
     st.refresh(doc)
-    assert st.item_of(doc, "licence")["status"] != C.OK                 # not looked up on the register yet
-    d.save(tutt["entry_id"], {**tutt, "licence_checked_on": "2026-12-08", "licence_checked_by": "Shivansh", "w9_on_file": True}, SHIV)
+    # Picked from the list: its papers are settled from the list and never asked on the file (Shivansh, 8 Dec 2026)
+    lic = st.item_of(doc, "licence")
+    assert lic["status"] == C.OK and "111574" in lic["from_list"] and not lic["required"]
+    assert st.item_of(doc, "w9")["status"] != C.OK and not st.item_of(doc, "w9")["required"] and "not on RKB's list yet" in st.item_of(doc, "w9")["name"]
+    d.save(tutt["entry_id"], {**tutt, "w9_on_file": True}, SHIV)
     st.set_on_file(doc, d)
     st.refresh(doc)
-    assert st.item_of(doc, "licence")["status"] == C.OK and "111574" in st.item_of(doc, "licence")["from_list"] and st.item_of(doc, "w9")["status"] == C.OK
-    st.set_facts(doc, {"completion_date": "2027-07-01"}, SHIV)          # work running past the licence: the line opens again
-    assert st.item_of(doc, "licence")["status"] == C.OPEN
+    assert st.item_of(doc, "w9")["status"] == C.OK
+    assert not [w for w in doc["gates"]["waiting_file"] if w["key"] in C.CONTRACTOR_PAPERS]
+    st.set_facts(doc, {"completion_date": "2027-07-01"}, SHIV)          # work running past the licence: not settled any more, the gap shows on the list
+    assert st.item_of(doc, "licence")["status"] == C.OPEN and not st.item_of(doc, "licence")["required"]
+    # a title company picked: its papers are its own, not asked on the file; the recording still holds the money
+    kvs = next(r for r in d.list("title") if r.get("preferred"))
+    doc = st.set_facts(doc, {"title_id": kvs["entry_id"]}, SHIV)
+    st.set_on_file(doc, d)
+    st.refresh(doc)
+    assert st.item_of(doc, "commitment")["handled_by"] == "KVS" and not st.item_of(doc, "commitment")["required"]
+    assert not [w for w in doc["gates"]["waiting_file"] + doc["gates"]["waiting_closing"] if w["key"] in C.TITLE_HANDLES]
+    assert st.item_of(doc, "recording")["required"]
 
     class Brain:
         def __init__(self):

@@ -18,7 +18,7 @@ import { Paperclip, X } from "lucide-react";
 import { subscribeJob } from "@/lib/api";
 import { Button } from "@/components/ui";
 import { cn } from "@/lib/utils";
-import { LINE_ORDER, PARTY, PARTY_ORDER, day, isDone, lineState, uw, type Item, type UwFile } from "@/lib/uw";
+import { LINE_ORDER, PARTY, PARTY_ORDER, day, isDone, lineState, notAsked, uw, type Item, type UwFile } from "@/lib/uw";
 import { Lab, PageHead, Panel, Tag, input, linkBtn, td, th, type TagKind } from "./bits";
 import type { PageProps } from "./workspace";
 
@@ -99,9 +99,11 @@ export function LinePanel({ f, item, onClose, run, save }: { f: UwFile; item: It
       <div><Lab>What is asked</Lab><div className="mt-0.5">{item.label}</div></div>
       <div><Lab>Why RKB needs it</Lab><div className="mt-0.5">{item.why}</div></div>
       {item.from_list && <div className="text-[12.5px] text-good">Settled: {item.from_list}.</div>}
+      {item.handled_by && <div className="text-[12.5px] text-info">{item.handled_by} handles this under RKB&apos;s closing instructions. RKB takes it from the title company directly; nobody is asked for it on this file.</div>}
+      {item.list && !item.list.has && <div className="text-[12.5px] text-info">Not on RKB&apos;s contractor list for {item.list.who} yet. RKB adds it on the list page (Underwriting · Contractors and title companies); nobody is asked for it on this file.</div>}
       {item.confirm && !done && <div className="text-[12.5px] text-info">{item.confirm}</div>}
       {/* A reply in writing instead of a paper (Wes, 2 Dec 2026). RKB accepts it with its confirmation, or sends the line back. */}
-      {(item.answers?.length || !done) ? (
+      {(item.answers?.length || (!done && !notAsked(item))) ? (
         <div><Lab>Replies in writing</Lab>
           {(item.answers || []).map((a, n) => (
             <div key={n} className="mt-1 border-l-2 border-line pl-2 text-[12.5px]"><span className="text-muted">{a.by_name ?? a.by} · {day(a.at)}</span><div className="whitespace-pre-wrap">{a.text}</div></div>
@@ -138,7 +140,7 @@ export function LinePanel({ f, item, onClose, run, save }: { f: UwFile; item: It
           ))}
         </div>
       )}
-      {!done && (
+      {!done && !notAsked(item) && (
         <div className="flex flex-wrap gap-2">
           {item.needs_file && <><input ref={fileRef} type="file" multiple hidden onChange={(e) => { upload(item.key, e.target.files); e.target.value = ""; }} />
             <Button variant="primary" size="sm" className="h-8" disabled={busy || reading === item.key} onClick={() => fileRef.current?.click()}>{reading === item.key ? "Reading the paper…" : k === "back" ? "Upload again" : "Upload the paper"}</Button></>}
@@ -176,10 +178,10 @@ export function FilePage({ f, run, save, go }: PageProps) {
   const all = f.items.filter((i) => i.when === stage);
   const comp = all.filter((i) => i.required);
   const n = (k: string) => comp.filter((i) => (k === "done" ? isDone(i) : lineState(i) === k)).length;
-  const optOpen = all.filter((i) => !i.required && !isDone(i)).length;
+  const optOpen = all.filter((i) => !i.required && !isDone(i) && !notAsked(i)).length;
   const left = comp.length - n("done");
   const w = (k: string) => `${(100 * n(k)) / Math.max(1, comp.length)}%`;
-  const shown = all.filter((i) => !filter || (filter === "optional" ? !i.required && !isDone(i) : i.required && (filter === "done" ? isDone(i) : lineState(i) === filter)));
+  const shown = all.filter((i) => !filter || (filter === "optional" ? !i.required && !isDone(i) && !notAsked(i) : i.required && (filter === "done" ? isDone(i) : lineState(i) === filter)));
   const sorted = (xs: Item[]) => xs.slice().sort((a, b) => LINE_ORDER[lineState(a)] - LINE_ORDER[lineState(b)]);
   const groups: { key: string; label: string; rows: Item[]; whole: Item[] | null }[] = group === "person"
     ? PARTY_ORDER.map((p) => ({ key: p, label: PARTY[p], rows: shown.filter((i) => i.party === p), whole: all.filter((i) => i.party === p) }))
@@ -244,12 +246,14 @@ export function FilePage({ f, run, save, go }: PageProps) {
                             {k === "check" && i.answers?.length ? <span className="block text-muted text-[12px] truncate max-w-[52ch]">Replied: {i.answers[i.answers.length - 1].text}</span> : null}
                             {i.from_list && isDone(i) ? <span className="block text-muted text-[12px] truncate max-w-[52ch]">{i.from_list}</span> : null}</td>
                           {group === "status" && <td className={cn(td, "text-muted")}>{PARTY[i.party]}</td>}
-                          <td className={td}><Tag kind={tagOf(i)} /></td>
+                          <td className={td}>{i.handled_by && !isDone(i) ? <span className="text-[12px] text-muted whitespace-nowrap">{i.handled_by} handles it</span>
+                            : i.list && !isDone(i) ? <span className="text-[12px] text-muted whitespace-nowrap">Not asked · RKB adds it to the list</span>
+                            : <Tag kind={tagOf(i)} />}</td>
                           {!item && <><td className={cn(td, "text-muted text-[12px] whitespace-nowrap")}>{last(i)}</td>
                             <td className={td}>{p && <span className="flex items-center gap-1 text-muted text-[12px] max-w-[26ch]"><Paperclip size={12} className="shrink-0" /><span className="truncate">{p.filename}</span></span>}</td></>}
                           <td className={cn(td, "text-right whitespace-nowrap")}>
                             {!isDone(i) && f.me.can_confirm && <span className="text-info text-[12px] font-semibold mr-2">RKB confirm</span>}
-                            <span className="inline-flex items-center h-7 px-2.5 rounded-lg border border-line bg-elev text-[12px] font-semibold">{k === "needed" ? (i.needs_file ? "Upload" : "Fill in") : k === "back" ? "Upload again" : "View"}</span>
+                            <span className="inline-flex items-center h-7 px-2.5 rounded-lg border border-line bg-elev text-[12px] font-semibold">{notAsked(i) ? "View" : k === "needed" ? (i.needs_file ? "Upload" : "Fill in") : k === "back" ? "Upload again" : "View"}</span>
                           </td>
                         </tr>
                       );

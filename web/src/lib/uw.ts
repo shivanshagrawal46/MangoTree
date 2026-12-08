@@ -80,7 +80,12 @@ export type Item = {
   may_follow?: boolean; deferred?: { by_name?: string; at: string; note?: string | null; due?: string | null } | null;
   /* Replies written on the line instead of a paper. `from_list`: settled from RKB's contractor list or the photos on the file. */
   answers?: Answer[]; from_list?: string | null;
+  /* A contractor's paper decided by RKB's list (`has`: what the list holds, null = a gap RKB fills on the list), and a title
+     company's paper it handles itself under RKB's closing instructions. Neither is ever asked for on the file. */
+  list?: { who: string; has: string | null } | null; handled_by?: string | null;
 };
+/* Lines the file never asks anyone for: settled by RKB's lists or handled by the title company. */
+export const notAsked = (i: Item) => !!i.handled_by || !!i.list;
 export type Named = { key: string; party: string; name: string; label: string; status: string };
 export type Gates = {
   step: number; steps: { n: number; name: string; done: boolean; open: boolean }[]; verdict_ok: boolean; details_missing: string[]; more_missing?: string[]; file_complete: boolean;

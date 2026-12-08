@@ -215,6 +215,25 @@ class Directory:
         return made
 
 
+def papers(rec: Dict[str, Any], until: Optional[date] = None) -> Dict[str, Optional[str]]:
+    """What RKB's list holds for a contractor, line by line: a sentence when the paper is on the list and current through
+    `until` (the completion date, or today), None when it is not. A file never asks again for what is here."""
+    until = until or datetime.now(timezone.utc).date()
+    out: Dict[str, Optional[str]] = {"licence": None, "liability": None, "workers_comp": None, "w9": None}
+    end = _day(rec.get("licence_expires"))
+    if rec.get("licence_number") and end and end >= until:
+        out["licence"] = "%s licence %s, to %d %s" % (rec.get("licence_state") or "", rec["licence_number"], end.day, end.strftime("%b %Y"))
+    end = _day(rec.get("liability_expires"))
+    if end and end >= until:
+        out["liability"] = "liability insurance%s to %d %s" % ((" (%s)" % rec["liability_insurer"]) if rec.get("liability_insurer") else "", end.day, end.strftime("%b %Y"))
+    end = _day(rec.get("workers_comp_expires"))
+    if rec.get("workers_comp") and (not end or end >= until):
+        out["workers_comp"] = rec["workers_comp"]
+    if rec.get("w9_on_file"):
+        out["w9"] = "Form W-9 on file"
+    return out
+
+
 def status(rec: Dict[str, Any], on: Optional[date] = None) -> Dict[str, Any]:
     """Whether a contractor's papers are current: the licence and the liability insurance, with days left."""
     on = on or datetime.now(timezone.utc).date()

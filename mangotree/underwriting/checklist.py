@@ -104,7 +104,16 @@ def _f(key: str, label: str, kind: str = "text", optional: bool = False) -> Dict
     return f
 
 
-def build(facts: Dict[str, Any], assessment: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+#: The contractor's own papers: kept on RKB's list once, never asked again on a file that picked the contractor.
+CONTRACTOR_PAPERS = ("licence", "liability", "workers_comp", "w9")
+#: The title company's own work (call of 8 Dec 2026: "you guys are going to work directly with it ... this should all come in the
+#: title company"). On a file that picked its title company these are handled by it under RKB's closing instructions, and are not
+#: asked of anyone. The recording stays: no money moves until the title company has confirmed it.
+TITLE_HANDLES = ("commitment", "taxes", "payoff_letters", "foreclosure_status", "settlement", "cpl", "endorsements", "identity",
+                 "request_for_notice", "original_note", "recorded_copy")
+
+
+def build(facts: Dict[str, Any], assessment: Optional[Dict[str, Any]] = None, on_file: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
     a = assessment or E.assess(facts)
     state = (facts.get("state") or "").upper()
     st = S.state_of(state) or {}
@@ -434,7 +443,37 @@ def build(facts: Dict[str, Any], assessment: Optional[Dict[str, Any]] = None) ->
         i["name"] = NAMES.get(i["key"], i["label"])
         if instrument == "Mortgage":
             i["name"] = i["name"].replace("Deed of trust recorded", "Mortgage recorded").replace("Recorded deed of trust", "Recorded mortgage")
+    _from_the_lists(out, facts, on_file or {})
     return out
+
+
+def _from_the_lists(items: List[Dict[str, Any]], facts: Dict[str, Any], on_file: Dict[str, Any]) -> None:
+    """A contractor and a title company picked from RKB's list are not asked again for what the list covers (Shivansh, 8 Dec 2026:
+    "when we have the LP as the contractor then why we are asking for the contractor things again in files and same goes with title company")."""
+    from .directory import _day, papers
+    c, p, t = on_file.get("contractor") or {}, on_file.get("performer") or {}, on_file.get("title") or {}
+    until = _day(facts.get("completion_date"))
+    if c:
+        have = papers(c, until)
+        crew = papers(p, until) if p and p.get("entry_id") != c.get("entry_id") else None
+        who = c.get("short") or c.get("company") or "the contractor"
+        for i in items:
+            if i["key"] not in CONTRACTOR_PAPERS:
+                continue
+            got = have[i["key"]]
+            if i["key"] == "liability" and crew is not None:
+                got = ("%s: %s; %s: %s" % (who, got, p.get("short") or p.get("company"), crew["liability"])) if got and crew["liability"] else None
+            # Never a request on the file: either the list holds it, or the gap is RKB's to fill on the list.
+            i["required"] = False
+            i["list"] = {"who": who, "has": got}
+            i["name"] = "%s · %s" % (NAMES.get(i["key"], i["name"]), ("on RKB's list" if got else "not on RKB's list yet"))
+    if t:
+        by = t.get("short") or t.get("company") or "the title company"
+        for i in items:
+            if i["key"] in TITLE_HANDLES:
+                i["required"] = False
+                i["handled_by"] = by
+                i["name"] = "%s · %s handles it" % (NAMES.get(i["key"], i["name"]), by)
 
 
 def merge(old: List[Dict[str, Any]], new: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
