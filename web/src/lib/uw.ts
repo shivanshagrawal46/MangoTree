@@ -26,12 +26,16 @@ export type Facts = {
   /* Picked from RKB's list of contractors and title companies (call of 8 Dec 2026); how long the work takes;
      an insurance premium RKB pays at closing for the owner (repaid at the sale with 18%, like missed mortgage payments). */
   contractor_id?: string; title_id?: string; work_duration?: string; premium_at_closing?: number;
+  /* Who does the work when it is not the licensed contractor (Michele Dr: LP's licence, David's company does the work). */
+  performer_id?: string; performer_name?: string;
 };
 /* One person on RKB's list: a contractor (licence, insurance, W-9), a title company or an insurance agent. */
 export type Entry = {
   entry_id: string; kind: "contractor" | "title" | "insurance"; company?: string; person?: string; trade_name?: string; email?: string; phone?: string; address?: string; notes?: string;
   preferred?: boolean; licence_state?: string; licence_number?: string; licence_expires?: string; licence_checked_on?: string; licence_checked_by?: string;
-  liability_insurer?: string; liability_expires?: string; workers_comp?: string; workers_comp_expires?: string; w9_on_file?: boolean; label: string;
+  liability_insurer?: string; liability_policy?: string; liability_expires?: string; workers_comp?: string; workers_comp_expires?: string; w9_on_file?: boolean; label: string;
+  /* What the team calls them ("LP", "David", "Duwayne", "Endy"); `own_company`: Wes's own contracting company (its licence is ROI Blocks' own). */
+  short?: string; own_company?: boolean;
   status?: Record<"licence" | "liability", { expires: string | null; days_left: number | null; state: "missing" | "expired" | "soon" | "ok" }>;
 };
 export type Carry = { monthly: number; months: number; total: number; ratio_if: number | null; room_if: number; passes_if: boolean };
@@ -172,7 +176,8 @@ export const uwStates = {
   approve: (code: string, password: string, drop: string[] = []) => api.post<StateSheet>(`/uw/states/${code}/approve`, { password, drop }),
 };
 
-export const PARTY: Record<string, string> = { owner: "Owner", roi: "Wes · ROI Blocks", contractor: "Contractor", title: "Title company", insurance: "Insurance agent", attorney: "RKB's attorney", rkb: "RKB" };
+/* The title company's papers are RKB's to take from the title company directly, not Wes's to chase (call of 8 Dec 2026). */
+export const PARTY: Record<string, string> = { owner: "Owner", roi: "Wes · ROI Blocks", contractor: "Contractor", title: "Title company · RKB deals with them directly", insurance: "Insurance agent", attorney: "RKB's attorney", rkb: "RKB" };
 export const PARTY_ORDER = ["owner", "roi", "contractor", "title", "insurance", "attorney", "rkb"];
 
 /** How a line stands, in the five words the pages use. */

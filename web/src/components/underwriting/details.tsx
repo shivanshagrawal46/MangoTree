@@ -72,14 +72,41 @@ const LICENCE_HOLDERS = [{ key: "roi", label: "ROI Blocks' own licence" }, { key
 const INTEREST_PLANS = [{ key: "free_6", label: "Interest-free for 6 months, then interest (the usual terms)" }, { key: "free_3", label: "Interest-free for 3 months, then interest" },
   { key: "free_12", label: "Interest-free for 12 months" }, { key: "day_one", label: "Interest from day one" }];
 
-/* RKB's list, as choices: a contractor shows its licence (or that none is on the list), a title company its contact. */
+/* RKB's list, as choices: "LP · Listing Prophet, LLC (Wes Stone) · MD licence 118361", a title company with "preferred". */
 const choices = (dir: Entry[] | undefined, kind: Entry["kind"]) => (dir || []).filter((e) => e.kind === kind).map((e) => ({ key: e.entry_id,
   label: kind === "contractor" ? `${e.label}${e.licence_number ? ` · ${e.licence_state || ""} licence ${e.licence_number}` : " · no licence on RKB's list"}` : `${e.label}${e.preferred ? " · preferred" : ""}` }));
+
+const ymd = (v?: string) => { if (!v) return ""; const [y, m, d] = v.slice(0, 10).split("-").map(Number); return `${d} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m - 1]} ${y}`; };
+
+/* What picking someone from the list fills in at once (the server fills the same on save). */
+function fillFrom(dir: Entry[] | undefined, key: string, id: string): Record<string, string> {
+  const e = (dir || []).find((x) => x.entry_id === id);
+  if (!e) return {};
+  const name = e.company || e.person || "";
+  if (key === "contractor_id") {
+    // A licence held by a person under a trade name (Duwayne) is written "<person>, trading as <trade name>", as the 21st St papers did.
+    const own = e.licence_number && e.person && e.company && !/\b(LLC|Inc|Corp|Company)\b/i.test(e.company);
+    return { contractor_name: own ? `${e.person}, trading as ${e.company}` : name, contractor_licence: e.licence_number || "", licence_holder: e.own_company ? "roi" : "sub" };
+  }
+  if (key === "performer_id") return { performer_name: name };
+  if (key === "title_id") return { title_company: name };
+  return {};
+}
+/* The fields a pick from the list fills, and which pick: they are shown, not typed, once someone is picked. */
+const FILLED_BY: Partial<Record<keyof Facts, keyof Facts>> = { contractor_name: "contractor_id", contractor_licence: "contractor_id", licence_holder: "contractor_id", title_company: "title_id" };
+
+/* One line under a pick: the papers RKB holds for a contractor, or the contact at a title company. */
+function about(e?: Entry): string {
+  if (!e) return "";
+  if (e.kind !== "contractor") return [e.person, e.email, e.phone].filter(Boolean).join(" · ");
+  const lic = e.licence_number ? `${e.licence_state || ""} licence ${e.licence_number}${e.licence_expires ? ` to ${ymd(e.licence_expires)}` : ""}` : "no licence on the list";
+  const liab = e.liability_expires ? `liability insurance to ${ymd(e.liability_expires)}` : "no liability certificate on the list";
+  return [lic, liab, e.w9_on_file ? "W-9 on file" : "", e.licence_number && !e.licence_checked_on ? "licence not yet looked up on the state register" : ""].filter(Boolean).join(" · ");
+}
 
 /* Page 3: everything page 1 left out. */
 function rest(cfg: UwConfig | undefined, f: Facts, dir?: Entry[]): Section[] {
   const person = f.owner_kind === "individual" || !f.owner_kind;
-  const sub = f.licence_holder === "sub";
   return [
     { key: "owner", title: "The owner", fields: [
       { key: "owner_kind", label: "Who owns the house", kind: "select", required: true, options: cfg?.owner_kinds },
@@ -97,12 +124,15 @@ function rest(cfg: UwConfig | undefined, f: Facts, dir?: Entry[]): Section[] {
       { key: "scope", label: "Scope", kind: "select", required: true, options: cfg?.scopes },
       { key: "contingency", label: "Contingency", kind: "money", required: true, hint: "0 if none" },
       { key: "measured", label: "Has the area been measured (a CubiCasa scan, or a signed sketch)?", kind: "yesno", required: true },
+      /* Picked from RKB's list (call of 8 Dec 2026): LP, David, Duwayne, Endy... The name, the licence and whose licence it is fill in;
+         the W-9 and workers' compensation lines settle from the list. */
+      { key: "contractor_id", label: "Contractor whose licence the work is under", kind: "select", options: choices(dir, "contractor"), hint: "LP, David, Duwayne, Endy..." },
+      /* Michele Dr: LP holds the licence and David's company does the work. Its own liability certificate is then asked as well. */
+      { key: "performer_id", label: "Who does the work, if another company", kind: "select", options: choices(dir, "contractor") },
       /* ROI Blocks uses its own licence where it holds one; where it holds none the work is done under a subcontractor's (2026-11-23). */
       { key: "licence_holder", label: "Whose licence is the work done under?", kind: "select", options: LICENCE_HOLDERS },
-      /* Picked from RKB's list (call of 8 Dec 2026): the name, the licence, the W-9 and workers' compensation come from it. */
-      { key: "contractor_id", label: sub ? "Subcontractor, from RKB's list" : "Contractor, from RKB's list", kind: "select", options: choices(dir, "contractor"), hint: "the name and the licence below fill in" },
-      { key: "contractor_name", label: sub ? "Subcontractor's exact legal name, as on the licence" : "Contractor's exact legal name", kind: "text" },
-      { key: "contractor_licence", label: sub ? "Subcontractor's licence number" : "Contractor's licence number", kind: "text" },
+      { key: "contractor_name", label: "Exact legal name, as on the licence", kind: "text" },
+      { key: "contractor_licence", label: "Licence number", kind: "text" },
       { key: "completion_date", label: "Work complete by", kind: "date" },
       { key: "work_duration", label: "How long the work takes", kind: "text", hint: "e.g. 2 weeks, 45 days" },
     ] },
@@ -121,8 +151,9 @@ function rest(cfg: UwConfig | undefined, f: Facts, dir?: Entry[]): Section[] {
       { key: "term_months", label: "Term", kind: "number", unit: "months" },
     ] },
     { key: "closing", title: "The closing", fields: [
-      { key: "title_id", label: "Title company, from RKB's list", kind: "select", options: choices(dir, "title") },
-      { key: "title_company", label: "Title company", kind: "text" },
+      /* Wes on the call: drop the title companies down; KVS (Rikki) is the preferred one. */
+      { key: "title_id", label: "Title company", kind: "select", options: choices(dir, "title"), hint: "KVS (Rikki) is preferred" },
+      { key: "title_company", label: "Title company's name, as the papers print it", kind: "text" },
       { key: "closing_date", label: "Closing date", kind: "date" },
       { key: "tax_id", label: "Tax ID of the property", kind: "text" },
       { key: "legal_description", label: "Legal description (from the title commitment)", kind: "long" },
@@ -193,6 +224,9 @@ function FactsPage({ page, f, go, run }: PageProps & { page: 1 | 3 }) {
     return blank(v) ? (DEFAULTS[k as keyof Facts] ?? "") : (v as string | boolean);
   };
   const set = (s: string, k: string, v: string | boolean) => setDraft((d) => ({ ...d, [s]: { ...(d[s] || {}), [k]: v } }));
+  /* A pick from RKB's list fills its fields at once (LP: Listing Prophet, LLC, licence 118361, ROI Blocks' own licence). */
+  const pick = (s: string, k: string, v: string) => { set(s, k, v); for (const [fk, fv] of Object.entries(fillFrom(dir, k, v))) set(s, fk, fv); };
+  const picked = (s: string, k: keyof Facts, on: boolean) => { const by = FILLED_BY[k]; return !!by && !!String((on ? val(s, by as string) : facts[by]) ?? ""); };
 
   async function saveSection(s: Section) {
     const out: Record<string, unknown> = {};
@@ -251,17 +285,25 @@ function FactsPage({ page, f, go, run }: PageProps & { page: 1 | 3 }) {
                   const e = edited[x.key as string];
                   const fromArv = f.from_arv && !blank(f.from_arv[x.key]) && !e;
                   const empty = blank(facts[x.key]) && DEFAULTS[x.key] === undefined;
+                  const locked = picked(s.key, x.key, on);
+                  const isPick = x.key === "contractor_id" || x.key === "performer_id" || x.key === "title_id";
+                  const chosen = isPick ? (dir || []).find((d) => d.entry_id === String(on ? val(s.key, x.key) : facts[x.key] ?? "")) : undefined;
                   return (
-                    <KV key={x.key} k={<span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">{x.label}{empty && <Tag kind={x.required ? "needed" : "optional"} />}</span>}>
-                      {on ? (
+                    <KV key={x.key} k={<span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">{x.label}{empty && !locked && <Tag kind={x.required ? "needed" : "optional"} />}</span>}>
+                      {on && locked ? (
+                        <><span>{show(x, val(s.key, x.key), cfg)}</span><span className="text-[11px] text-info font-normal">from RKB&apos;s list</span></>
+                      ) : on ? (
                         x.kind === "yesno" ? (
                           <span className="inline-flex border border-line rounded-lg overflow-hidden">
                             {[["Yes", true], ["No", false]].map(([l, b]) => <button key={String(l)} type="button" onClick={() => set(s.key, x.key, b as boolean)} className={cn("px-3 h-8 text-[13px] border-r border-line last:border-r-0", val(s.key, x.key) === b ? "bg-accent-soft text-accent font-semibold" : "text-muted")}>{l}</button>)}
                           </span>
                         ) : x.kind === "select" ? (
-                          <select className={cn(input, "max-w-[320px]")} value={String(val(s.key, x.key) ?? "")} onChange={(ev) => set(s.key, x.key, ev.target.value)}>
-                            <option value="">Choose</option>{(x.options || []).map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
-                          </select>
+                          <span className="flex flex-col gap-1 w-full">
+                            <select className={cn(input, isPick ? "max-w-[460px]" : "max-w-[320px]")} value={String(val(s.key, x.key) ?? "")} onChange={(ev) => pick(s.key, x.key, ev.target.value)}>
+                              <option value="">{x.hint && isPick ? `Choose: ${x.hint}` : "Choose"}</option>{(x.options || []).map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+                            </select>
+                            {chosen && <span className="text-[11.5px] text-muted font-normal">{about(chosen)}</span>}
+                          </span>
                         ) : x.kind === "long" ? (
                           <textarea className={cn(input, "h-20 py-1.5")} value={String(val(s.key, x.key) ?? "")} onChange={(ev) => set(s.key, x.key, ev.target.value)} />
                         ) : (
@@ -275,6 +317,8 @@ function FactsPage({ page, f, go, run }: PageProps & { page: 1 | 3 }) {
                       ) : (
                         <>
                           <span>{show(x, facts[x.key], cfg)}</span>
+                          {chosen && <span className="text-[11.5px] text-muted font-normal">{about(chosen)}</span>}
+                          {locked && !blank(facts[x.key]) && <span className="text-[11px] text-info font-normal">from RKB&apos;s list</span>}
                           {e && <span className="text-[11.5px] text-high font-normal">Edited · the ARV file said {x.kind === "money" ? usd(e.arv_file as number) : num(e.arv_file as number) || String(e.arv_file)}
                             {" · "}<button type="button" className="underline" onClick={() => putBack(x.key, e.arv_file)}>put back</button></span>}
                           {fromArv && <span className="text-[11px] text-info font-normal">from the ARV file</span>}

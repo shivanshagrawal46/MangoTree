@@ -48,7 +48,9 @@ FACT_KEYS = ("address", "state", "county", "arv", "as_is_value", "arv_analysis_i
              "sale_commission_pct",
              # the contractor and the title company picked from RKB's list (call of 8 Dec 2026), how long the work takes,
              # and an insurance premium RKB pays at closing for the owner (Michele Dr, Wes's email of 2 Dec 2026)
-             "contractor_id", "title_id", "work_duration", "premium_at_closing")
+             "contractor_id", "title_id", "work_duration", "premium_at_closing",
+             # who does the work when it is not the licensed contractor (Michele Dr: LP's licence, David's crew)
+             "performer_id", "performer_name")
 
 
 class Refused(Exception):
@@ -297,7 +299,7 @@ LABELS = {"arv": "Value after repair", "as_is_value": "Value today", "sqft_above
           "closing_date": "Closing date", "title_company": "Title company", "interest": "How interest is charged", "signer_title": "Signer's title",
           "minimum_interest_months": "Minimum interest (months)", "deal": "Kind of deal", "purchase_price": "Purchase price of the house", "sale_commission_pct": "Brokerage on the sale",
           "contractor_id": "Contractor picked from RKB's list", "title_id": "Title company picked from RKB's list", "work_duration": "How long the work takes",
-          "premium_at_closing": "Insurance premium RKB pays at closing"}
+          "premium_at_closing": "Insurance premium RKB pays at closing", "performer_id": "Who does the work, picked from RKB's list", "performer_name": "Who does the work"}
 
 
 def set_facts(doc: Dict[str, Any], facts: Dict[str, Any], user: Dict[str, Any], from_arv: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -413,7 +415,7 @@ def set_on_file(doc: Dict[str, Any], directory) -> None:
     from . import directory as DIR
     facts = doc.get("facts") or {}
     on = {}
-    for key, fid in (("contractor", facts.get("contractor_id")), ("title", facts.get("title_id"))):
+    for key, fid in (("contractor", facts.get("contractor_id")), ("performer", facts.get("performer_id")), ("title", facts.get("title_id"))):
         rec = directory.get(fid) if fid else None
         if rec:
             on[key] = {k: v for k, v in rec.items() if k not in ("_id",)}

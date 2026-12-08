@@ -20,12 +20,15 @@ const KINDS: [Entry["kind"], string][] = [["contractor", "Contractors"], ["title
 
 type FieldDef = { key: keyof Entry; label: string; type?: "date" | "check" | "long"; only?: Entry["kind"] };
 const FIELDS: FieldDef[] = [
+  { key: "short", label: "What the team calls them (LP, David, Duwayne...)" },
   { key: "company", label: "Company" }, { key: "person", label: "Person" }, { key: "trade_name", label: "Trade name", only: "contractor" },
+  { key: "own_company", label: "Wes's own company (its licence counts as ROI Blocks' own)", type: "check", only: "contractor" },
   { key: "email", label: "Email" }, { key: "phone", label: "Phone" }, { key: "address", label: "Address" },
   { key: "licence_state", label: "Licence state", only: "contractor" }, { key: "licence_number", label: "Licence number", only: "contractor" },
   { key: "licence_expires", label: "Licence expires", type: "date", only: "contractor" }, { key: "licence_checked_on", label: "Looked up on the state register on", type: "date", only: "contractor" },
   { key: "licence_checked_by", label: "Looked up by", only: "contractor" },
-  { key: "liability_insurer", label: "Liability insurer", only: "contractor" }, { key: "liability_expires", label: "Liability insurance expires", type: "date", only: "contractor" },
+  { key: "liability_insurer", label: "Liability insurer", only: "contractor" }, { key: "liability_policy", label: "Liability policy number", only: "contractor" },
+  { key: "liability_expires", label: "Liability insurance expires", type: "date", only: "contractor" },
   { key: "workers_comp", label: "Workers' compensation (policy, or the state's exemption)", only: "contractor" }, { key: "workers_comp_expires", label: "Workers' compensation expires", type: "date", only: "contractor" },
   { key: "w9_on_file", label: "Form W-9 on file", type: "check", only: "contractor" },
   { key: "preferred", label: "Preferred", type: "check" }, { key: "notes", label: "Notes", type: "long" },
@@ -128,8 +131,8 @@ export function PeopleList() {
                 const lic = expiry(e.status?.licence), liab = expiry(e.status?.liability);
                 return (
                   <tr key={e.entry_id} onClick={() => setSel(sel === e.entry_id ? null : e.entry_id)} className={cn("cursor-pointer", sel === e.entry_id ? "bg-accent-soft" : "hover:bg-sunken")}>
-                    <td className={cn(td, "py-1.5")}><span className="flex flex-col leading-tight"><span className="font-medium whitespace-nowrap">{e.company || e.person}{e.preferred && <span className="ml-2 text-[11px] text-good font-semibold">Preferred</span>}</span>
-                      {e.company && e.person && <span className="text-[12px] text-muted whitespace-nowrap">{e.person}</span>}</span></td>
+                    <td className={cn(td, "py-1.5")}><span className="flex flex-col leading-tight"><span className="font-medium whitespace-nowrap">{e.short && <span className="inline-block min-w-[58px] font-bold">{e.short}</span>}{e.company || e.person}{e.preferred && <span className="ml-2 text-[11px] text-good font-semibold">Preferred</span>}</span>
+                      {e.company && e.person && <span className={cn("text-[12px] text-muted whitespace-nowrap", e.short && "pl-[58px]")}>{e.person}</span>}</span></td>
                     <td className={cn(td, "text-muted text-[12px]")}>{[e.email, e.phone].filter(Boolean).join(" · ")}</td>
                     {tab === "contractor" && <>
                       <td className={td}>{e.licence_number ? <span className="flex flex-col"><span className="tnum">{e.licence_state} {e.licence_number}</span><Status tone={lic.tone}>{lic.word}</Status></span> : <Status tone="needed">None on the list</Status>}</td>

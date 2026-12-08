@@ -171,7 +171,9 @@ export function FilePage({ f, run, save, go }: PageProps) {
   const [filter, setFilter] = React.useState<Filter>(null);
   const [group, setGroup] = React.useState<"person" | "status">("person");
   const [closed, setClosed] = React.useState<Record<string, boolean>>({});
-  const all = f.items.filter((i) => i.when === "file");
+  /* What is needed now, what at the closing table, what after (asked for on 8 Dec 2026): one list each, the same table. */
+  const [stage, setStage] = React.useState<"file" | "closing" | "after">("file");
+  const all = f.items.filter((i) => i.when === stage);
   const comp = all.filter((i) => i.required);
   const n = (k: string) => comp.filter((i) => (k === "done" ? isDone(i) : lineState(i) === k)).length;
   const optOpen = all.filter((i) => !i.required && !isDone(i)).length;
@@ -189,7 +191,19 @@ export function FilePage({ f, run, save, go }: PageProps) {
   return (
     <>
       <PageHead n={4} title="The file" line="Everything owed before closing, in one list. A paper is read by the system and passes, or comes back with the reason. Click a line for its detail."
-        holds={<>Holding the next step: <b className="text-fg">{left ? `${left} needed line${left === 1 ? "" : "s"}` : "nothing"}</b></>} />
+        holds={<>Holding the next step: <b className="text-fg">{(() => { const l = f.items.filter((i) => i.when === "file" && i.required && !isDone(i)).length; return l ? `${l} needed line${l === 1 ? "" : "s"}` : "nothing"; })()}</b></>} />
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mb-2.5">
+        <span className="inline-flex border border-line rounded-lg overflow-hidden bg-elev">
+          {([["file", "Needed now"], ["closing", "At the closing table"], ["after", "After closing"]] as const).map(([k, l]) => {
+            const n = f.items.filter((i) => i.when === k && i.required && !isDone(i)).length;
+            return <button key={k} type="button" aria-pressed={stage === k} onClick={() => { setStage(k); setFilter(null); setSel(null); }}
+              className={cn("px-3 py-1.5 border-r border-line last:border-r-0 text-[13px]", stage === k ? "bg-accent-soft text-accent font-semibold" : "text-muted hover:bg-sunken")}>{l}{n ? <span className="ml-1.5 tnum">{n}</span> : null}</button>;
+          })}
+        </span>
+        <span className="text-[12.5px] text-muted">{stage === "file" ? "Before closing: the documents are written from these. The title company's commitment and tax certificate come now; RKB takes them from the title company directly."
+          : stage === "closing" ? "On the day: signed at the table, or brought by the title company (settlement statement, payoff letters, closing protection letter, Patriot Act form). The money moves only when all are done."
+          : "After closing: the papers that come back (original note and recorded deed of trust to the custodian), the monthly mortgage proof, the final lien release."}</span>
+      </div>
       <Panel className="px-3.5 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-2.5">
         <span className="font-semibold">{n("done")} of {comp.length} needed lines done. {n("back")} sent back, {n("check")} being checked.</span>
         <span className="flex h-2 rounded-full overflow-hidden bg-sunken min-w-[140px] flex-1"><span className="bg-good" style={{ width: w("done") }} /><span className="bg-high" style={{ width: w("check") }} /><span className="bg-critical" style={{ width: w("back") }} /></span>
@@ -200,7 +214,7 @@ export function FilePage({ f, run, save, go }: PageProps) {
         <span className="inline-flex border border-line rounded-lg overflow-hidden">
           {(["person", "status"] as const).map((g) => <button key={g} type="button" onClick={() => setGroup(g)} className={cn("px-2.5 py-1 border-r border-line last:border-r-0", group === g ? "bg-accent-soft text-accent font-semibold" : "text-muted")}>{g === "person" ? "By person" : "By status"}</button>)}
         </span>
-        {left === 0 && <Button variant="primary" size="sm" className="h-8" onClick={() => go(5)}>Go to the documents</Button>}
+        {left === 0 && stage === "file" && <Button variant="primary" size="sm" className="h-8" onClick={() => go(5)}>Go to the documents</Button>}
       </Panel>
       <div className={cn("grid gap-3 mt-3 items-start", item ? "grid-cols-1 lg:grid-cols-[minmax(0,1fr)_370px]" : "grid-cols-1")}>
         <Panel className="overflow-x-auto">

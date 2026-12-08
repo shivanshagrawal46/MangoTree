@@ -31,9 +31,13 @@ KINDS = {CONTRACTOR: "Contractor", TITLE: "Title company", INSURANCE: "Insurance
 
 #: What a record holds. Dates are calendar days, YYYY-MM-DD.
 FIELDS = ("kind", "company", "person", "trade_name", "email", "phone", "address", "notes", "preferred",
+          # what the team calls them ("LP", "David", "Duwayne", "Endy"): the name the choice shows first
+          "short",
           # a contractor
           "licence_state", "licence_number", "licence_expires", "licence_checked_on", "licence_checked_by",
-          "liability_insurer", "liability_expires", "workers_comp", "workers_comp_expires", "w9_on_file")
+          "liability_insurer", "liability_policy", "liability_expires", "workers_comp", "workers_comp_expires", "w9_on_file",
+          # Wes's own contracting company (LP): its licence is "ROI Blocks' own" on a file; anyone else's is a subcontractor's
+          "own_company")
 
 #: The two reminders before a licence or an insurance runs out.
 REMIND_DAYS = (60, 30)
@@ -60,7 +64,7 @@ def clean(raw: Dict[str, Any]) -> Dict[str, Any]:
         if k not in (raw or {}):
             continue
         v = raw[k]
-        if k in ("preferred", "w9_on_file"):
+        if k in ("preferred", "w9_on_file", "own_company"):
             out[k] = bool(v)
         elif k == "kind":
             out[k] = v if v in KINDS else CONTRACTOR
@@ -73,33 +77,39 @@ def clean(raw: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def label(rec: Dict[str, Any]) -> str:
-    """How a record reads in a list: the company, with the person in brackets."""
-    company, person = (rec.get("company") or "").strip(), (rec.get("person") or "").strip()
-    if company and person:
-        return "%s (%s)" % (company, person)
-    return company or person or "Unnamed"
+    """How a record reads in a list: what the team calls them first ("LP"), then the company and the person."""
+    company, person, short = (rec.get("company") or "").strip(), (rec.get("person") or "").strip(), (rec.get("short") or "").strip()
+    full = "%s (%s)" % (company, person) if company and person else (company or person or "Unnamed")
+    return "%s · %s" % (short, full) if short else full
 
 
-#: The people on RKB's own records on 8 Dec 2026: who they are and what the records say about their papers. Contact
-#: details (emails, phones, addresses) are kept in the database only, entered on the list page, never in the code.
-#: Listing Prophet's Maryland position is from RKB's own June 2026 research on 21st St.
+#: The people on RKB's own records on 8 Dec 2026: who they are and what RKB's own papers say about their licence and insurance
+#: (the licence cards and certificates in the property folders). Contact details (emails, phones, addresses) are kept in the
+#: database only, entered on the list page, never in the code. A blank is a blank: RKB has no paper for it yet.
 SEED: List[Dict[str, Any]] = [
-    {"key": "listing_prophet", "kind": CONTRACTOR, "company": "Listing Prophet, LLC", "trade_name": "Listing Profit", "person": "Wes Stone",
-     "liability_insurer": "Acuity, a Mutual Insurance Company",
-     "notes": "Wes's contracting company. Virginia Class A contractor licence. Its DC home improvement licence was recorded as expired in June 2025. "
-              "No Maryland MHIC licence was found for it (RKB's research, June 2026): in Maryland the work must be done under a subcontractor's MHIC licence."},
-    {"key": "kvc", "kind": CONTRACTOR, "company": "KVC Home Solutions LLC", "trade_name": "KVC", "person": "David Gonzalez",
-     "notes": "Lane Pl, Tahona, Ridge Road. Maryland MHIC licence number not on RKB's records yet."},
-    {"key": "g_and_n", "kind": CONTRACTOR, "company": "G & N Remodeling LLC", "person": "Nestor Danilo Barrios Gomez", "w9_on_file": True,
-     "notes": "Marmon. Form W-9 received 11 Nov 2026. Maryland MHIC licence number not on RKB's records yet."},
-    {"key": "cornerstone", "kind": CONTRACTOR, "company": "Cornerstone Remodeling", "person": "Andy (Endy) Diaz", "notes": "Lodestone, Tower Road."},
-    {"key": "tutt", "kind": CONTRACTOR, "company": "Tutt Painting and Remodeling", "person": "Duwayne Peirce Tutt", "licence_state": "MD", "licence_number": "111574",
-     "licence_expires": "2027-06-04", "notes": "Durham St, 308 E 21st St (the work is done under his MHIC licence). The licence is in his own name, trading as Tutt Painting and Remodeling."},
-    {"key": "kvs", "kind": TITLE, "company": "KVS Title, LLC", "person": "Rikki J. Woodall", "preferred": True,
+    # MHIC licence card of 8 Sep 2025, on the Marmon file since 28 Oct 2026; certificate of 3 Nov 2026 (Marmon).
+    {"key": "listing_prophet", "kind": CONTRACTOR, "short": "LP", "own_company": True, "company": "Listing Prophet, LLC", "trade_name": "Listing Profit LLC", "person": "Martin W. (Wes) Stone",
+     "licence_state": "MD", "licence_number": "118361", "licence_expires": "2027-08-27",
+     "liability_insurer": "Acuity, a Mutual Insurance Company", "liability_policy": "FG3700", "liability_expires": "2027-09-10",
+     "notes": "Wes's own contracting company. Maryland Home Improvement Commission licence 118361, in Martin W Stone's name trading as Listing Prophet LLC / Listing Profit LLC, "
+              "expires 27 Aug 2027 (card of 8 Sep 2025 on the Marmon file). Not yet looked up on the state register (it needs a CAPTCHA). No workers' compensation shown on its certificate."},
+    # Certificate of 10 Sep 2026 (holder RKB).
+    {"key": "kvc", "kind": CONTRACTOR, "short": "David", "company": "KVC Home Solutions LLC", "trade_name": "KVC", "person": "David Gonzalez",
+     "liability_policy": "CP00208220", "liability_expires": "2027-09-10",
+     "notes": "Does the work on Lane Pl, Tahona, Ridge Road and Michele Dr under LP's licence. No Maryland MHIC licence number on RKB's records: ask Wes whether KVC holds one."},
+    {"key": "g_and_n", "kind": CONTRACTOR, "short": "Nestor", "company": "G & N Remodeling LLC", "person": "Nestor Danilo Barrios Gomez", "w9_on_file": True,
+     "notes": "Marmon. Form W-9 received 11 Nov 2026. No Maryland MHIC licence number on RKB's records."},
+    {"key": "cornerstone", "kind": CONTRACTOR, "short": "Endy", "company": "Cornerstone Remodeling", "person": "Andy (Endy) Diaz",
+     "notes": "Lodestone (under LP's licence), Tower Road. No licence or insurance paper on RKB's records."},
+    # Certificate of 12 Nov 2026 (Third Coast), on the 21st St and Durham files.
+    {"key": "tutt", "kind": CONTRACTOR, "short": "Duwayne", "company": "Tutt Painting and Remodeling", "person": "Duwayne Peirce Tutt", "licence_state": "MD", "licence_number": "111574",
+     "licence_expires": "2027-06-04", "liability_insurer": "Third Coast Insurance Company", "liability_policy": "GLSISTC013613226", "liability_expires": "2027-11-12",
+     "notes": "Durham St, 308 E 21st St (the work is done under his own MHIC licence). The licence is in his own name, trading as Tutt Painting and Remodeling."},
+    {"key": "kvs", "kind": TITLE, "short": "KVS", "company": "KVS Title, LLC", "person": "Rikki J. Woodall", "preferred": True,
      "notes": "RKB's preferred title company (call of 8 Dec 2026). Licensed in DC, MD and VA."},
-    {"key": "mid_atlantic", "kind": TITLE, "company": "Mid-Atlantic Title", "person": "Jackie Thomas", "notes": "Baltimore. Marmon."},
-    {"key": "potomac", "kind": TITLE, "company": "Potomac Title Group Services", "notes": "Trustee on RKB's recorded Virginia deeds of trust (Tower Road, Narrow Gauge)."},
-    {"key": "goosehead", "kind": INSURANCE, "company": "Goosehead Insurance", "person": "Eric Smalls", "preferred": True,
+    {"key": "mid_atlantic", "kind": TITLE, "short": "Mid-Atlantic", "company": "Mid-Atlantic Title", "person": "Jackie Thomas", "notes": "Baltimore. Marmon."},
+    {"key": "potomac", "kind": TITLE, "short": "Potomac", "company": "Potomac Title Group Services", "notes": "Trustee on RKB's recorded Virginia deeds of trust (Tower Road, Narrow Gauge)."},
+    {"key": "goosehead", "kind": INSURANCE, "short": "Eric", "company": "Goosehead Insurance", "person": "Eric Smalls", "preferred": True,
      "notes": "Quotes builder's risk and premises liability on vacant houses under renovation (Michele Dr, 30 Nov 2026)."},
 ]
 
@@ -113,7 +123,12 @@ class Directory:
         """Put the people on RKB's records in, once. A record already there (by its seed key) is left alone."""
         n = 0
         for s in SEED:
-            if self.coll.find_one({"seed": s["key"]}):
+            old = self.coll.find_one({"seed": s["key"]})
+            if old:
+                # A record nobody has edited follows the seed (what RKB's papers say, corrected as they are read);
+                # one a person has saved is theirs and is never overwritten.
+                if not old.get("updated_by"):
+                    self.coll.update_one({"_id": old["_id"]}, {"$set": clean(s)})
                 continue
             rec = clean(s)
             rec.update({"entry_id": "dir_" + uuid.uuid4().hex[:10], "seed": s["key"], "created_at": _now(), "created_by": "system", "deleted": False})
@@ -216,6 +231,8 @@ def apply_to_facts(facts: Dict[str, Any], d: Directory) -> Dict[str, Any]:
     out: Dict[str, Any] = {}
     c = d.get(facts.get("contractor_id"))
     if c:
+        # Whose licence the work is done under follows the pick: Wes's own company (LP) is "ROI Blocks' own", anyone else a subcontractor's.
+        out["licence_holder"] = "roi" if c.get("own_company") else "sub"
         # A licence held by a person in his own name, under a trade name (Duwayne Tutt), is written the way the
         # 21st St papers wrote it: "<person>, trading as <trade name>". Otherwise the company.
         if c.get("licence_number") and c.get("person") and not re.search(r"\b(LLC|Inc|Corp|Company)\b", c.get("company") or "", re.I) and c.get("company"):
@@ -224,6 +241,10 @@ def apply_to_facts(facts: Dict[str, Any], d: Directory) -> Dict[str, Any]:
             out["contractor_name"] = c.get("company") or c.get("person")
         if c.get("licence_number"):
             out["contractor_licence"] = c["licence_number"]
+    # Who does the work when it is not the licensed contractor (Michele Dr: LP holds the licence, David does the work).
+    p = d.get(facts.get("performer_id"))
+    if p:
+        out["performer_name"] = p.get("company") or p.get("person")
     t = d.get(facts.get("title_id"))
     if t:
         out["title_company"] = t.get("company") or t.get("person")

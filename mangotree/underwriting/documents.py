@@ -1155,6 +1155,9 @@ def draw_agreement(c: Ctx) -> List[Dict[str, Any]]:
     return [Title("CONSTRUCTION DRAW AGREEMENT", "Renovation of %s" % c.address),
             Terms([["Date", c.closing_s], ["Owner / Borrower", "%s (\"Borrower\")" % c.borrower_full], ["Lender", "%s, ISAOA/ATIMA, %s (\"Lender\")" % (LENDER, LENDER_ADDR)],
                    ["Project manager", "%s, %s (\"ROI Blocks\")" % (ROI, ROI_ADDR)], ["Performing contractor", "%s, %s (\"Contractor\")" % (c.contractor, c.lic_no)],
+                   # Michele Dr: LP holds the licence and David's company does the work, as LP's subcontractor.
+                   ["Work done by", ("%s, as the Contractor's subcontractor" % c.raw("performer_name"))
+                    if c.raw("performer_name") and c.raw("performer_name").lower() not in c.contractor.lower() else ""],
                    # The Contractor's priced scope is not part of this paper: the Borrower signs it, and the Borrower sees the
                    # contract price only. The priced scope, signed by the Contractor alone, goes with Schedule 2.
                    ["Scope of work", "Schedule 1 (the \"Work\")"], ["Contract price", usd(c.principal)],

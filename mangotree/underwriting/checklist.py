@@ -283,8 +283,12 @@ def build(facts: Dict[str, Any], assessment: Optional[Dict[str, Any]] = None) ->
                       _f("checked_on_register", "Looked up on the state register on", "date"), _f("checked_by", "Looked up by")],
               checks=["Licence is active and not expired", lic_check]))
     # The liability certificate names RKB and this house, so the contractor sends one for each job: it stays the contractor's line.
-    add(_item("liability", CONTRACTOR, "Contractor's general liability certificate naming RKB, for this house", "An injury or damage on site must not land on the lender.",
-              checks=["$1,000,000 each occurrence and $2,000,000 aggregate, or more",
+    # When another company does the work under the licensed contractor (Michele Dr: David under LP), its own certificate is asked too.
+    performer = str(facts.get("performer_name") or "").strip()
+    crew = performer if performer and performer.lower() != contractor.lower() else ""
+    add(_item("liability", CONTRACTOR, "Liability certificates naming RKB, for this house: %s" % (("%s, and %s who does the work" % (contractor or "the contractor", crew)) if crew else (contractor or "the contractor")),
+              "An injury or damage on site must not land on the lender.",
+              checks=(["A certificate for each: %s and %s" % (contractor or "the contractor", crew)] if crew else []) + ["$1,000,000 each occurrence and $2,000,000 aggregate, or more",
                       "%s, ISAOA/ATIMA, is named as additional insured (being the certificate holder is not enough)" % LENDER_NAME,
                       "The certificate refers to the property, %s" % address, "In force through the completion date"]))
     add(_item("workers_comp", RKB, "Contractor's workers' compensation, or the state's written exemption", "Required by law where the contractor has employees.",
@@ -339,20 +343,26 @@ def build(facts: Dict[str, Any], assessment: Optional[Dict[str, Any]] = None) ->
               hard=True, foreclosure=True, checks=title_checks))
     add(_item("taxes", TITLE, "Property tax, water and city-lien certificate", "Taxes and city charges come ahead of every lender.", hard=True,
               checks=["No tax sale and no tax-sale certificate outstanding", "Taxes, water and city charges paid, or paid on the settlement statement"]))
+    # The title company's papers (call of 8 Dec 2026, Wes: "that's going to be something that, Rakesh, you guys are going to work
+    # directly with"; the searches "should all come in the title company"). RKB deals with the title company itself; none of these
+    # is Wes's to chase. The commitment and the tax certificate come now, because the documents are written from them; the payoff
+    # letters, the settlement statement and the closing protection letter are made for the closing day, so they hold the money,
+    # not the file.
     if paid_off:
-        add(_item("payoff_letters", TITLE, "Payoff letter for every mortgage being paid off, good through closing", "The old mortgage must be released, not just paid.", hard=True, foreclosure=True,
+        add(_item("payoff_letters", TITLE, "Payoff letter for every mortgage being paid off, good through closing", "The old mortgage must be released, not just paid.", when=CLOSING,
+                  hard=True, foreclosure=True,
                   checks=["Good-through date on or after the closing date", "Names the loan and the amount to the day", "The settlement statement pays exactly this amount"]))
     if kind == E.KIND_C:
         add(_item("foreclosure_status", TITLE, "Written status of the old lender's foreclosure, with any sale date", "RKB must close before a sale date, with time to spare.", hard=True,
                   checks=["From the lender or its foreclosure attorney", "Says whether a sale is set, and when"]))
-    add(_item("settlement", TITLE, "Settlement statement for RKB's approval", "No loan money goes to the owner, and every fee is one we agreed.", hard=True,
+    add(_item("settlement", TITLE, "Settlement statement for RKB's approval", "No loan money goes to the owner, and every fee is one we agreed.", when=CLOSING, hard=True,
               checks=["Lender is %s" % LENDER_NAME, "The loan amount shown is the note amount, %s" % note, "Cash to the borrower is $0.00",
                       ("The lender's loan fee shown is the fee in the note" if fee_charged else "No lender loan fee, origination fee or points are charged to the borrower"),
                       "Nothing is due from the borrower at closing: the closing costs are paid from RKB's wire",
                       "Recording tax is worked out on the note amount, and the recording fees are shown",
                       "The borrower's name, signer and mailing address are those in the file%s" % ((" (%s)" % facts["borrower_address"]) if facts.get("borrower_address") else ""),
                       "Every payoff matches its payoff letter"]))
-    add(_item("cpl", TITLE, "Closing protection letter and the agent's wire instructions", "The insurer stands behind the settlement agent who holds our money.",
+    add(_item("cpl", TITLE, "Closing protection letter and the agent's wire instructions", "The insurer stands behind the settlement agent who holds our money.", when=CLOSING,
               checks=["Closing protection letter addressed to %s" % LENDER_NAME, "Wire instructions on the agent's letterhead"],
               fields=[_f("wire_confirmed_by_phone", "Wire details confirmed by phone with", "text"), _f("wire_confirmed_on", "On", "date")]))
     add(_item("endorsements", TITLE, "Construction-loan endorsement agreed in writing", "Later draws must be insured in the same position as the first dollar.",

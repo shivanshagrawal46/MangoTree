@@ -548,7 +548,8 @@ def test_review_and_sign_opens_only_when_every_step_before_it_is_complete():
     assert doc["signed"]["by"] == "rakesh" and round(doc["signed"]["ratio"] * 100, 1) == 38.1 and doc["gates"]["step"] == 7
     assert not doc["gates"]["can_fund"]                                  # recording, no-work and the no-lien covenant still hold the money
     # and, since 8 Dec 2026, what the owner signs at the table (vacant, not owner-occupied) and the Patriot Act form sent to the custodian
-    assert {w["key"] for w in doc["gates"]["waiting_closing"]} == {"no_work", "no_lien", "recording", "occupancy", "identity"}
+    # and the title company's closing-day papers, which RKB takes from the title company directly (call of 8 Dec 2026)
+    assert {w["key"] for w in doc["gates"]["waiting_closing"]} == {"no_work", "no_lien", "recording", "occupancy", "identity", "settlement", "cpl"}
     _finish(doc, C.CLOSING)
     assert doc["gates"]["can_fund"] and not doc["gates"]["foreclosure_file"]["complete"]     # the original note and the recorded copy are still to come back
     _finish(doc, C.AFTER)
@@ -674,7 +675,16 @@ def test_the_contractor_list_fills_the_back_office_lines_and_reminds_before_a_li
     d = DIR.Directory(m)
     assert d.seed() == len(DIR.SEED) and d.seed() == 0
     tutt = next(r for r in d.list("contractor") if r.get("seed") == "tutt")
-    assert DIR.apply_to_facts({"contractor_id": tutt["entry_id"]}, d) == {"contractor_name": "Duwayne Peirce Tutt, trading as Tutt Painting and Remodeling", "contractor_licence": "111574"}
+    assert DIR.apply_to_facts({"contractor_id": tutt["entry_id"]}, d) == {"contractor_name": "Duwayne Peirce Tutt, trading as Tutt Painting and Remodeling", "contractor_licence": "111574",
+                                                                          "licence_holder": "sub"}
+    # LP: Wes's own company, on its own Maryland licence; David's company does the work under it
+    lp = next(r for r in d.list("contractor") if r.get("short") == "LP")
+    kvc = next(r for r in d.list("contractor") if r.get("short") == "David")
+    got = DIR.apply_to_facts({"contractor_id": lp["entry_id"], "performer_id": kvc["entry_id"]}, d)
+    assert got == {"contractor_name": "Listing Prophet, LLC", "contractor_licence": "118361", "licence_holder": "roi", "performer_name": "KVC Home Solutions LLC"}
+    assert lp["label"].startswith("LP · ") and kvc["status"]["liability"]["expires"] == "2027-09-10"
+    k = {i["key"]: i for i in C.build(dict(E21, **got))}
+    assert "KVC Home Solutions LLC who does the work" in k["liability"]["label"]
     assert next(r for r in d.list("title") if r.get("preferred"))["company"] == "KVS Title, LLC"
     s, doc = _file(dict(E21, contractor_id=tutt["entry_id"], completion_date="2027-01-31"))
     st.set_on_file(doc, d)
