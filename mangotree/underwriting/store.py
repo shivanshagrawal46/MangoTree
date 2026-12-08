@@ -23,7 +23,7 @@ from __future__ import annotations
 import copy
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from . import checklist as C
 from . import engine as E
@@ -524,6 +524,52 @@ def add_reading(doc: Dict[str, Any], key: str, sha: str, reading: Optional[Dict[
         C.set_status(item, C.REJECTED, by="system", reason=why)
         log(doc, system, "Sent back: %s (%s)" % (item["label"], why), item=key)
     return refresh(doc)
+
+
+def title_group(doc: Dict[str, Any], key: str) -> Tuple[Dict[str, Any], Dict[str, List[int]]]:
+    """One paper from the title company is read once against every title sub-line still open (8 Dec 2026: "if one document is not
+    there multiple can be uploaded"; title companies send their papers in pieces, and one package often holds the commitment and
+    the searches). Returns the item to read it as, and which checks of it belong to which sub-line."""
+    lines = [i for i in doc.get("items") or [] if i["key"] in C.TITLE_PAPERS and i.get("needs_file") and (i["key"] == key or i.get("status") != C.OK)]
+    checks: List[str] = []
+    where: Dict[str, List[int]] = {}
+    for i in lines:
+        for c in i.get("checks") or []:
+            where.setdefault(i["key"], []).append(len(checks))
+            checks.append("[%s] %s" % (i.get("name") or i["label"], c))
+    item = {"key": key, "label": "A paper from the title company. Say which of the parts below it covers; a part it does not cover is 'not shown'",
+            "why": "The title company sends its papers in pieces; each part below is one of them.", "checks": checks}
+    return item, where
+
+
+def add_group_reading(doc: Dict[str, Any], key: str, recs: List[Dict[str, Any]], reading: Optional[Dict[str, Any]], where: Dict[str, List[int]],
+                      user: Dict[str, Any], error: Optional[str] = None) -> Dict[str, Any]:
+    """Share one reading out among the title sub-lines: each sub-line the paper covers gets the paper and its own part of the reading
+    (passed when all its checks are met); one it does not cover is left as it was, except the line it was uploaded on."""
+    from . import reader as R
+    if error or not reading:
+        return add_reading(doc, key, recs[-1]["sha256"], None, error or "no reading")
+    for k, idx in where.items():
+        rows = [reading["checks"][n] for n in idx if n < len(reading.get("checks") or [])]
+        covered = any(r["result"] != R.NOT_SHOWN for r in rows)
+        if k != key and not covered:
+            continue
+        item = item_of(doc, k)
+        own = item.get("checks") or []
+        part = dict(reading)
+        part["checks"] = [dict(r, n=j + 1, check=own[j] if j < len(own) else r["check"]) for j, r in enumerate(rows)]
+        part["passed"] = bool(reading.get("right_paper", True)) and bool(part["checks"]) and all(r["result"] == R.MET for r in part["checks"])
+        if k != key:
+            have = {f.get("sha256") for f in item.get("files") or []}
+            for rec in recs:
+                if rec["sha256"] not in have:
+                    item.setdefault("files", []).append(dict(rec, ticked_from=key))
+            log(doc, user, "The same paper covers: %s" % (item.get("name") or item["label"]), item=k)
+        for f in item.get("files") or []:
+            if f.get("sha256") in {r["sha256"] for r in recs}:
+                f["reading"], f["error"], f["read_at"] = part, None, _now()
+        doc = add_reading(doc, k, recs[-1]["sha256"], part, None)
+    return doc
 
 
 def make_documents(doc: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:

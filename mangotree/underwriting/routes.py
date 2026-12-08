@@ -409,6 +409,9 @@ def install(app, mongo, jobs) -> None:
             names = " + ".join(rec["filename"] for rec, _ in payloads)
             job.emit("status", {"text": "Reading %s…" % names})
             reading, error = None, None
+            # A paper from the title company is read once against every title sub-line still open (8 Dec 2026).
+            group = key in C.TITLE_PAPERS
+            as_item, where = st.title_group(doc, key) if group else (item, {})
             try:
                 texts, images = [], []
                 for rec, blob in payloads:
@@ -416,11 +419,13 @@ def install(app, mongo, jobs) -> None:
                     if (ext.get("text") or "").strip():
                         texts.append(("=== %s ===\n" % rec["filename"]) + ext["text"] if len(payloads) > 1 else ext["text"])
                     images.extend(ext.get("images") or [])
-                reading = reader.read(item=item, facts=facts, principal=principal, filename=names, text="\n\n".join(texts), images=images[:40])
+                reading = reader.read(item=as_item, facts=facts, principal=principal, filename=names, text="\n\n".join(texts), images=images[:40])
             except Exception as exc:   # a paper that cannot be read is said so on the item; the job itself does not fail
                 error = ("%s: %s" % (type(exc).__name__, exc))[:300]
             fresh = store.get(fid)
-            if fresh:
+            if fresh and group:
+                store.save(st.add_group_reading(fresh, key, [rec for rec, _ in payloads], reading, where, user, error))
+            elif fresh:
                 together = {rec["sha256"] for rec, _ in payloads[:-1]}
                 for f in st.item_of(fresh, key).get("files") or []:
                     if f.get("sha256") in together:

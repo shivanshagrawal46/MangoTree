@@ -349,7 +349,7 @@ def test_the_terms_as_they_were_finally_sent_for_21st_st():
     assert "Authorized Member" in _text(_by(D.build(doc))["security"])
     # the title company's papers are checked against the note, not against what RKB funds
     k = {i["key"]: i for i in doc["items"]}
-    assert any("$120,304.86" in c and "not the smaller amount RKB funds" in c for c in k["commitment"]["checks"])
+    assert any("Amount of insurance is the note amount, $120,304.86, or more" == c for c in k["commitment"]["checks"])
     assert any("The loan amount shown is the note amount, $120,304.86" == c for c in k["settlement"]["checks"])
     assert any("No lender loan fee" in c for c in k["settlement"]["checks"]) and any("Nothing is due from the borrower" in c for c in k["settlement"]["checks"])
 

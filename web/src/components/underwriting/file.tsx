@@ -31,10 +31,12 @@ const tagOf = (i: Item): TagKind => { const k = lineState(i); return k === "need
 function last(i: Item): string {
   const p = (i.files || [])[(i.files || []).length - 1];
   if (i.confirmed) return `${i.confirmed.by_name}${i.confirmed.without_paper ? ", without a paper" : ""} · ${day(i.confirmed.at)}`;
-  if (i.status === "rejected") return `Sent back${p ? ` · paper of ${day(p.uploaded_at)}` : ""}`;
+  /* What the paper is, in the reading's words ("SPS mortgage statement dated 10/15/2026"): its own date, never the upload date alone. */
+  const is = p?.reading?.what_it_is ? p.reading.what_it_is.slice(0, 60) : "";
+  if (i.status === "rejected") return `Sent back${is ? ` · ${is}` : p ? ` · uploaded ${day(p.uploaded_at)}` : ""}`;
   if (i.status === "received" && i.answers?.length) return `Replied ${day(i.answers[i.answers.length - 1].at)} · ${i.answers[i.answers.length - 1].by_name ?? ""}`;
   if (i.status === "received") return p ? `Uploaded ${day(p.uploaded_at)} · ${p.uploaded_by_name ?? ""}` : "";
-  if (i.status === "ok") return i.from_list ? "From RKB's list" : p ? `Passed · ${day(p.uploaded_at)}` : "Filled in";
+  if (i.status === "ok") return i.from_list ? "From RKB's list" : p ? `Passed · ${is || `uploaded ${day(p.uploaded_at)}`}` : "Filled in";
   return "";
 }
 
@@ -99,6 +101,7 @@ export function LinePanel({ f, item, onClose, run, save }: { f: UwFile; item: It
       <div><Lab>What is asked</Lab><div className="mt-0.5">{item.label}</div></div>
       <div><Lab>Why RKB needs it</Lab><div className="mt-0.5">{item.why}</div></div>
       {item.from_list && <div className="text-[12.5px] text-good">Settled: {item.from_list}.</div>}
+      {item.party === "title" && !item.handled_by && <div className="text-[12.5px] text-info">RKB collects this from the title company. A paper uploaded here is read once against every title paper still open and ticks each one it covers; send several files at once if the title company sent several.</div>}
       {item.handled_by && <div className="text-[12.5px] text-info">{item.handled_by} handles this under RKB&apos;s closing instructions. RKB takes it from the title company directly; nobody is asked for it on this file.</div>}
       {item.list && !item.list.has && <div className="text-[12.5px] text-info">Not on RKB&apos;s contractor list for {item.list.who} yet. RKB adds it on the list page (Underwriting · Contractors and title companies); nobody is asked for it on this file.</div>}
       {item.confirm && !done && <div className="text-[12.5px] text-info">{item.confirm}</div>}

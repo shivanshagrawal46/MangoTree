@@ -51,8 +51,8 @@ NAMES = {
     "contract": "Customer agreement (signed at closing)", "purchase_contract": "Purchase contract", "budget": "Builder's cost proposal", "measurement": "Measurement (CubiCasa scan)", "photos": "Photos", "comps": "Comparable sales",
     "schedule": "Completion date and construction schedule", "related": "Related-party statement", "no_work": "No work started",
     "licence": "Contractor's licence", "liability": "Contractor's liability insurance", "workers_comp": "Workers' compensation", "scope": "Proposal sent to the homeowner", "w9": "Form W-9",
-    "no_lien": "Contractor lien covenant", "final_lien_release": "Final lien release", "commitment": "Title commitment (with judgment and bankruptcy searches)", "taxes": "Tax and water certificate",
-    "payoff_letters": "Payoff letters", "foreclosure_status": "Old lender's foreclosure status", "settlement": "Settlement statement",
+    "no_lien": "Contractor lien covenant", "final_lien_release": "Final lien release", "commitment": "Title commitment", "searches": "Judgment, lien and bankruptcy searches", "taxes": "Tax and water certificate",
+    "liens_clear": "Other liens cleared", "payoff_letters": "Payoff and reinstatement figures", "foreclosure_status": "Old lender's foreclosure status", "settlement": "Settlement statement",
     "cpl": "Closing protection letter and wire details", "endorsements": "Construction-loan endorsement", "recording": "Deed of trust recorded",
     "notice_of_commencement": "Notice of commencement", "request_for_notice": "Request for notice of sale", "original_note": "Original note to the custodian",
     "recorded_copy": "Recorded deed of trust and loan policy", "insurance": "Insurance binder or EOI naming RKB", "identity": "Patriot Act form to RKB's custodian",
@@ -106,13 +106,14 @@ def _f(key: str, label: str, kind: str = "text", optional: bool = False) -> Dict
 
 #: The contractor's own papers: kept on RKB's list once, never asked again on a file that picked the contractor.
 CONTRACTOR_PAPERS = ("licence", "liability", "workers_comp", "w9")
-#: The title company's own work (call of 8 Dec 2026: "you guys are going to work directly with it ... this should all come in the
-#: title company"). On a file that picked its title company these are handled by it under RKB's closing instructions, and are not
-#: asked of anyone. The recording stays: no money moves until the title company has confirmed it.
-#: Who must sign (every owner on the deed, the spouse) comes from the title company's own search too (Wes on Michele, 19 Nov 2026:
-#: "Title will determine proper parties needing signing").
-TITLE_HANDLES = ("commitment", "taxes", "payoff_letters", "foreclosure_status", "settlement", "cpl", "endorsements", "identity", "owners_all",
-                 "request_for_notice", "original_note", "recorded_copy")
+#: What the title company does at or after the table and nobody needs to see before it: the Patriot Act form it completes at signing,
+#: and who must sign (Wes on Michele, 19 Nov 2026: "Title will determine proper parties needing signing"). On a file that picked its title
+#: company these are not asked of anyone. The TITLE PAPERS (commitment, searches, tax certificate, liens cleared, payoff and reinstatement
+#: figures, settlement statement, closing protection letter) are NOT here: RKB collects and reads them itself (8 Dec 2026, corrected
+#: the same day after they had been marked "handled": a commitment that insured RKB for $59,981 against a $114,329 note was hidden).
+TITLE_HANDLES = ("identity", "owners_all")
+#: The title company's papers RKB collects. One paper is read once against all of them (``routes.uw_upload``).
+TITLE_PAPERS = ("commitment", "searches", "taxes", "liens_clear", "foreclosure_status", "payoff_letters", "settlement", "cpl", "endorsements")
 
 
 def build(facts: Dict[str, Any], assessment: Optional[Dict[str, Any]] = None, on_file: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
@@ -172,9 +173,12 @@ def build(facts: Dict[str, Any], assessment: Optional[Dict[str, Any]] = None, on
     if liens:
         # A recent statement is enough to size the deal: the exact figure to the day (payoff or reinstatement) is the title company's,
         # at closing (Wes on Michele, 27 Oct 2026: "Title will resolve"). Shivansh, 8 Dec 2026: this is real estate, not a parts list.
-        add(_item("mortgage_statement", OWNER, "A recent statement for every mortgage on the house", "The balance and whether it is paid up to date decide the kind of deal. "
-                  "The exact figure on the day comes from the title company at closing.", hard=True,
-                  checks=["A statement from the lender showing the balance", "The monthly payment and any amount past due"]))
+        # Dated within 30 days (restored the same day: a 15 Oct statement had passed on 8 Dec, with the arrears on the file projected,
+        # not read). The lender's reinstatement or payoff quote good through closing does as well, and is better.
+        add(_item("mortgage_statement", OWNER, "A statement dated within 30 days for every mortgage on the house, or the lender's reinstatement or payoff quote",
+                  "The balance and whether it is paid up to date decide the kind of deal and what RKB pays at closing.", hard=True,
+                  checks=["A statement from the lender dated within the last 30 days (today, or the closing date), or the lender's reinstatement or payoff quote good through closing",
+                          "The balance", "The monthly payment and any amount past due"]))
     if staying:
         # A document of RKB's set, signed at the table (call of 8 Dec 2026). Rakesh Sir: "the homeowner authorizes us to request
         # the payoff from any mortgage lender ... we can send that blanket statement to anybody"; Wes: title companies use a
@@ -342,33 +346,41 @@ def build(facts: Dict[str, Any], assessment: Optional[Dict[str, Any]] = None, on
     note = "${:,.2f}".format(a["money"]["principal"])
     fee_charged = E._n(a["rule_65"].get("points")) > 0
     signer = str(facts.get("signer_name") or "").strip()
+    # The TITLE PAPERS (8 Dec 2026). The title company prepares them and RKB collects them from it directly (call of 8 Dec 2026, Wes:
+    # "that's going to be something that, Rakesh, you guys are going to work directly with"; the searches "should all come in the title
+    # company"); Wes is never asked for them. RKB still reads each one: it is how RKB knows it will be insured, for how much and where,
+    # and what must be cleared. They are split into sub-lines because title companies send them in pieces (Michele Dr: pre-title docs,
+    # then a commitment, then an affidavit), and one paper the title company sends is read once and ticks every sub-line it covers.
+    staying_names = " and ".join(l["holder"] for l in staying)
     title_checks = ["Proposed insured reads exactly: %s, its successors and/or assigns" % LENDER_NAME,
-                    "Amount of insurance is the note amount, %s, or more (not the smaller amount RKB funds)" % note,
-                    "The requirement for our %s gives the loan as %s" % (instrument.lower(), note),
-                    "Our lien is insured in %s position" % position,
-                    "The owner shown is the person or company signing", "Every requirement in Schedule B-I is listed with who clears it"]
+                    "Amount of insurance is the note amount, %s, or more" % note,
+                    ("RKB's lien is insured in second position: %s stays as an exception RKB takes subject to" % staying_names) if staying else "RKB's lien is insured in first position",
+                    "The owner shown is the person or company signing",
+                    "Dated within 30 days of closing, or brought down to the closing date"]
     if owner != S.INDIVIDUAL:
         title_checks.append("The signer for the owner%s, and the signer's title, read the same as in the loan documents" % ((" (%s)" % signer) if signer else ""))
     if state == "MD":
         title_checks.append("Ground rent: none, or redeemed and insured as fee simple")
-    # Judgment and bankruptcy searches are the title company's own work and come with its commitment (call of 8 Dec 2026:
-    # "the title company automatically does it ... this should all come in the title company"), so they are no longer a line of their own.
-    title_checks.append("Judgment, tax-lien and bankruptcy searches on every signer%s are shown, and are clear or every item is to be paid at closing"
-                        % (" and on the company" if owner == S.LLC else ""))
-    add(_item("commitment", TITLE, "Title commitment, with the judgment, tax-lien and bankruptcy searches on every signer",
-              "It says who owns the house, what is against it, and that our lien can be insured where we expect. A bankruptcy or a judgment against a signer can sit ahead of us or stop the loan.",
+    add(_item("commitment", TITLE, "Title commitment: RKB insured, for the note amount, in the right position",
+              "It says who owns the house, what is against it, and that RKB's lien can be insured where we expect. The documents are written from it.",
               hard=True, foreclosure=True, checks=title_checks))
+    add(_item("searches", TITLE, "Judgment, lien and bankruptcy searches on every signer",
+              "A judgment or a bankruptcy against a signer can sit ahead of RKB or stop the loan. The title company runs them; they often come with the commitment.", hard=True,
+              checks=["Run on every person signing%s" % (" and on the company" if owner == S.LLC else ""), "Clear, or every item is to be paid at closing", "No open bankruptcy"]))
     add(_item("taxes", TITLE, "Property tax, water and city-lien certificate", "Taxes and city charges come ahead of every lender.", hard=True,
               checks=["No tax sale and no tax-sale certificate outstanding", "Taxes, water and city charges paid, or paid on the settlement statement"]))
-    # The title company's papers (call of 8 Dec 2026, Wes: "that's going to be something that, Rakesh, you guys are going to work
-    # directly with"; the searches "should all come in the title company"). RKB deals with the title company itself; none of these
-    # is Wes's to chase. The commitment and the tax certificate come now, because the documents are written from them; the payoff
-    # letters, the settlement statement and the closing protection letter are made for the closing day, so they hold the money,
-    # not the file.
-    if paid_off:
-        add(_item("payoff_letters", TITLE, "Payoff letter for every mortgage being paid off, good through closing", "The old mortgage must be released, not just paid.", when=CLOSING,
-                  hard=True, foreclosure=True,
-                  checks=["Good-through date on or after the closing date", "Names the loan and the amount to the day", "The settlement statement pays exactly this amount"]))
+    add(_item("liens_clear", TITLE, "Every other lien on the title cleared", "Anything else recorded against the house (an old deed of trust, a financing statement, "
+              "a judgment) is released at closing or insured over in writing, or it sits ahead of RKB.", hard=True, foreclosure=True,
+              checks=["Each lien or financing statement on the title other than %s is released at closing, or the title company confirms in writing that it insures over it"
+                      % (staying_names or "RKB's own")]))
+    # Closing day: made for the day itself, so they hold the money, not the file.
+    late = [l for l in staying if l["arrears"] > 0 or l["status"] != E.LIEN_CURRENT]
+    if paid_off or late:
+        figs = (["Payoff letter from %s good through the closing date, for the amount to the day" % l["holder"] for l in paid_off] +
+                ["Reinstatement quote from %s good through the closing date: every missed payment, late fee and charge" % l["holder"] for l in late])
+        add(_item("payoff_letters", TITLE, "Payoff and reinstatement figures from the lenders, good through closing",
+                  "A mortgage paid off must be released, not just paid; one brought up to date must be cured to the dollar.", when=CLOSING, hard=True, foreclosure=True,
+                  checks=figs + ["The settlement statement pays exactly these amounts"]))
     if kind == E.KIND_C:
         add(_item("foreclosure_status", TITLE, "Written status of the old lender's foreclosure, with any sale date", "RKB must close before a sale date, with time to spare.", hard=True,
                   checks=["From the lender or its foreclosure attorney", "Says whether a sale is set, and when"]))

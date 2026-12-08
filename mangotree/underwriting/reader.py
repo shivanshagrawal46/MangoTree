@@ -61,7 +61,9 @@ def scrub(text: Any) -> Any:
 
 
 def _facts_block(facts: Dict[str, Any], principal: Optional[float]) -> str:
-    lines = ["Property: %s" % (facts.get("address") or "not entered"),
+    from datetime import datetime, timezone
+    lines = ["Today: %s" % datetime.now(timezone.utc).date().isoformat(),
+             "Property: %s" % (facts.get("address") or "not entered"),
              "State: %s" % (facts.get("state") or "not entered"),
              "Owner (%s): %s" % (facts.get("owner_kind") or "kind not entered", facts.get("owner_name") or "name not entered")]
     if principal:

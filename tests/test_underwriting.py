@@ -632,7 +632,7 @@ def test_the_call_of_8_dec_moves_what_is_signed_at_the_table_out_of_the_file():
     for key in ("occupancy", "payoff_permission", "identity"):
         assert k[key]["when"] == C.CLOSING and not k[key]["needs_file"]
     assert not any("utility bill" in c or "proof" in c.lower() for c in k["occupancy"]["checks"])
-    assert "searches" not in k and any("bankruptcy" in c for c in k["commitment"]["checks"])          # the title company's own work
+    assert k["searches"]["party"] == C.TITLE and any("bankruptcy" in c for c in k["searches"]["checks"])   # a title paper RKB collects, its own sub-line
     assert "comps" not in k                                                                             # RKB's ARV file is on the deal
     assert any("CubiCasa" in c for c in k["measurement"]["checks"]) and not any(c.startswith("Signed and dated") for c in k["measurement"]["checks"])
     # just the builder's cost proposal ($0 = included in other work), and the retail proposal the owner received (8 Dec 2026)
@@ -713,7 +713,9 @@ def test_the_contractor_list_fills_the_back_office_lines_and_reminds_before_a_li
     doc = st.set_facts(doc, {"title_id": kvs["entry_id"]}, SHIV)
     st.set_on_file(doc, d)
     st.refresh(doc)
-    assert st.item_of(doc, "commitment")["handled_by"] == "KVS" and not st.item_of(doc, "commitment")["required"]
+    # the title papers are RKB's to collect and read (the commitment still counts); what the title company does at the table is not asked
+    assert st.item_of(doc, "commitment")["required"] and not st.item_of(doc, "commitment").get("handled_by")
+    assert st.item_of(doc, "identity")["handled_by"] == "KVS" and not st.item_of(doc, "identity")["required"]
     assert not [w for w in doc["gates"]["waiting_file"] + doc["gates"]["waiting_closing"] if w["key"] in C.TITLE_HANDLES]
     assert st.item_of(doc, "recording")["required"]
 
@@ -744,3 +746,27 @@ def test_an_email_saved_as_eml_is_read_with_its_header_and_attachments():
     msg.set_content("Attached is our proposal for $50,483.")
     out = reader.extract(bytes(msg), "proposal.eml")
     assert "contractor@example.com" in out["text"] and "$50,483" in out["text"] and "EMAIL HEADER" in out["text"]
+
+
+def test_the_title_papers_are_rkbs_to_collect_and_one_paper_ticks_every_part_it_covers():
+    s, doc = _file(MICHELE)
+    k = {i["key"]: i for i in doc["items"]}
+    for key in ("commitment", "searches", "taxes", "liens_clear"):
+        assert k[key]["required"] and k[key]["when"] == C.FILE and k[key]["party"] == C.TITLE and key in C.TITLE_PAPERS
+    assert any("second position: SPS stays" in c for c in k["commitment"]["checks"])
+    assert any("Reinstatement quote from SPS" in c for c in k["payoff_letters"]["checks"]) and any("Payoff letter from Aqua Finance" in c for c in k["payoff_letters"]["checks"])
+    assert any("30 days" in c for c in k["mortgage_statement"]["checks"])
+    # one package from the title company: the commitment fails on its amount, the searches are clear, the tax certificate is not in it
+    as_item, where = st.title_group(doc, "commitment")
+    rows = []
+    for key, idx in where.items():
+        for n in idx:
+            check = as_item["checks"][n]
+            result = "not_shown" if key not in ("commitment", "searches") else ("not_met" if "Amount of insurance" in check else "met")
+            rows.append({"n": n + 1, "result": result, "quote": "", "note": "Below the note" if result == "not_met" else ""})
+    reading = reader.tidy({"right_paper": True, "what_it_is": "KVS commitment with searches", "checks": rows}, as_item["checks"])
+    st.add_file(doc, "commitment", {"sha256": "c" * 64, "filename": "commitment.pdf"}, SHIV)
+    doc = st.add_group_reading(doc, "commitment", [{"sha256": "c" * 64, "filename": "commitment.pdf"}], reading, where, SHIV)
+    assert st.item_of(doc, "commitment")["status"] == C.REJECTED and "Below the note" in st.item_of(doc, "commitment")["reason"]
+    assert st.item_of(doc, "searches")["status"] == C.OK and st.item_of(doc, "searches")["files"][0]["ticked_from"] == "commitment"
+    assert st.item_of(doc, "taxes")["status"] == C.OPEN and not st.item_of(doc, "taxes").get("files")      # not in this package: still open

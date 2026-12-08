@@ -181,8 +181,8 @@ export const uwStates = {
   approve: (code: string, password: string, drop: string[] = []) => api.post<StateSheet>(`/uw/states/${code}/approve`, { password, drop }),
 };
 
-/* The title company's papers are RKB's to take from the title company directly, not Wes's to chase (call of 8 Dec 2026). */
-export const PARTY: Record<string, string> = { owner: "Owner", roi: "Wes · ROI Blocks", contractor: "Contractor", title: "Title company · RKB deals with them directly", insurance: "Insurance agent", attorney: "RKB's attorney", rkb: "RKB" };
+/* The title company's papers: RKB collects them from the title company directly and reads them; Wes is never asked (8 Dec 2026). */
+export const PARTY: Record<string, string> = { owner: "Owner", roi: "Wes · ROI Blocks", contractor: "Contractor", title: "Title papers · RKB collects from the title company", insurance: "Insurance agent", attorney: "RKB's attorney", rkb: "RKB" };
 export const PARTY_ORDER = ["owner", "roi", "contractor", "title", "insurance", "attorney", "rkb"];
 
 /** How a line stands, in the five words the pages use. */
