@@ -50,7 +50,7 @@ def test_the_maryland_company_set_is_the_thirteen_documents_of_the_21st_st_packa
     s, doc = _file(minimum_interest_months=6)        # interest from day one with a minimum, as RKB's letter of 19 Nov 2026 had it: written only when entered
     docs = D.build(doc)
     assert [d["key"] for d in docs] == ["commitment_letter", "note", "security", "guaranty", "resolution", "affidavit", "occupancy", "correction", "acknowledgment",
-                                        "draw_agreement", "amendment", "assignment", "instructions", "schedule_2"]
+                                        "draw_agreement", "amendment", "assignment", "id_verification", "instructions", "schedule_2"]
     assert [d["key"] for d in docs if d["early"]] == ["commitment_letter"]
     assert [d["key"] for d in docs if d.get("audience") == D.NOT_BORROWER] == ["schedule_2"]                     # the draw budget is not part of the closing set
     by = _by(docs)
@@ -150,7 +150,8 @@ def test_a_second_lien_names_the_mortgage_ahead_and_adds_the_authorization():
 def test_the_commitment_letter_lists_exactly_the_compulsory_lines_still_open():
     s, doc = _file()
     letter = _text(_by(D.build(doc))["commitment_letter"])
-    assert "Title commitment" in letter and "Identity papers with the attorney" in letter and "Photos" not in letter      # optional lines are not conditions
+    assert "Title commitment" in letter and "Photos" not in letter      # optional lines are not conditions
+    assert "Patriot Act form to RKB's custodian." not in letter          # completed at the table, not a condition before it (8 Dec 2026)
     for i in doc["items"]:
         if i["when"] == C.FILE and i["required"]:
             i["status"] = C.OK
@@ -164,7 +165,7 @@ def test_documents_are_written_once_the_quick_check_passes_and_follow_the_file()
         st.make_documents(half, WES)
     s, doc = _file()
     st.make_documents(doc, WES)
-    assert doc["gates"]["documents"] == {"total": 14, "approved": 0}
+    assert doc["gates"]["documents"] == {"total": 15, "approved": 0}
     st.approve_document(doc, "commitment_letter", RAKESH)
     assert doc["gates"]["documents"]["approved"] == 1
     st.set_facts(doc, {"contract_price": 121000}, WES)
@@ -292,7 +293,7 @@ def test_what_was_corrected_by_hand_on_21st_st_is_written_by_the_generator():
     assert "MHIC licence No. 111574" in dr and "February 28, 2027" in dr and "and by Borrower" not in dr
     # the contractor's priced scope, signed by him alone, goes with Schedule 2; the paper the Borrower signs points to ROI Blocks' proposal
     assert "The Work is the work described in ROI Blocks' proposal under the Customer Agreement" in dr and "scope of work must be signed" not in dr
-    assert "[The attached scope of work must be signed by Duwayne Peirce Tutt before closing.]" in _text(by["schedule_2"])
+    assert "[Attach the Contractor's own proposal as Duwayne Peirce Tutt emailed it, and the purchase order Duwayne Peirce Tutt accepted in Buildertrend, before closing.]" in _text(by["schedule_2"])
     ins = _text(by["instructions"])
     assert "Attorney Certification signed by Brian T. Gallagher, Esq." in ins and "Affidavit of Consideration" not in ins and "Esq.." not in ins
     assert "(a) interest accrues on the full $120,304.86 from the date the Deed of Trust is recorded, whether or not advanced: ______; and (b) George Parker personally guarantees the whole loan: ______." in ins
@@ -370,7 +371,9 @@ def test_every_member_of_the_company_signs_the_resolution_before_a_notary():
 def test_the_commitment_says_what_came_in_and_what_is_still_needed():
     s, doc = _file(**dict(TUTT, contract_date="2026-11-18"))
     items = {i["key"]: i for i in doc["items"]}
-    assert any("Signed by Duwayne Peirce Tutt personally" in c for c in items["scope"]["checks"]) and not any("owner" in c for c in items["scope"]["checks"])   # the contractor alone signs the scope
+    # the contractor's own emailed proposal and the PO he accepted in Buildertrend, no signature (call of 8 Dec 2026); the owner is not on it
+    assert any("by Duwayne Peirce Tutt" in c for c in items["scope"]["checks"]) and any("accepted by the contractor in Buildertrend" in c for c in items["scope"]["checks"])
+    assert not any("owner" in c for c in items["scope"]["checks"])
     assert not any("right to cancel" in c for c in items["contract"]["checks"])
     cert = {"sha256": "a" * 64, "filename": "Tutt COI.pdf", "uploaded_at": "2026-11-23T16:28:00+00:00"}
     st.add_file(doc, "liability", dict(cert), SHIV)
@@ -385,7 +388,9 @@ def test_the_commitment_says_what_came_in_and_what_is_still_needed():
     assert "Received November 23, 2026. Still needed: RKB is the certificate holder only. Name it as additional insured. No property is named." in t
     assert "Received: Customer Agreement signed by George Parker on November 18, 2026, contract price $120,304.86. Still needed: the Amendment to Customer Agreement" in t
     assert "markup" not in t and "$9,304.78" not in t and "Manju Sir" not in t and '"lead": "From RKB"}' not in t  # nothing of the cost, and no step of RKB's own, in a letter the Borrower signs
-    assert "Workers' compensation" in t                                                                             # asked for before closing since 24 Nov 2026
+    # Workers' compensation, the licence and the W-9 are RKB's back office since 8 Dec 2026 (kept on RKB's contractor list), so they are not
+    # conditions in the Borrower's letter; the liability certificate for this house still is.
+    assert "Workers' compensation" not in t and items["workers_comp"]["party"] == C.RKB and items["liability"]["party"] == C.CONTRACTOR
 
 
 def test_rkb_can_allow_a_line_after_closing_as_an_exception():
@@ -401,8 +406,8 @@ def test_rkb_can_allow_a_line_after_closing_as_an_exception():
     assert "measurement" not in [w["key"] for w in g["waiting_file"]] and "measurement" in [w["key"] for w in g["waiting_after"]]
     assert [w["key"] for w in g["allowed_after_closing"]] == ["measurement"]
     t = _text(st.document_of(doc, "commitment_letter"))
-    assert "3.7 Signed measurement." in t and "As an exception for this loan" in t and "ROI Blocks LLC shall deliver it to Lender after closing." in t
-    assert "Signed measurement. Signed measurement with a sketch" not in t      # it is no longer among the conditions
+    assert "3.7 Measurement (CubiCasa scan)." in t and "As an exception for this loan" in t and "ROI Blocks LLC shall deliver it to Lender after closing." in t
+    assert "Measurement (CubiCasa scan). Measurement: a CubiCasa scan" not in t      # it is no longer among the conditions
     st.defer(doc, "measurement", SHIV, undo=True)
     assert "measurement" in [w["key"] for w in doc["gates"]["waiting_file"]] and "3.7" not in _text(st.document_of(doc, "commitment_letter"))
 

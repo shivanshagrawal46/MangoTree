@@ -13,8 +13,9 @@ import { PageHead, Panel, SectionHead, Status, td, th } from "./bits";
 import { LinePanel } from "./file";
 import type { PageProps } from "./workspace";
 
-const GOES: Record<string, string> = { original_note: "RKB's custodian", recorded_copy: "RKB's custodian", request_for_notice: "The land records" };
-const HELD: Record<string, string> = { identity: "With RKB's attorney; the numbers are never in this system", original_note: "RKB's custodian", recorded_copy: "RKB's custodian", recording: "The land records" };
+const GOES: Record<string, string> = { original_note: "RKB's custodian", recorded_copy: "RKB's custodian", request_for_notice: "The land records", mortgage_monthly: "RKB, every month", final_lien_release: "RKB, before the last 10%" };
+/* The Patriot Act form goes with the closing package to RKB's custodian (call of 8 Dec 2026), never to RKB itself. */
+const HELD: Record<string, string> = { identity: "With RKB's custodian; the numbers are never in this system", original_note: "RKB's custodian", recorded_copy: "RKB's custodian", recording: "The land records" };
 
 function record(i: Item): string {
   const v = i.values || {};

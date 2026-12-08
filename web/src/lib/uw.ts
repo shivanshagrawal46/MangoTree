@@ -23,7 +23,18 @@ export type Facts = {
   deal?: string; purchase_price?: number;
   /* For a purchase: the agents' commission when the finished house is sold, in percent (5 when blank). */
   sale_commission_pct?: number;
+  /* Picked from RKB's list of contractors and title companies (call of 8 Dec 2026); how long the work takes;
+     an insurance premium RKB pays at closing for the owner (repaid at the sale with 18%, like missed mortgage payments). */
+  contractor_id?: string; title_id?: string; work_duration?: string; premium_at_closing?: number;
 };
+/* One person on RKB's list: a contractor (licence, insurance, W-9), a title company or an insurance agent. */
+export type Entry = {
+  entry_id: string; kind: "contractor" | "title" | "insurance"; company?: string; person?: string; trade_name?: string; email?: string; phone?: string; address?: string; notes?: string;
+  preferred?: boolean; licence_state?: string; licence_number?: string; licence_expires?: string; licence_checked_on?: string; licence_checked_by?: string;
+  liability_insurer?: string; liability_expires?: string; workers_comp?: string; workers_comp_expires?: string; w9_on_file?: boolean; label: string;
+  status?: Record<"licence" | "liability", { expires: string | null; days_left: number | null; state: "missing" | "expired" | "soon" | "ok" }>;
+};
+export type Carry = { monthly: number; months: number; total: number; ratio_if: number | null; room_if: number; passes_if: boolean };
 /* A purchase, from the sale down to what is left: selling costs, buying the house, the work and holding it,
    what RKB collects on its money in six months, and the rest. `estimate` marks a figure that is not on the file. */
 export type FlipRow = { label: string; amount: number; note: string; estimate: boolean; more?: string | null };
@@ -48,8 +59,11 @@ export type Assessment = {
   foreclosure: { passed: boolean; finished: ForcedSale; state_route: string; estimate: boolean; worst_case?: boolean };
   /* `pending` = what the budget test still waits for (asked on the remaining-details page). Not a finding. */
   budget: { passed: boolean; looks: string[]; pending?: string[]; per_sqft: number | null; range: [number, number] | null; area: number; scope: string | null; contingency_share: number | null };
+  /* If the owner stopped paying the mortgage that stays and RKB carried it six months. Shown, never a rule. */
+  carry?: Carry | null;
 };
-export type Field = { key: string; label: string; type: string };
+export type Field = { key: string; label: string; type: string; optional?: boolean };
+export type Answer = { at: string; by?: string; by_name?: string; side?: string; text: string };
 export type Paper = { sha256: string; filename: string; size?: number; uploaded_at?: string; uploaded_by_name?: string; error?: string | null;
   reading?: { what_it_is: string; right_paper: boolean; passed: boolean; checks: { n: number; check: string; result: "met" | "not_met" | "not_shown"; quote: string; note: string }[];
     figures: { label: string; value: string }[]; also_noticed: string[]; legibility: string; cost_usd?: number } | null };
@@ -60,6 +74,8 @@ export type Item = {
   confirmed?: { by: string; by_name: string; at: string; note?: string | null; without_paper: boolean; over_a_failed_reading: boolean } | null;
   /* `may_follow`: RKB may allow this line after closing, as an exception for one loan. `deferred`: it has. */
   may_follow?: boolean; deferred?: { by_name?: string; at: string; note?: string | null; due?: string | null } | null;
+  /* Replies written on the line instead of a paper. `from_list`: settled from RKB's contractor list or the photos on the file. */
+  answers?: Answer[]; from_list?: string | null;
 };
 export type Named = { key: string; party: string; name: string; label: string; status: string };
 export type Gates = {
@@ -136,6 +152,11 @@ export const uw = {
   allowLater: (id: string, key: string, password: string, note?: string) => api.post<UwFile>(`/uw/files/${id}/items/${key}/defer`, { password, note }),
   beforeClosingAgain: (id: string, key: string) => api.post<UwFile>(`/uw/files/${id}/items/${key}/defer`, { undo: true }),
   sign: (id: string) => api.post<UwFile>(`/uw/files/${id}/sign`),
+  answer: (id: string, key: string, text: string) => api.post<UwFile>(`/uw/files/${id}/items/${key}/answer`, { text }),
+  directory: (kind?: string) => api.get<{ items: Entry[]; kinds: Record<string, string>; can_edit: boolean }>(`/uw/directory${kind ? `?kind=${kind}` : ""}`),
+  addEntry: (entry: Partial<Entry>) => api.post<Entry>("/uw/directory", { entry }),
+  saveEntry: (id: string, entry: Partial<Entry>) => api.patch<Entry>(`/uw/directory/${id}`, { entry }),
+  removeEntry: (id: string) => api.del<{ ok: boolean }>(`/uw/directory/${id}`),
 };
 
 export type StateSheet = {

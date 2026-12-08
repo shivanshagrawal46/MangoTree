@@ -577,8 +577,9 @@ def commitment(c: Ctx) -> List[Dict[str, Any]]:
             "settlement of the sale of the Property, against final lien releases.", lead="3.4 Draws."),
           P("Lender funds only after approving the final settlement statement and confirming wire instructions by telephone with the settlement agent. Wire instructions received by email "
             "will not be relied upon without that call.", lead="3.5 Wire."),
-          P("Within two business days of closing, scanned copies of all signed documents to Lender, and the original Note%s overnighted to Lender's custodian: %s."
-            % (" and original Guaranty" if c.owner_kind == S.LLC else "", CUSTODIAN), lead="3.6 Originals.")]
+          P("Within two business days of closing, the whole closing package goes to Lender's custodian, %s: the original Note%s by overnight courier, and the signed documents with "
+            "the ID verification / Patriot Act form, securely. The Patriot Act form is not sent to Lender and is not kept in the settlement file."
+            % (CUSTODIAN, " and original Guaranty" if c.owner_kind == S.LLC else ""), lead="3.6 Originals.")]
     # A line RKB has allowed to come in after closing (on 21st St, the signed measurement): said in the
     # letter in so many words, so that nobody reads its absence from the conditions as a waiver.
     for k, i in enumerate(later, start=7):
@@ -1096,7 +1097,8 @@ def occupancy(c: Ctx) -> List[Dict[str, Any]]:
                "No owner lives at the Property. The last person to live there moved out on or about ____________________ (date).",
                "The Property is vacant and is not the principal residence of any owner. No one is living at the Property, and no one has a lease or any other right to occupy it.",
                "No owner intends to move back into the Property. The Property is being repaired so that it can be listed and sold.",
-               "The owner's current mailing address is: %s." % c.borrower_addr,
+               "The owner's current mailing address is: %s. Every notice under the loan may be sent to me at this address, and I will tell Lender in writing "
+               "of any change of address." % c.borrower_addr,
                "I will tell Lender in writing if anyone moves into the Property before the loan is paid in full."]),
             P("I understand that Lender is relying on this certification in making the loan. The statements above are true to the best of my knowledge."),
             c.sig_block(seal=False), c.notary(sworn=True)]
@@ -1133,8 +1135,14 @@ def acknowledgment(c: Ctx) -> List[Dict[str, Any]]:
             P("Any late fee, interest or other charge under the original Customer Agreement, including any per-30-day late fee and any 180-day payment term, is waived in full and deleted. No such fee will "
               "be charged to the Owner or collected from the sale proceeds.", lead="3."),
             H("LISTING AND SALE COVENANTS"),
-            P("The Owner will list the Property for sale on the Multiple Listing Service through a licensed real estate broker within ten (10) business days after the renovation is complete, and will keep "
-              "it continuously listed until it is sold.", lead="4."),
+            # Call of 8 Dec 2026: the owner understands the house is listed after the renovation, by this agent "or any other listing agent
+            # who may be hired" (Wes), and RKB may contact the listing agent to get into the house (Rakesh Sir).
+            P("The Owner understands that when the renovation is complete the Property will be listed for sale, and will list it on the Multiple Listing Service within ten (10) "
+              "business days after the renovation is complete, through %s or any other licensed listing agent who may be hired, and will keep it continuously listed until it "
+              "is sold." % (("%s%s" % (c.raw("listing_agent", "listing", "agent"), (" of " + c.raw("listing_brokerage", "listing", "brokerage")) if c.raw("listing_brokerage", "listing", "brokerage") else ""))
+                            if c.raw("listing_agent", "listing", "agent") else "a licensed real estate broker"), lead="4."),
+            P("The Owner authorizes Lender to contact the listing agent at any time about the Property and its sale, and to have access to the Property through the listing agent.",
+              lead="4A."),
             P("The Owner will not reject a bona fide offer at or above the list price recommended by the listing broker without Lender's consent, which will not be unreasonably withheld.", lead="5."),
             P("At settlement of the sale, the Owner directs the settlement agent to pay Lender's payoff in full before any distribution to the Owner.", lead="6."),
             P("By signing below, the Owner/Borrower acknowledges having read, understood and agreed to the payment terms and covenants above, and having received copies of the Note, the %s and the Customer "
@@ -1216,7 +1224,8 @@ def schedule_2(c: Ctx) -> List[Dict[str, Any]]:
             Terms([["Date", c.closing_s], ["Property", c.property_line], ["Lender", "%s, %s" % (LENDER, LENDER_ADDR)], ["Project manager", "%s, %s" % (ROI, ROI_ADDR)],
                    ["Contractor", "%s, %s%s" % (c.contractor, (address + ", ") if address else "", c.lic_no)]]),
             P("This Schedule 2 is the schedule of draws referred to in Schedule 1 of the Construction Draw Agreement of even date. It states the Contractor's cost of the Work and the draw budget. "
-              "The scope of work with the Contractor's prices, signed by the Contractor, is attached to it."),
+              "The Contractor's own proposal with its prices, as the Contractor emailed it, and the purchase order the Contractor accepted in Buildertrend, are attached to it "
+              "and are the Contractor's agreement to the scope and the price."),
             Terms([["Contractor's cost of the Work", usd(cost) + (", including contingency of %s" % usd(m["contingency"]) if m["contingency"] else "")],
                    ["Draws", "%d%% of the Contractor's cost of completed work, up to %s" % (round(100 * E.FUNDED_SHARE), usd(draws))],
                    ["Retainage", "%d%% = %s, paid to the Contractor at the sale of the Property, against final lien releases" % (round(100 * (1 - E.FUNDED_SHARE)), usd(cost - draws))]]),
@@ -1224,7 +1233,9 @@ def schedule_2(c: Ctx) -> List[Dict[str, Any]]:
               "on Lender's prior written approval. This Schedule 2 is signed by Lender, ROI Blocks and the "
               "Contractor only. It is not a borrower document, is not signed by or delivered to the Borrower, and does not change the contract price or what the Borrower owes under the Note."),
             _lender_sign(), _roi_sign(), c.contractor_sign()] + \
-        ([] if (c.items.get("scope") or {}).get("status") == C.OK else [Note("[The attached scope of work must be signed by %s before closing.]" % (c.contractor_person or "the Contractor"))])
+        ([] if (c.items.get("scope") or {}).get("status") == C.OK else
+         [Note("[Attach the Contractor's own proposal as %s emailed it, and the purchase order %s accepted in Buildertrend, before closing.]"
+               % ((c.contractor_person or "the Contractor"), (c.contractor_person or "the Contractor")))])
 
 
 def _num(v: Any) -> str:
@@ -1364,8 +1375,9 @@ def instructions(c: Ctx, docs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                "The notary is to confirm before signing that the Borrower has read, or had read to him or her, the Note and the %s, and understands the principal amount of %s, the interest%s, "
                "and that the whole amount is due at the sale or at maturity.%s" % (c.instrument, usd(c.principal), (", the loan fee of %s" % usd(c.fee)) if c.fee else "", initials),
                "The Borrower must be given a copy of every document signed.",
-               "The Social Security number, date of birth and government-issued photo identification of every signer%s go directly to Lender's attorney. They are not retained in the settlement file "
-               "and are not sent to Lender by email." % (" and of the guarantor" if c.owner_kind == S.LLC else "")]),
+               "Complete the ID verification / Patriot Act form at signing for every signer%s from the original photo identification, examined in person. Send the form and a copy of each ID "
+               "directly and securely (encrypted) to Lender's custodian with the closing package: %s. They are not retained in the settlement file and are not sent to Lender."
+               % (" and the guarantor" if c.owner_kind == S.LLC else "", CUSTODIAN)]),
             H("4. DISBURSEMENT"),
             # The title company once prepared this file for the amount RKB funds, with a lender fee charged to
             # the Borrower (21st St, 24 Nov 2026). The statement follows the Note, and the Borrower brings nothing.
@@ -1380,13 +1392,15 @@ def instructions(c: Ctx, docs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                "without that call."]),
             H("5. INSURANCE"),
             P("A dwelling-fire or builder's risk policy must be in force on the Property before closing, in the Borrower's name, naming %s, both as %s mortgagee under a standard mortgagee clause and as "
-              "lender's loss payee on a single policy, permitting vacancy and renovation, with a term running to the Maturity Date and the premium paid. Lender requires the declarations page and the "
-              "mortgagee endorsement, not a certificate alone." % (C.LENDER_CLAUSE, c.lien_word)),
+              "lender's loss payee on a single policy, permitting vacancy and renovation, with a term running to the Maturity Date and the premium paid. Lender requires the binder or the agent's "
+              "evidence of insurance (EOI) showing that wording before closing; a quote is not enough." % (C.LENDER_CLAUSE, c.lien_word)),
             H("6. RECORDING AND POST-CLOSING"),
             L([record,
                "Confirm the recording to Lender by email on the day it occurs, with the recording reference. No advance will be made, and no work may start, before Lender has that confirmation.",
                ("Record the request for notice of sale so that Lender is told of any foreclosure of the senior lien." if c.second and c.state == "MD" else ""),
-               "Within two business days, send Lender scanned copies of all signed documents, and overnight the original Note%s to Lender's custodian: %s." % (" and original Guaranty" if c.owner_kind == S.LLC else "", CUSTODIAN),
+               "Within two business days, send Lender's custodian the whole closing package (%s): the original Note%s by overnight courier, and scanned copies of all signed documents, "
+               "with the ID verification / Patriot Act form and the ID copies, securely (encrypted). Send Lender scanned copies of the signed documents other than that form."
+               % (CUSTODIAN, " and original Guaranty" if c.owner_kind == S.LLC else ""),
                "Send the recorded %s and the final loan policy, with the construction-loan endorsement, to the custodian when available." % c.instrument]),
             P("Please confirm receipt and acceptance of these instructions in writing before closing. Any condition in these instructions may be waived only by Lender in writing. If any instruction here "
               "conflicts with the title commitment or with any other instruction you hold, do not close: contact Lender first."),
@@ -1395,11 +1409,16 @@ def instructions(c: Ctx, docs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 # ------------------------------------------------------------------ the extra papers some deals need
 def senior_authorization(c: Ctx) -> List[Dict[str, Any]]:
+    """The owner's blanket authorization for RKB to request a payoff (call of 8 Dec 2026: "the homeowner authorizes us to request the
+    payoff from any mortgage lender ... we can send that blanket statement to anybody"). Title companies use such a request all the
+    time; RKB is asking KVS for theirs, and this wording is to be brought in line with it when it comes."""
     rows = [["Senior lender", l["holder"]] for l in c.liens_staying]
-    return [Title("AUTHORIZATION TO RELEASE MORTGAGE INFORMATION", "and Notice of Junior Lien"),
+    return [Title("AUTHORIZATION TO REQUEST PAYOFF AND LOAN INFORMATION", "and Notice of Junior Lien"),
             Terms(rows + [["Property", c.address], ["Borrower", c.borrower_full], ["Junior lender", "%s, %s" % (LENDER, LENDER_ADDR)], ["Loan No.", c.loan_no]]),
-            P("The undersigned borrower authorizes and directs the senior lender named above, and its servicer, to give %s, at any time until this authorization is withdrawn in writing by %s, the unpaid "
-              "balance, the payment status, a payoff statement and a reinstatement figure for the loan secured on the Property, and a copy of every notice of default, acceleration or sale." % (LENDER, LENDER)),
+            P("The undersigned borrower authorizes and directs the senior lender named above, and any other lender or servicer that holds or services a mortgage, deed of trust or other lien "
+              "on the Property, to give %s, at any time until this authorization is withdrawn in writing by %s, the unpaid balance, the payment status and payment history, a payoff "
+              "statement and a reinstatement figure for the loan secured on the Property, and a copy of every notice of default, acceleration or sale." % (LENDER, LENDER)),
+            P("%s may send a copy of this authorization to any such lender or servicer with its request. No further signature of the borrower is needed." % LENDER),
             P("%s holds a %s on the Property that is junior to the senior lender's lien. The senior lender is asked to send to %s, at the address above, a copy of any notice of default or of sale that it "
               "sends to the borrower." % (LENDER, c.instrument, LENDER)),
             P("This authorization has no expiry date and remains in force until the loan from %s is paid in full. A copy has the same force as the original." % LENDER),
@@ -1435,6 +1454,38 @@ def notice_of_commencement(c: Ctx) -> List[Dict[str, Any]]:
             c.sig_block(seal=False), c.notary(sworn=True)]
 
 
+def id_verification(c: Ctx) -> List[Dict[str, Any]]:
+    """The ID verification / Patriot Act form (agreed 7 and 8 Dec 2026). The title company completes it at signing and its
+    post-closer sends it, encrypted, with the copy of the ID and the closing package, to RKB's custodian (Rakesh Sir on the
+    call of 8 Dec 2026; Rikki at KVS, 7 Dec 2026: put that instruction at the top of the page). Nothing is filled in here:
+    the numbers are written at the table and never pass through RKB's system."""
+    people = [(c.signer, "Borrower" if c.owner_kind == S.INDIVIDUAL else "Signer for the Borrower")]
+    if c.owner_kind == S.LLC:
+        people.append((c.guarantor, "Guarantor"))
+    blocks = [Note("[SETTLEMENT AGENT: SEND THIS FORM, WITH THE COPY OF THE PHOTO ID, DIRECTLY AND SECURELY (ENCRYPTED) TO LENDER'S CUSTODIAN WITH THE CLOSING PACKAGE: %s. "
+                   "DO NOT SEND IT TO LENDER BY EMAIL. DO NOT KEEP IT IN THE SETTLEMENT FILE.]" % CUSTODIAN.upper()),
+              Title("ID VERIFICATION / PATRIOT ACT FORM", "Customer identification · completed by the settlement agent at signing"),
+              Terms([["Property", c.address], ["Borrower", c.borrower_full], ["Lender", "%s, %s" % (LENDER, LENDER_ADDR)], ["Loan No.", c.loan_no], ["Settlement agent", c.title_co],
+                     ["Closing date", c.closing_s]]),
+              P("Lender verifies the identity of every person who signs for this loan, following the customer identification procedures of the USA PATRIOT Act. The settlement agent "
+                "completes this form at signing from the original, unexpired government-issued photo identification of each person named below, examined in person.")]
+    for n, (who, role) in enumerate(people, start=1):
+        blocks += [H("%d. %s: %s" % (n, role.upper(), who)),
+                   L(["Full legal name: ________________________________________",
+                      "Date of birth: ____ / ____ / ________",
+                      "Social Security number or taxpayer identification number: ____________________",
+                      "Current physical (residential) address, not a P.O. box: ________________________________________",
+                      "Address for notices under the loan, if different: ________________________________________",
+                      "Photo ID: type ____________  number ____________________  issued by ____________  issued ____________  expires ____________",
+                      "[  ] The original ID was examined in person and a copy is attached."])]
+    blocks += [P("Each person named above certifies that the information given for him or her is true and complete, and that the address for notices given above (or, if none, "
+                 "the current physical address) is the address at which every notice under the loan may be sent to him or her until Lender is told otherwise in writing."),
+               ] + [Sign(role.upper(), ["______________________________", who, "Date: ______________"]) for who, role in people] + [
+               Sign("SETTLEMENT AGENT: %s" % c.title_co.upper(), ["I examined the original photo identification of each person named above, in person, and the information above agrees with it.",
+                                                                 "By: ______________________________", "Printed name: ______________________", "Date: ______________"])]
+    return blocks
+
+
 # ------------------------------------------------------------------ the set
 def build(doc: Dict[str, Any]) -> List[Dict[str, Any]]:
     """The whole set for this file: which documents, in what order, written from the file."""
@@ -1459,8 +1510,11 @@ def build(doc: Dict[str, Any]) -> List[Dict[str, Any]]:
              ("assignment", "Contractor lien covenant and subordination agreement",
               "ROI Blocks and Contractor%s, notarized; Owner acknowledges; RKB accepts. Signed before the %s is released for recording." % ((" (%s)" % c.contractor_person) if c.contractor_person else "", c.instrument),
               assignment, False)]
+    # Item 10 of RKB's signing set (7 Dec 2026): the title company completes it at signing and sends it to the custodian.
+    plan.append(("id_verification", "ID verification / Patriot Act form", "Owner%s; completed by the title company at signing. Sent securely to RKB's custodian, never to RKB"
+                 % (" and guarantor" if c.owner_kind == S.LLC else ""), id_verification, False))
     if c.second:
-        plan.append(("senior_authorization", "Authorization to the first mortgage lender", "Owner", senior_authorization, False))
+        plan.append(("senior_authorization", "Authorization to request payoff and loan information", "Owner", senior_authorization, False))
     if c.state == "FL":
         plan.append(("notice_of_commencement", "Notice of commencement", "Owner, sworn. Recorded after the mortgage", notice_of_commencement, False))
     out: List[Dict[str, Any]] = []

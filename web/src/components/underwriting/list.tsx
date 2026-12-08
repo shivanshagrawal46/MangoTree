@@ -52,7 +52,10 @@ export function UnderwritingList() {
       <div className="flex flex-wrap items-end justify-between gap-3 mb-3">
         <div><h1 className="text-[19px] font-bold tracking-tight">Underwriting</h1>
           <p className="text-muted mt-0.5">From a new address to a recorded deed of trust, on RKB&apos;s rules. One file per deal.</p></div>
-        <Button variant="primary" onClick={() => setOpen(true)}>New file</Button>
+        <span className="flex items-center gap-2">
+          <Link href="/underwriting/people" className="h-8 px-3 inline-flex items-center rounded-lg border border-line bg-elev text-[13px] font-semibold hover:bg-sunken">Contractors and title companies</Link>
+          <Button variant="primary" onClick={() => setOpen(true)}>New file</Button>
+        </span>
       </div>
       <Panel className="overflow-x-auto">
         <table className="w-full border-collapse min-w-[820px]">

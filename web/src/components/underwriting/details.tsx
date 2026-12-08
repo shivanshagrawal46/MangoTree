@@ -18,7 +18,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
 import { Button } from "@/components/ui";
 import { cn } from "@/lib/utils";
-import { num, usd, uw, type Assessment, type Facts, type Lien, type UwConfig, type UwFile } from "@/lib/uw";
+import { num, usd, uw, type Assessment, type Entry, type Facts, type Lien, type UwConfig, type UwFile } from "@/lib/uw";
 import { KV, PageHead, Panel, SectionHead, Status, Tag, input, linkBtn } from "./bits";
 import { celebrated } from "./celebrate";
 import type { PageProps } from "./workspace";
@@ -58,6 +58,8 @@ function first(cfg: UwConfig | undefined, f: Facts): Section[] {
     { key: "cost", title: "The builder's cost", fields: [
       { key: "builder_cost", label: "Builder's cost of the work", kind: "money", required: true },
       { key: "contract_price", label: "Price to the owner (the note)", kind: "money", hint: "if known: ROI Blocks' commission is worked out from it" },
+      /* Michele Dr (Wes, 2 Dec 2026): the owner asks RKB to pay the insurance at signing. Counted like missed mortgage payments RKB pays. */
+      { key: "premium_at_closing", label: "Insurance premium RKB pays at closing for the owner", kind: "money", hint: "0 if none; repaid by the owner at the sale with 18%" },
     ] },
     { key: "mortgage", title: "Mortgage on the house", fields: [
       { key: "has_mortgage", label: "Is there a mortgage on the house?", kind: "yesno", required: true },
@@ -70,8 +72,12 @@ const LICENCE_HOLDERS = [{ key: "roi", label: "ROI Blocks' own licence" }, { key
 const INTEREST_PLANS = [{ key: "free_6", label: "Interest-free for 6 months, then interest (the usual terms)" }, { key: "free_3", label: "Interest-free for 3 months, then interest" },
   { key: "free_12", label: "Interest-free for 12 months" }, { key: "day_one", label: "Interest from day one" }];
 
+/* RKB's list, as choices: a contractor shows its licence (or that none is on the list), a title company its contact. */
+const choices = (dir: Entry[] | undefined, kind: Entry["kind"]) => (dir || []).filter((e) => e.kind === kind).map((e) => ({ key: e.entry_id,
+  label: kind === "contractor" ? `${e.label}${e.licence_number ? ` · ${e.licence_state || ""} licence ${e.licence_number}` : " · no licence on RKB's list"}` : `${e.label}${e.preferred ? " · preferred" : ""}` }));
+
 /* Page 3: everything page 1 left out. */
-function rest(cfg: UwConfig | undefined, f: Facts): Section[] {
+function rest(cfg: UwConfig | undefined, f: Facts, dir?: Entry[]): Section[] {
   const person = f.owner_kind === "individual" || !f.owner_kind;
   const sub = f.licence_holder === "sub";
   return [
@@ -90,12 +96,15 @@ function rest(cfg: UwConfig | undefined, f: Facts): Section[] {
     { key: "work", title: "The work", fields: [
       { key: "scope", label: "Scope", kind: "select", required: true, options: cfg?.scopes },
       { key: "contingency", label: "Contingency", kind: "money", required: true, hint: "0 if none" },
-      { key: "measured", label: "Has the area been measured, with a sketch?", kind: "yesno", required: true },
+      { key: "measured", label: "Has the area been measured (a CubiCasa scan, or a signed sketch)?", kind: "yesno", required: true },
       /* ROI Blocks uses its own licence where it holds one; where it holds none the work is done under a subcontractor's (2026-11-23). */
       { key: "licence_holder", label: "Whose licence is the work done under?", kind: "select", options: LICENCE_HOLDERS },
+      /* Picked from RKB's list (call of 8 Dec 2026): the name, the licence, the W-9 and workers' compensation come from it. */
+      { key: "contractor_id", label: sub ? "Subcontractor, from RKB's list" : "Contractor, from RKB's list", kind: "select", options: choices(dir, "contractor"), hint: "the name and the licence below fill in" },
       { key: "contractor_name", label: sub ? "Subcontractor's exact legal name, as on the licence" : "Contractor's exact legal name", kind: "text" },
       { key: "contractor_licence", label: sub ? "Subcontractor's licence number" : "Contractor's licence number", kind: "text" },
       { key: "completion_date", label: "Work complete by", kind: "date" },
+      { key: "work_duration", label: "How long the work takes", kind: "text", hint: "e.g. 2 weeks, 45 days" },
     ] },
     { key: "loan", title: "The loan", fields: [
       { key: "contract_price", label: "Price to the owner (the note)", kind: "money", required: true },
@@ -112,6 +121,7 @@ function rest(cfg: UwConfig | undefined, f: Facts): Section[] {
       { key: "term_months", label: "Term", kind: "number", unit: "months" },
     ] },
     { key: "closing", title: "The closing", fields: [
+      { key: "title_id", label: "Title company, from RKB's list", kind: "select", options: choices(dir, "title") },
       { key: "title_company", label: "Title company", kind: "text" },
       { key: "closing_date", label: "Closing date", kind: "date" },
       { key: "tax_id", label: "Tax ID of the property", kind: "text" },
@@ -163,8 +173,9 @@ function Commission({ c }: { c: Assessment["money"]["commission"] }) {
 
 function FactsPage({ page, f, go, run }: PageProps & { page: 1 | 3 }) {
   const cfg = useQuery({ queryKey: ["uw", "config"], queryFn: uw.config, staleTime: Infinity }).data;
+  const dir = useQuery({ queryKey: ["uw", "directory"], queryFn: () => uw.directory(), staleTime: 60_000, enabled: page === 3 }).data?.items;
   const facts = f.facts;
-  const secs = (page === 1 ? first(cfg, facts) : rest(cfg, facts)).map((s) => ({ ...s, fields: s.fields.filter((x) => !x.show || x.show(facts)) }));
+  const secs = (page === 1 ? first(cfg, facts) : rest(cfg, facts, dir)).map((s) => ({ ...s, fields: s.fields.filter((x) => !x.show || x.show(facts)) }));
   const lacking = (s: Section) => s.fields.some((x) => x.required && blank(facts[x.key])) || (s.key === "mortgage" && facts.has_mortgage === true && !(facts.liens || []).length);
   const [open, setOpen] = React.useState<Record<string, boolean>>({});
   const [draft, setDraft] = React.useState<Record<string, Record<string, string | boolean>>>({});
@@ -278,10 +289,12 @@ function FactsPage({ page, f, go, run }: PageProps & { page: 1 | 3 }) {
                     {on ? (
                       <div className="flex flex-col gap-2">
                         {lienRows.map((l, i) => (
-                          <div key={i} className="grid grid-cols-2 md:grid-cols-[1.4fr_1fr_1fr_1.1fr_1.2fr_auto] gap-1.5 items-center">
+                          <div key={i} className="grid grid-cols-2 md:grid-cols-[1.4fr_1fr_1fr_1fr_1.1fr_1.2fr_auto] gap-1.5 items-center">
                             <input className={input} placeholder="Lender" value={l.holder} onChange={(ev) => setLien(i, { holder: ev.target.value })} />
                             <input className={input} placeholder="Balance" inputMode="decimal" value={String(l.balance ?? "")} onChange={(ev) => setLien(i, { balance: ev.target.value })} />
                             <input className={input} placeholder="Monthly payment" inputMode="decimal" value={String(l.monthly_payment ?? "")} onChange={(ev) => setLien(i, { monthly_payment: ev.target.value })} />
+                            {/* What is past due, brought up to date at closing with RKB's money (Michele Dr: four payments missed). */}
+                            <input className={input} placeholder="Missed payments" title="Past due today, brought up to date at closing with RKB's money" inputMode="decimal" value={String(l.arrears ?? "")} onChange={(ev) => setLien(i, { arrears: ev.target.value })} />
                             <select className={input} value={l.status} onChange={(ev) => setLien(i, { status: ev.target.value })}>{(cfg?.lien_status || []).map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}</select>
                             <select className={input} value={l.payoff_at_closing ? "paid" : "stays"} onChange={(ev) => setLien(i, { payoff_at_closing: ev.target.value === "paid" })}><option value="stays">Stays on the house</option><option value="paid">Paid off at closing</option></select>
                             <button type="button" aria-label="Remove this mortgage" className="h-8 w-8 grid place-items-center text-muted hover:text-fg" onClick={() => setLiens(lienRows.filter((_, n) => n !== i))}><X size={14} /></button>
@@ -294,7 +307,7 @@ function FactsPage({ page, f, go, run }: PageProps & { page: 1 | 3 }) {
                       <table className="w-full text-[13px]"><tbody>
                         {(facts.liens || []).map((l, i) => (
                           <tr key={i} className="border-b border-line last:border-b-0"><td className="py-1.5 font-medium">{l.holder}</td><td className="py-1.5 tnum">{usd(l.balance, true)}</td>
-                            <td className="py-1.5 text-muted">{cfg?.lien_status.find((o) => o.key === l.status)?.label}</td><td className="py-1.5 text-muted text-right">{l.payoff_at_closing ? "Paid off at closing" : "Stays on the house"}</td></tr>
+                            <td className="py-1.5 text-muted">{cfg?.lien_status.find((o) => o.key === l.status)?.label}{Number(l.arrears) > 0 ? ` · ${usd(l.arrears, true)} missed` : ""}{Number(l.monthly_payment) > 0 ? ` · ${usd(l.monthly_payment, true)} a month` : ""}</td><td className="py-1.5 text-muted text-right">{l.payoff_at_closing ? "Paid off at closing" : "Stays on the house"}</td></tr>
                         ))}
                       </tbody></table>
                     )}

@@ -139,10 +139,39 @@ def reason_for(reading: Dict[str, Any]) -> str:
     return "; ".join(parts) + ("; and %d more" % more if more > 0 else "")
 
 
+def _extract_email(payload: bytes) -> Dict[str, Any]:
+    """An email saved as .eml (call of 8 Dec 2026: the contractor's proposal as the contractor emailed it is the scope; Rakesh Sir:
+    "there is a way to download the email as .eml"). The header (who sent it, to whom, when) is part of what is read, then the
+    body, then each attachment through the usual extractor."""
+    import re as _re
+    from email import policy
+    from email.parser import BytesParser
+    msg = BytesParser(policy=policy.default).parsebytes(payload)
+    head = "\n".join("%s: %s" % (h, msg.get(h)) for h in ("From", "To", "Cc", "Date", "Subject") if msg.get(h))
+    body = msg.get_body(preferencelist=("plain", "html"))
+    text = body.get_content() if body else ""
+    if body is not None and body.get_content_type() == "text/html":
+        text = _re.sub(r"<[^>]+>", " ", _re.sub(r"(?is)<(script|style).*?</\1>", " ", text))
+    parts, images = ["EMAIL HEADER\n" + head, "EMAIL BODY\n" + _re.sub(r"[ \t]+", " ", text).strip()], []
+    for att in msg.iter_attachments():
+        name = att.get_filename() or "attachment"
+        if Path(name).suffix.lower() == ".eml":
+            continue
+        try:
+            got = extract(att.get_content() if isinstance(att.get_content(), bytes) else att.get_payload(decode=True), name)
+        except Exception:
+            continue
+        parts.append("ATTACHMENT: %s\n%s" % (name, got.get("text") or ""))
+        images.extend(got.get("images") or [])
+    return {"text": "\n\n".join(parts), "images": images}
+
+
 def extract(payload: bytes, filename: str) -> Dict[str, Any]:
     """Text and page images of an upload, through the same extractor the ARV documents use."""
     from mangotree.arv import config as arv_cfg, documents as arv_docs
     suffix = Path(filename or "").suffix.lower()
+    if suffix == ".eml":
+        return _extract_email(payload)
     work = arv_cfg.CACHE_DIR / "uw"
     work.mkdir(parents=True, exist_ok=True)
     tmp = work / (arv_docs.sha256(payload) + suffix)

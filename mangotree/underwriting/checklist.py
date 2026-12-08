@@ -44,23 +44,28 @@ DONE = (OK,)
 
 #: The short name a line carries in a list. The full sentence (``label``) says exactly what is asked and is shown when the line is opened.
 NAMES = {
-    "owner_contact": "Owner's contact details", "occupancy": "Occupancy statement and proof of address", "owners_all": "All owners and marital status",
+    "owner_contact": "Owner's notice address and contact", "occupancy": "Vacant and not owner-occupied (signed at closing)", "owners_all": "All owners and marital status",
     "estate_authority": "Estate papers", "trust_authority": "Trust papers", "llc_authority": "Company papers", "guarantor": "Personal guarantor",
-    "mortgage_statement": "Mortgage statement", "payoff_permission": "Permission to ask the mortgage lender", "listing": "Listing agent",
-    "contract": "Customer agreement", "purchase_contract": "Purchase contract", "budget": "Proposal and builder's cost", "measurement": "Signed measurement", "photos": "Photos", "comps": "Comparable sales",
-    "schedule": "Completion date and draw schedule", "related": "Related-party statement", "no_work": "No work started",
-    "licence": "Contractor's licence", "liability": "Liability insurance", "workers_comp": "Workers' compensation", "scope": "Signed scope of work", "w9": "Form W-9",
-    "no_lien": "No-lien covenant", "commitment": "Title commitment", "searches": "Judgment and bankruptcy search", "taxes": "Tax and water certificate",
+    "mortgage_statement": "Mortgage statement", "payoff_permission": "Authorization to request payoff (signed at closing)", "listing": "Listing agent",
+    "mortgage_going": "Owner keeps paying the mortgage", "mortgage_monthly": "Monthly proof the mortgage was paid", "insurance_quote": "Answers for the insurance quote",
+    "contract": "Customer agreement", "purchase_contract": "Purchase contract", "budget": "Proposal and builder's cost", "measurement": "Measurement (CubiCasa scan)", "photos": "Photos", "comps": "Comparable sales",
+    "schedule": "Completion date and construction schedule", "related": "Related-party statement", "no_work": "No work started",
+    "licence": "Contractor's licence", "liability": "Contractor's liability insurance", "workers_comp": "Workers' compensation", "scope": "Contractor's proposal and accepted PO", "w9": "Form W-9",
+    "no_lien": "Contractor lien covenant", "final_lien_release": "Final lien release", "commitment": "Title commitment (with judgment and bankruptcy searches)", "taxes": "Tax and water certificate",
     "payoff_letters": "Payoff letters", "foreclosure_status": "Old lender's foreclosure status", "settlement": "Settlement statement",
     "cpl": "Closing protection letter and wire details", "endorsements": "Construction-loan endorsement", "recording": "Deed of trust recorded",
     "notice_of_commencement": "Notice of commencement", "request_for_notice": "Request for notice of sale", "original_note": "Original note to the custodian",
-    "recorded_copy": "Recorded deed of trust and loan policy", "insurance": "Property insurance", "identity": "Identity papers with the attorney",
+    "recorded_copy": "Recorded deed of trust and loan policy", "insurance": "Insurance binder or EOI naming RKB", "identity": "Patriot Act form to RKB's custodian",
     "arv": "ARV file", "trustee": "Virginia trustee", "budget_look": "Manju Sir's answer on the budget", "exception": "Rakesh Sir's decision",
 }
 
 #: Asked for because they help; they never hold the file. Workers' compensation was here until
 #: 25 Nov 2026: RKB's letter of 24 Nov on 21st St asks for it (or the written exemption) before closing.
-OPTIONAL = ("photos", "comps", "related", "listing", "endorsements", "w9")
+#: The monthly proof of the mortgage payment runs after closing for as long as the loan does, so it is
+#: chased on the closing page and never holds anything.
+OPTIONAL = ("photos", "comps", "related", "listing", "endorsements", "w9", "insurance_quote", "mortgage_monthly",
+            # comes at the sale, months after closing: chased on the closing page, never holding it
+            "final_lien_release")
 
 #: A line RKB may allow to come in after closing, on its password, as an exception for one loan
 #: (on 21st St, the signed measurement). Never a line the foreclosure file needs, and never one that
@@ -92,8 +97,11 @@ def _item(key: str, party: str, label: str, why: str, *, when: str = FILE, file:
             "checks": checks or [], "fields": fields or [], "confirm": confirm, "verify": verify, "status": OPEN}
 
 
-def _f(key: str, label: str, kind: str = "text") -> Dict[str, str]:
-    return {"key": key, "label": label, "type": kind}
+def _f(key: str, label: str, kind: str = "text", optional: bool = False) -> Dict[str, Any]:
+    f: Dict[str, Any] = {"key": key, "label": label, "type": kind}
+    if optional:
+        f["optional"] = True        # shown and kept, but a blank one does not keep the line open
+    return f
 
 
 def build(facts: Dict[str, Any], assessment: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
@@ -112,12 +120,19 @@ def build(facts: Dict[str, Any], assessment: Optional[Dict[str, Any]] = None) ->
     add = out.append
 
     # ------------------------------------------------------------- the owner
-    add(_item("owner_contact", OWNER, "Where the owner can be reached", "Every notice in a default goes to this address, not to the empty house.", file=False, foreclosure=True,
-              fields=[_f("mailing_address", "Current mailing address (not the property)"), _f("phone", "Phone"), _f("email", "Email")]))
-    add(_item("occupancy", OWNER, "Nobody lives in the house: signed occupancy statement and proof of the owner's own address",
-              "Our loan cannot be made on a home someone lives in. A signature alone is not proof.", hard=True,
-              checks=["A document dated within 60 days shows the owner living at an address other than %s (a licence, a utility bill, a lease)" % address,
-                      "The occupancy statement gives the date the owner moved out and says no one has a right to live in the house"]))
+    # The notice address: the owner signs it at closing (in the occupancy certification and on the Patriot Act form).
+    # No utility bill or other proof: Brian Gallagher, 7 Dec 2026, "The address notice is sufficient".
+    add(_item("owner_contact", OWNER, "The owner's notice address (not the property), phone and email",
+              "Every notice in a default goes to this address, not to the empty house. The owner signs it at closing; no utility bill or other proof is asked "
+              "(Brian Gallagher, 7 Dec 2026: the address notice is sufficient).", file=False, foreclosure=True,
+              fields=[_f("mailing_address", "Notice address (not the property)"), _f("phone", "Phone"), _f("email", "Email")]))
+    # Vacant and not owner-occupied: what makes this a business loan (Wes on the call of 8 Dec 2026: "that's important
+    # because of the commercial aspect of the note"). It is signed at the closing table, in two papers of RKB's set.
+    add(_item("occupancy", OWNER, "Signed at closing: the house is vacant and is not owner-occupied",
+              "Our loan cannot be made on a home someone lives in. The owner signs this at closing in the business-purpose and non-owner-occupancy affidavit and the "
+              "occupancy certification. Brian Gallagher, 7 Dec 2026: these certificates are enough; no separate vacancy statement and no proof of address.",
+              when=CLOSING, file=False, hard=True,
+              confirm="Confirmed when the owner has signed the business-purpose and non-owner-occupancy affidavit and the occupancy certification at the table."))
     if owner == S.INDIVIDUAL:
         add(_item("owners_all", OWNER, "Every owner on the deed, and marital status", "Everyone on title signs the %s, or it does not bind their share." % instrument, file=False, hard=True, foreclosure=True,
                   fields=[_f("owners", "Full legal name of every owner on the deed"), _f("marital_status", "Marital status of each"), _f("spouse", "Spouse's full name, if married")]))
@@ -147,11 +162,40 @@ def build(facts: Dict[str, Any], assessment: Optional[Dict[str, Any]] = None) ->
         add(_item("mortgage_statement", OWNER, "Latest statement for every mortgage on the house", "The balance and whether it is paid up to date decide the kind of deal.", hard=True,
                   checks=["Statement dated within 30 days", "Unpaid principal balance", "Next payment due date and any amount past due", "Lender's name and loan number"]))
     if staying:
-        add(_item("payoff_permission", OWNER, "Signed permission for RKB to ask the mortgage lender for the balance at any time",
-                  "RKB sits behind this mortgage. If the owner stops paying it, RKB must know at once and be able to pay it.", foreclosure=True,
-                  checks=["Signed by every borrower on the mortgage", "Names the lender and loan number", "Has no end date before the loan is repaid"]))
-    add(_item("listing", OWNER, "Listing agent named, and the owner's agreement to list when the work is done", "The loan is repaid from the sale.",
-              checks=["Listing agreement, or a signed letter naming the agent", "The owner agrees to list within 10 business days of completion and to keep it listed"]))
+        # A document of RKB's set, signed at the table (call of 8 Dec 2026). Rakesh Sir: "the homeowner authorizes us to request
+        # the payoff from any mortgage lender ... we can send that blanket statement to anybody"; Wes: title companies use a
+        # template for this all the time, and RKB asks KVS (Rikki) for it to mirror. On Tower Road RKB kept chasing the owner for it.
+        add(_item("payoff_permission", OWNER, "Signed at closing: the owner's authorization for RKB to request the payoff and the loan's status from any mortgage lender",
+                  "RKB sits behind this mortgage. If the owner stops paying it, RKB must know at once and be able to pay it, without chasing the owner (Tower Road).",
+                  when=CLOSING, file=False, foreclosure=True,
+                  confirm="Confirmed when the owner has signed the Authorization to request payoff and loan information (in RKB's set) at the table."))
+        late = [l for l in staying if l["status"] != E.LIEN_CURRENT or l["arrears"] > 0]
+        names = " and ".join(l["holder"] for l in staying)
+        pay = sum(l["monthly_payment"] for l in staying)
+        # Wes on the call of 8 Dec 2026 (Michele Dr, 4 payments missed): "ask them, number one, are you able to make the payments
+        # moving forward? And number two, get them to verify, document after each month that they've made the payment."
+        add(_item("mortgage_going", OWNER, "The owner's word that %s will be paid every month from closing until the sale%s" % (names, (" (${:,.2f} a month)".format(pay)) if pay else ""),
+                  ("The mortgage stays ahead of RKB. %sIf the owner stops paying, RKB either pays it to protect its lien or watches it grow ahead of RKB."
+                   % ("It is behind today, and RKB brings it up to date at closing. " if late else "")),
+                  file=False, fields=[_f("can_pay", "Can the owner make the payment every month? (yes or no, in the owner's words)"),
+                                      _f("from_what", "From what money (pay, rent, other)"), _f("asked_on", "Asked on", "date")]))
+        add(_item("mortgage_monthly", OWNER, "Every month after closing: proof that %s was paid that month" % names,
+                  "RKB learns of a missed payment the month it happens, not when the lender's notice of default arrives.", when=AFTER,
+                  checks=["A statement, payment confirmation or bank record from or to %s" % names, "Shows the month's payment made, with the date"]))
+    # The listing: a disclosure signed at closing (call of 8 Dec 2026). Wes: "I understand that after this property is renovated it is
+    # to go on the market and be listed by X listing agent ... or any other listing agent who may be hired". Rakesh Sir: "and you have
+    # our permission to contact the listing agent to get access to the property". It is in the acknowledgment of RKB's set.
+    add(_item("listing", OWNER, "The listing agent expected to sell the house (the owner signs at closing that it will be listed by this agent or any other agent hired)",
+              "The loan is repaid from the sale. The owner also allows RKB to contact the listing agent and get into the house.", file=False,
+              fields=[_f("agent", "Listing agent"), _f("brokerage", "Brokerage", optional=True)]))
+    # What Goosehead (Eric Smalls) asks before it can quote (his email of 7 Dec 2026). The owner's date of birth goes from the
+    # owner to Eric directly and is never typed here.
+    add(_item("insurance_quote", OWNER, "What the insurance agent needs to quote the house (Eric Smalls, Goosehead, 7 Dec 2026)",
+              "A new policy is needed on almost every house (Wes, 8 Dec 2026). The owner's date of birth goes from the owner straight to the agent, never here.",
+              file=False, fields=[_f("name", "Owner's name"), _f("llc_name", "LLC name, if any", optional=True), _f("mailing_address", "Mailing address"),
+                                  _f("phone", "Phone"), _f("email", "Email"), _f("property_address", "Property address"), _f("value", "Property value or purchase price"),
+                                  _f("rehab_budget", "Rehab budget"), _f("scope_of_work", "Scope of work"), _f("how_long", "How long the work will take"),
+                                  _f("contractor", "Contractor's name"), _f("roof_age", "Age of the roof, if known", optional=True), _f("acv_or_rcv", "ACV or RCV")]))
 
     # ------------------------------------------------------------- Wes · ROI Blocks
     # ROI Blocks' agreement still gives ROI Blocks a lien (7.3), bars other financing (7.2) and sends disputes
@@ -182,18 +226,35 @@ def build(facts: Dict[str, Any], assessment: Optional[Dict[str, Any]] = None) ->
                   checks=["Signed by the seller and by the buyer named on this file", "The property address is exactly %s" % address,
                           ("The price is ${:,.2f}, the purchase price on this file".format(price)) if price else "The purchase price is stated",
                           "The deposit and the settlement date are stated", "Any as-is terms and contingencies are stated"]))
+    # $0 lines (call of 8 Dec 2026). Rakesh Sir: a $0 line can say "this work is done, inside the line above"; in time the
+    # proposal should be categories and subcategories. Wes: until then, a $0 line carries a note saying which line it is
+    # included in, so that a figure that was simply forgotten still shows up.
     add(_item("budget", ROI, "Proposal, and the builder's cost line by line", "Draws are measured against the builder's cost, never against the price to the owner.",
-              checks=["Every line of the proposal has a cost; no line shows $0 for work the proposal says is included", "Contingency is on its own line with no markup",
+              checks=["Every line has a cost, or, where it shows $0, a note saying which priced line it is included in (for example \"included in the paint\"). "
+                      "A $0 line with no such note may be a figure that was missed",
+                      "Contingency is on its own line with no markup",
                       "Permit fees are a line, or the sheet says who pays them", "The total equals the builder's cost entered in the quick check"]))
-    add(_item("measurement", ROI, "Signed measurement with a sketch: square feet above grade and below grade, beds and baths",
+    # The measurement (call of 8 Dec 2026). Wes: CubiCasa asks you to confirm the address and geolocates where you measure, so a
+    # signature adds nothing; "if it's not CubiCasa, then we need somebody to sketch one out and sign it". Agreed.
+    add(_item("measurement", ROI, "Measurement: a CubiCasa scan of this house (no signature needed), or a sketch signed by whoever measured. Square feet above and below grade, beds and baths",
               "The value, the insurance and the budget all rest on the area.", hard=True,
-              checks=["Signed and dated by whoever measured", "Above-grade and below-grade areas given separately", "Bedrooms and bathrooms after the work"]))
-    add(_item("photos", ROI, "Photos today: every room, basement, roof, mechanicals, outside", "The starting condition, before a dollar is spent.",
+              checks=["A CubiCasa floor plan or report for %s; or, if it is not CubiCasa, a sketch signed and dated by whoever measured" % address,
+                      "Above-grade and below-grade areas given separately", "Bedrooms and bathrooms after the work"]))
+    add(_item("photos", ROI, "Photos today: every room, basement, roof, mechanicals, outside", "The starting condition, before a dollar is spent. Inspection photos taken "
+              "in Buildertrend are brought onto the file by RKB, so they need not be uploaded here.",
               checks=["Dated", "Kitchen, every bathroom, basement, roof, furnace or boiler, electrical panel, water heater, each side of the outside"]))
-    add(_item("comps", ROI, "Closed comparable sales", "Our ARV stands on sold prices, not asking prices.",
-              checks=["At least three closed sales", "Within about a mile and six months", "Renovated, of similar size"]))
-    add(_item("schedule", ROI, "Completion date, draw schedule, and who pulls the permits", "A stalled job earns interest against a house worth less than when it started.", file=False,
-              fields=[_f("completion_date", "Work complete by", "date"), _f("permits_by", "Permits pulled by"), _f("draws", "Number of draws")]))
+    if not facts.get("arv_analysis_id"):
+        # Wes, 7 Dec 2026: "Using RKB analysis. No CMA required. Only required if refuting RKB valuation." With RKB's own ARV
+        # file on the deal, comparable sales are not asked again.
+        add(_item("comps", ROI, "Closed comparable sales", "Our ARV stands on sold prices, not asking prices.",
+                  checks=["At least three closed sales", "Within about a mile and six months", "Renovated, of similar size"]))
+    # The draw schedule (call of 8 Dec 2026). Wes: build a construction schedule in Buildertrend (demo first, then HVAC ...), send it,
+    # and RKB maps the proposal onto it to make its own draw schedule and cash flow, "as opposed to asking the contractor".
+    add(_item("schedule", ROI, "Completion date, who pulls the permits, and the construction schedule (the order of the work, from Buildertrend)",
+              "A stalled job earns interest against a house worth less than when it started. RKB makes the draw schedule and its cash-flow view from the "
+              "construction schedule and the proposal.", file=False,
+              fields=[_f("completion_date", "Work complete by", "date"), _f("permits_by", "Permits pulled by"),
+                      _f("construction_schedule", "Order of the work, phase by phase, with weeks (Buildertrend's schedule)", optional=True)]))
     add(_item("related", ROI, "Related-party statement", "Who owns the contractor, and who is paid what from this deal.", file=False,
               fields=[_f("statement", "Any tie between ROI Blocks, the contractor, the agent and the owner; or 'none'")]))
     add(_item("no_work", ROI, "No work has started and no materials are on site", "Work before the %s is recorded can put a contractor's lien ahead of RKB. %s" % (instrument.lower(), st.get("mechanics_lien", "")),
@@ -212,29 +273,45 @@ def build(facts: Dict[str, Any], assessment: Optional[Dict[str, Any]] = None) ->
     else:
         lic_label, lic_why, lic_name = "Exact legal name and licence number: " + register, unlicensed, "Exact legal name"
         lic_check = ("The licence is in the name of the contractor%s (as the licensee or its trade name)" % named) if contractor else "The name on the licence is the name on the contract"
-    add(_item("licence", CONTRACTOR, lic_label, lic_why, hard=True,
+    # The contractor's licence, insurance and W-9 are RKB's back office (call of 8 Dec 2026, Wes: "this should be something hidden
+    # from us ... you guys should have all this stuff already"). They come from RKB's contractor list when the file names one.
+    lic_why += " RKB keeps this on its contractor list and fills it from there."
+    add(_item("licence", RKB, lic_label, lic_why, hard=True,
               # The expiry date and the address are printed in the papers: a licence that runs out before the work
               # is done stops the draws until it is renewed (Construction Draw Agreement 2.4).
               fields=[_f("legal_name", lic_name), _f("licence_number", "Licence number"), _f("expires_on", "Licence expires on", "date"), _f("address", "Address on the licence"),
                       _f("checked_on_register", "Looked up on the state register on", "date"), _f("checked_by", "Looked up by")],
               checks=["Licence is active and not expired", lic_check]))
-    add(_item("liability", CONTRACTOR, "General liability certificate naming RKB", "An injury or damage on site must not land on the lender.",
+    # The liability certificate names RKB and this house, so the contractor sends one for each job: it stays the contractor's line.
+    add(_item("liability", CONTRACTOR, "Contractor's general liability certificate naming RKB, for this house", "An injury or damage on site must not land on the lender.",
               checks=["$1,000,000 each occurrence and $2,000,000 aggregate, or more",
                       "%s, ISAOA/ATIMA, is named as additional insured (being the certificate holder is not enough)" % LENDER_NAME,
                       "The certificate refers to the property, %s" % address, "In force through the completion date"]))
-    add(_item("workers_comp", CONTRACTOR, "Workers' compensation, or the state's written exemption", "Required by law where the contractor has employees.",
+    add(_item("workers_comp", RKB, "Contractor's workers' compensation, or the state's written exemption", "Required by law where the contractor has employees.",
               checks=["Certificate in force, or the exemption document"]))
-    # The scope carries the contractor's cost, which the owner is not shown: the contractor alone signs it
-    # (24 Nov 2026). A contractor licensed as a person signs in that name, not in a company's.
+    # The scope (call of 8 Dec 2026). The contractor sends its proposal on its own letterhead by email; ROI Blocks amends it and
+    # sends it back as a purchase order in Buildertrend; the contractor accepts the purchase order there. Rakesh Sir: no signature
+    # is needed "as long as it comes from them as an email to us" and the email chain is kept (an .eml download is fine); RKB then
+    # writes to the contractor that its funding rests on that proposal, accepted by it. It carries the contractor's prices, so it
+    # goes with Schedule 2 and is never attached to a paper the owner signs.
     person = _TRADING.split(contractor, maxsplit=1)[0].strip() if len(_TRADING.split(contractor, maxsplit=1)) == 2 else ""
-    add(_item("scope", CONTRACTOR, "Scope of work signed by the contractor",
-              "The contractor agrees the money finishes the job. It carries the contractor's prices, so it goes with Schedule 2 and is never attached to a paper the owner signs.", hard=True,
-              checks=[("Signed by %s personally, in the name on the licence, and not in a company's name" % person) if person else "Signed by the contractor, in the name on the licence",
+    add(_item("scope", ROI, "The contractor's own proposal, as the contractor emailed it, and the purchase order the contractor accepted in Buildertrend",
+              "It fixes the scope and the builder's cost the loan is sized on, so neither can be disputed later. No signature is needed: the contractor's own email "
+              "and its acceptance of the purchase order in Buildertrend are the agreement.", hard=True,
+              checks=["The contractor's proposal for %s, sent from the contractor's own email (an .eml file, or a PDF of the email with its header showing)%s"
+                      % (address, (" by %s" % (person or contractor)) if (person or contractor) else ""),
+                      "The purchase order for this house, accepted by the contractor in Buildertrend, at the builder's cost on this file",
                       "Areas, bedrooms and bathrooms agree with the measurement"]))
-    add(_item("w9", CONTRACTOR, "Form W-9", "RKB pays the contractor directly.", checks=["Name matches the licence", "Tax number present"]))
+    add(_item("w9", RKB, "Contractor's Form W-9", "RKB pays the contractor directly.", checks=["Name matches the licence", "Tax number present"]))
     add(_item("no_lien", CONTRACTOR, "No-lien and subordination covenant signed by ROI Blocks and the contractor",
               "Whatever they are owed stands behind RKB's lien. Signed before the %s is released for recording." % instrument.lower(), when=CLOSING, hard=True, foreclosure=True,
               checks=["Signed by ROI Blocks and by the contractor, notarized", "Says any lien or claim of theirs is behind RKB's %s, including later draws" % instrument.lower()]))
+    # Lien releases (call of 8 Dec 2026). Wes: a partial lien release goes with every payment (a standard paper, sent, not signed),
+    # and a full one, signed, when the last money is paid. Wes is sending Buildertrend's lien release to copy.
+    add(_item("final_lien_release", CONTRACTOR, "Final lien release signed by the contractor, before the last 10% held back is paid",
+              "Once it is signed, nobody who worked on the house can lien it for this job. A partial lien release goes with each payment before that.",
+              when=AFTER,
+              checks=["Signed by the contractor, for %s" % address, "Releases every lien right for all work and materials on this job, for the total paid"]))
 
     # ------------------------------------------------------------- the title company
     position = "second" if staying else "first"
@@ -253,9 +330,13 @@ def build(facts: Dict[str, Any], assessment: Optional[Dict[str, Any]] = None) ->
         title_checks.append("The signer for the owner%s, and the signer's title, read the same as in the loan documents" % ((" (%s)" % signer) if signer else ""))
     if state == "MD":
         title_checks.append("Ground rent: none, or redeemed and insured as fee simple")
-    add(_item("commitment", TITLE, "Title commitment", "It says who owns the house, what is against it, and that our lien can be insured where we expect.", hard=True, foreclosure=True, checks=title_checks))
-    add(_item("searches", TITLE, "Judgment, tax-lien and bankruptcy search on every signer", "A bankruptcy or a judgment against the signer can sit ahead of us or stop the loan.", hard=True,
-              checks=["Run on every person signing and on the company, if any", "Clear, or every item paid at closing", "No open bankruptcy"]))
+    # Judgment and bankruptcy searches are the title company's own work and come with its commitment (call of 8 Dec 2026:
+    # "the title company automatically does it ... this should all come in the title company"), so they are no longer a line of their own.
+    title_checks.append("Judgment, tax-lien and bankruptcy searches on every signer%s are shown, and are clear or every item is to be paid at closing"
+                        % (" and on the company" if owner == S.LLC else ""))
+    add(_item("commitment", TITLE, "Title commitment, with the judgment, tax-lien and bankruptcy searches on every signer",
+              "It says who owns the house, what is against it, and that our lien can be insured where we expect. A bankruptcy or a judgment against a signer can sit ahead of us or stop the loan.",
+              hard=True, foreclosure=True, checks=title_checks))
     add(_item("taxes", TITLE, "Property tax, water and city-lien certificate", "Taxes and city charges come ahead of every lender.", hard=True,
               checks=["No tax sale and no tax-sale certificate outstanding", "Taxes, water and city charges paid, or paid on the settlement statement"]))
     if paid_off:
@@ -290,17 +371,27 @@ def build(facts: Dict[str, Any], assessment: Optional[Dict[str, Any]] = None) ->
               checks=["Recording stamp with book and page or instrument number", "Loan policy names %s, in %s position, for at least the note amount" % (LENDER_NAME, position)]))
 
     # ------------------------------------------------------------- insurance
-    add(_item("insurance", INSURANCE, "Insurance declarations page and the mortgagee endorsement", "If the house burns, the cheque comes to RKB.", hard=True, foreclosure=True,
-              checks=["Named insured is the owner on the deed", "Mortgagee and lender's loss payee, on the one policy, reads exactly: " + LENDER_CLAUSE,
-                      "The policy allows the house to be vacant and under renovation", "Dwelling limit is at least RKB's note amount",
-                      "The policy runs to the maturity date or later and the premium is paid", "A declarations page, not only a certificate (ACORD) or a binder"]))
+    # Before closing, not at settlement (Rakesh Sir to Wes, 8 Dec 2026): RKB funds nothing until the policy is in place. A binder
+    # or the agent's evidence of insurance (EOI) is enough (his signing list of 7 Dec 2026); a quote is not.
+    add(_item("insurance", INSURANCE, "Insurance binder or evidence of insurance (EOI) naming RKB, before closing", "If the house burns, the cheque comes to RKB. RKB funds nothing until "
+              "the policy is in place, so it cannot wait for the settlement.", hard=True, foreclosure=True,
+              checks=["A binder, an evidence of insurance (EOI) or a declarations page. A quote is not enough",
+                      "Named insured is the owner on the deed", "Mortgagee and lender's loss payee, on the one policy, reads exactly: " + LENDER_CLAUSE,
+                      "Builder's risk, or a dwelling policy that allows the house to be vacant and under renovation, with premises liability",
+                      "The dwelling or builder's risk limit is at least RKB's note amount", "In force from closing to the maturity date or later, with the premium paid or paid at closing"]))
 
-    # ------------------------------------------------------------- the attorney
+    # ------------------------------------------------------------- identity: the Patriot Act form
+    # Call of 8 Dec 2026, Rakesh Sir: "let's not send it to Brian ... let it go to the custodian. It's the whole closing package [that] go[es] to
+    # the custodian", and if it ever comes to a foreclosure Brian gets everything from the custodian. The form asks the full name, date of birth,
+    # Social Security or tax number and current physical address (Rakesh Sir on the call); title completes it at signing (Rikki, 4 Dec 2026)
+    # and its post-closer sends it encrypted (Rikki, 7 Dec 2026). Brian, 7 Dec 2026: signing it is enough for the address.
     who = "every signer" + (" and the guarantor" if owner == S.LLC else "")
-    add(_item("identity", ATTORNEY, "Social Security number, date of birth and photo ID of %s are with RKB's attorney" % who,
-              "A foreclosure cannot be filed without them (the military-service search). On Euclid they were never collected.", file=False, hard=True, foreclosure=True,
-              confirm="Given directly to the attorney's office. Do not type or upload the numbers here.",
-              fields=[_f("confirmed_by", "Confirmed by (name at the attorney's office)"), _f("confirmed_on", "On", "date"), _f("people", "For which people")]))
+    add(_item("identity", TITLE, "ID verification / Patriot Act form for %s: completed by the title company at signing and sent, with the copy of the ID and the closing package, "
+              "securely to RKB's custodian" % who,
+              "A foreclosure cannot be filed without the borrower's Social Security number and date of birth (the military-service search). On Euclid they were never "
+              "collected. They are never sent to RKB, never kept in the settlement file and never typed here.", when=CLOSING, file=False, hard=True, foreclosure=True,
+              confirm="Sent by the title company's post-closer, encrypted, to RKB's custodian with the closing package. Do not type or upload the numbers here.",
+              fields=[_f("sent_on", "Sent to the custodian on", "date"), _f("sent_by", "Sent by (at the title company)"), _f("received_by", "Received by (at the custodian)")]))
 
     # ------------------------------------------------------------- RKB
     add(_item("arv", RKB, "ARV file", "The value every test rests on.", file=False, fields=[_f("analysis_id", "ARV file")]))
@@ -344,7 +435,7 @@ def merge(old: List[Dict[str, Any]], new: List[Dict[str, Any]]) -> List[Dict[str
     for item in new:
         prev = by_key.get(item["key"])
         if prev:
-            for k in ("status", "values", "files", "reading", "reason", "history", "updated_at", "updated_by", "confirmed", "deferred"):
+            for k in ("status", "values", "files", "reading", "reason", "history", "updated_at", "updated_by", "confirmed", "deferred", "from_list", "answers"):
                 if k in prev:
                     item[k] = prev[k]
         if item.get("deferred") and item["when"] == FILE:

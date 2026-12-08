@@ -202,6 +202,12 @@ export function CheckPage({ f, go, save }: PageProps) {
       figure={String(np)} under={np === 1 ? "photo" : "photos"}
       working={pr ? <>{pr.photos_read} photos read{pr.proposal ? `, against ${pr.proposal}` : "; no proposal on record"}. {pr.red_flags.length} point{pr.red_flags.length === 1 ? "" : "s"} to look at, {pr.proposal_lines.filter((x) => x.verdict === "already_done").length} proposal line(s) for work already done, {pr.missing_from_proposal.length} thing(s) the proposal does not price. The detail is under &quot;Photos of the house&quot; below. This does not change the answer of the rules: a person decides.</>
         : "One reading of every photo together with the builder's proposal: the condition of the house, whether the budget pays for work that is needed, what is missing from it, and whether anyone lives there."} /> },
+    /* The mortgage that stays, if the owner stopped paying it (call of 8 Dec 2026, Michele Dr). Shown for a decision, never a rule. */
+    ...(a.carry ? [{ order: a.carry.passes_if ? 2 : 1, el: <Rule key="c" tone={a.carry.passes_if ? "pass" : "look"} word={a.carry.passes_if ? "Still inside" : "For Rakesh Sir"} name="If the owner stops paying the mortgage"
+      line={<>RKB carrying {usd(a.carry.monthly, true)} a month for {a.carry.months} months = <b className="font-semibold text-fg">{usd(a.carry.total)}</b> · the 65% rule would read <b className={cn("font-semibold", a.carry.passes_if ? "text-good" : "text-critical")}>{pct(a.carry.ratio_if)}</b>
+        {" "}({usd(Math.abs(a.carry.room_if))} {a.carry.passes_if ? "under" : "over"})</>}
+      figure={pct(a.carry.ratio_if)} under="if RKB pays it"
+      working={<>The mortgage that stays ahead of RKB is paid by the owner. If the owner stopped and RKB paid it to protect its lien, six months of payments would be RKB&apos;s money too. This is not one of RKB&apos;s rules: it shows the room left if that happened, for Rakesh Sir&apos;s decision. The file asks the owner&apos;s word that the payments will be made, and proof each month after closing.</>} /> }] : []),
   ].sort((x, y) => x.order - y.order);
   const st = a.state_name;
   const title = good ? "RKB can fund the deal" : exc ? "For Rakesh Sir to decide" : a.verdict === "incomplete" ? "Not enough to check yet" : a.rejected_second_mortgage ? "Rejected: second mortgage" : a.verdict === "fits" ? "The numbers pass; this state is not set up" : "RKB cannot fund this deal as entered";

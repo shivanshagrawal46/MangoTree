@@ -1,0 +1,230 @@
+"""The people RKB works with again and again: contractors, title companies, insurance agents.
+
+Asked for on the underwriting call of 8 Dec 2026 (Rakesh Sir, Wes, Shivansh):
+
+* Wes: "where it says contractor, maybe if we have a dropdown box that says Duwayne's doing it, David's doing
+  it, Andy's doing it, and then all that data gets populated based on who we select." Rakesh Sir: "Exactly,
+  including his insurance information, including a license."
+* Wes on the licence lines: "this should be something hidden from us because that's something you guys do on
+  the back end ... unless we're working with a new contractor, you guys should have all this stuff already."
+* Rakesh Sir: "we also have to give them a reminder for license 2 months before and 1 month before ... 1 month
+  mark would say that if you don't get them updated, we will have to stop payment."
+* Wes on title companies: "We have a list of title companies we work with. We drop it down ... we're defaulting
+  to Rikki at KVS as our preferred."
+
+So one record per contractor / title company / insurance agent, kept by RKB. A file picks one from a list, and
+the contractor's licence, insurance and W-9 lines are filled from the record instead of being asked of Wes on
+every deal. The reminders are to-dos for RKB's own team; nothing is emailed to the contractor by itself.
+
+Not built (Rakesh Sir's larger idea on the same call): a link a contractor, vendor, insurance broker or real
+estate broker opens to register and upload their own papers (W-9, licence, insurance) once.
+"""
+from __future__ import annotations
+
+import re
+import uuid
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
+
+CONTRACTOR, TITLE, INSURANCE = "contractor", "title", "insurance"
+KINDS = {CONTRACTOR: "Contractor", TITLE: "Title company", INSURANCE: "Insurance agent"}
+
+#: What a record holds. Dates are calendar days, YYYY-MM-DD.
+FIELDS = ("kind", "company", "person", "trade_name", "email", "phone", "address", "notes", "preferred",
+          # a contractor
+          "licence_state", "licence_number", "licence_expires", "licence_checked_on", "licence_checked_by",
+          "liability_insurer", "liability_expires", "workers_comp", "workers_comp_expires", "w9_on_file")
+
+#: The two reminders before a licence or an insurance runs out.
+REMIND_DAYS = (60, 30)
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _day(v: Any) -> Optional[date]:
+    if isinstance(v, datetime):
+        return v.date()
+    if isinstance(v, date):
+        return v
+    try:
+        return date.fromisoformat(str(v or "")[:10])
+    except ValueError:
+        return None
+
+
+def clean(raw: Dict[str, Any]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    for k in FIELDS:
+        if k not in (raw or {}):
+            continue
+        v = raw[k]
+        if k in ("preferred", "w9_on_file"):
+            out[k] = bool(v)
+        elif k == "kind":
+            out[k] = v if v in KINDS else CONTRACTOR
+        elif k.endswith(("_expires", "_checked_on")):
+            d = _day(v)
+            out[k] = d.isoformat() if d else ""
+        else:
+            out[k] = str(v or "").strip()[:500]
+    return out
+
+
+def label(rec: Dict[str, Any]) -> str:
+    """How a record reads in a list: the company, with the person in brackets."""
+    company, person = (rec.get("company") or "").strip(), (rec.get("person") or "").strip()
+    if company and person:
+        return "%s (%s)" % (company, person)
+    return company or person or "Unnamed"
+
+
+#: The people on RKB's own records on 8 Dec 2026: who they are and what the records say about their papers. Contact
+#: details (emails, phones, addresses) are kept in the database only, entered on the list page, never in the code.
+#: Listing Prophet's Maryland position is from RKB's own June 2026 research on 21st St.
+SEED: List[Dict[str, Any]] = [
+    {"key": "listing_prophet", "kind": CONTRACTOR, "company": "Listing Prophet, LLC", "trade_name": "Listing Profit", "person": "Wes Stone",
+     "liability_insurer": "Acuity, a Mutual Insurance Company",
+     "notes": "Wes's contracting company. Virginia Class A contractor licence. Its DC home improvement licence was recorded as expired in June 2025. "
+              "No Maryland MHIC licence was found for it (RKB's research, June 2026): in Maryland the work must be done under a subcontractor's MHIC licence."},
+    {"key": "kvc", "kind": CONTRACTOR, "company": "KVC Home Solutions LLC", "trade_name": "KVC", "person": "David Gonzalez",
+     "notes": "Lane Pl, Tahona, Ridge Road. Maryland MHIC licence number not on RKB's records yet."},
+    {"key": "g_and_n", "kind": CONTRACTOR, "company": "G & N Remodeling LLC", "person": "Nestor Danilo Barrios Gomez", "w9_on_file": True,
+     "notes": "Marmon. Form W-9 received 11 Nov 2026. Maryland MHIC licence number not on RKB's records yet."},
+    {"key": "cornerstone", "kind": CONTRACTOR, "company": "Cornerstone Remodeling", "person": "Andy (Endy) Diaz", "notes": "Lodestone, Tower Road."},
+    {"key": "tutt", "kind": CONTRACTOR, "company": "Tutt Painting and Remodeling", "person": "Duwayne Peirce Tutt", "licence_state": "MD", "licence_number": "111574",
+     "licence_expires": "2027-06-04", "notes": "Durham St, 308 E 21st St (the work is done under his MHIC licence). The licence is in his own name, trading as Tutt Painting and Remodeling."},
+    {"key": "kvs", "kind": TITLE, "company": "KVS Title, LLC", "person": "Rikki J. Woodall", "preferred": True,
+     "notes": "RKB's preferred title company (call of 8 Dec 2026). Licensed in DC, MD and VA."},
+    {"key": "mid_atlantic", "kind": TITLE, "company": "Mid-Atlantic Title", "person": "Jackie Thomas", "notes": "Baltimore. Marmon."},
+    {"key": "potomac", "kind": TITLE, "company": "Potomac Title Group Services", "notes": "Trustee on RKB's recorded Virginia deeds of trust (Tower Road, Narrow Gauge)."},
+    {"key": "goosehead", "kind": INSURANCE, "company": "Goosehead Insurance", "person": "Eric Smalls", "preferred": True,
+     "notes": "Quotes builder's risk and premises liability on vacant houses under renovation (Michele Dr, 30 Nov 2026)."},
+]
+
+
+class Directory:
+    def __init__(self, mongo):
+        self.coll = mongo.db["uw_directory"]
+        self.coll.create_index("entry_id", unique=True, name="ux_dir_id")
+
+    def seed(self) -> int:
+        """Put the people on RKB's records in, once. A record already there (by its seed key) is left alone."""
+        n = 0
+        for s in SEED:
+            if self.coll.find_one({"seed": s["key"]}):
+                continue
+            rec = clean(s)
+            rec.update({"entry_id": "dir_" + uuid.uuid4().hex[:10], "seed": s["key"], "created_at": _now(), "created_by": "system", "deleted": False})
+            self.coll.insert_one(rec)
+            n += 1
+        return n
+
+    def list(self, kind: Optional[str] = None) -> List[Dict[str, Any]]:
+        q: Dict[str, Any] = {"deleted": {"$ne": True}}
+        if kind:
+            q["kind"] = kind
+        rows = list(self.coll.find(q, {"_id": 0}))
+        for r in rows:
+            r["label"] = label(r)
+            r["status"] = status(r)
+        return sorted(rows, key=lambda r: (r.get("kind") or "", not r.get("preferred"), r["label"].lower()))
+
+    def get(self, entry_id: Optional[str]) -> Optional[Dict[str, Any]]:
+        if not entry_id:
+            return None
+        r = self.coll.find_one({"entry_id": entry_id, "deleted": {"$ne": True}}, {"_id": 0})
+        if r:
+            r["label"] = label(r)
+            r["status"] = status(r)
+        return r
+
+    def save(self, entry_id: Optional[str], raw: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
+        rec = clean(raw)
+        if not (rec.get("company") or rec.get("person")):
+            raise ValueError("A company or a person's name is needed.")
+        if entry_id:
+            old = self.coll.find_one({"entry_id": entry_id}) or {}
+            if not old:
+                raise ValueError("No such entry.")
+            # A new expiry date starts the reminders again.
+            unset = {k: "" for k in ("reminded_licence", "reminded_liability") if rec.get(k.replace("reminded_", "") + "_expires", old.get(k.replace("reminded_", "") + "_expires")) != old.get(k.replace("reminded_", "") + "_expires")}
+            self.coll.update_one({"entry_id": entry_id}, {"$set": {**rec, "updated_at": _now(), "updated_by": user.get("user_id")}, **({"$unset": unset} if unset else {})})
+        else:
+            entry_id = "dir_" + uuid.uuid4().hex[:10]
+            self.coll.insert_one({**rec, "entry_id": entry_id, "created_at": _now(), "created_by": user.get("user_id"), "deleted": False})
+        if rec.get("preferred") and rec.get("kind"):
+            # One preferred per kind.
+            self.coll.update_many({"kind": rec["kind"], "entry_id": {"$ne": entry_id}}, {"$set": {"preferred": False}})
+        return self.get(entry_id)
+
+    def remove(self, entry_id: str, user: Dict[str, Any]) -> None:
+        self.coll.update_one({"entry_id": entry_id}, {"$set": {"deleted": True, "deleted_at": _now(), "deleted_by": user.get("user_id")}})
+
+    def reminders(self, brain_store, today: Optional[date] = None) -> List[Dict[str, Any]]:
+        """A to-do for RKB's team 60 and 30 days before a contractor's licence or liability insurance runs out
+        (and once it has run out). Each reminder is made once per expiry date."""
+        from mangotree.brain import config as bc
+        today = today or datetime.now(timezone.utc).date()
+        if not brain_store.get_file(bc.GENERAL_ID):
+            brain_store.save_file(bc.GENERAL_ID, {"open_items": []})
+        made = []
+        for r in self.list(CONTRACTOR):
+            for what, field, words in (("licence", "licence_expires", "licence"), ("liability", "liability_expires", "liability insurance")):
+                end = _day(r.get(field))
+                if not end:
+                    continue
+                left = (end - today).days
+                # 60 days before, 30 days before, and once it has run out (step 0).
+                step = 0 if left < 0 else next((d for d in sorted(REMIND_DAYS) if left <= d), None)
+                if step is None:
+                    continue
+                key = "reminded_" + what
+                done = r.get(key) or {}
+                if done.get("expires") == end.isoformat() and done.get("step") is not None and int(done["step"]) <= step:
+                    continue
+                who, on = label(r), "%d %s" % (end.day, end.strftime("%b %Y"))
+                if step == 0:
+                    title = "%s: %s ran out on %s. No payment to them until RKB has the renewal" % (who, words, on)
+                elif step == 30:
+                    title = "%s: %s runs out %s. Tell them: not renewed by then, payments stop" % (who, words, on)
+                else:
+                    title = "%s: %s runs out %s (two months). Ask for the renewal" % (who, words, on)
+                detail = ("From the contractor list in Underwriting. Rakesh Sir, 8 Dec 2026: a reminder two months and one month before a licence runs out; "
+                          "at one month, the contractor is told that payments stop if it is not renewed.")
+                item = brain_store.add_item(bc.GENERAL_ID, title=title, detail=detail, owner="shivansh", kind="action",
+                                            due=(end if step else today).isoformat(), by="system")
+                self.coll.update_one({"entry_id": r["entry_id"]}, {"$set": {key: {"expires": end.isoformat(), "step": step, "at": _now(), "todo": item.get("id")}}})
+                made.append({"entry": r["entry_id"], "what": what, "days": left, "todo": item.get("id")})
+        return made
+
+
+def status(rec: Dict[str, Any], on: Optional[date] = None) -> Dict[str, Any]:
+    """Whether a contractor's papers are current: the licence and the liability insurance, with days left."""
+    on = on or datetime.now(timezone.utc).date()
+    out: Dict[str, Any] = {}
+    for what, field in (("licence", "licence_expires"), ("liability", "liability_expires")):
+        end = _day(rec.get(field))
+        out[what] = {"expires": end.isoformat() if end else None, "days_left": (end - on).days if end else None,
+                     "state": "missing" if not end else ("expired" if end < on else ("soon" if (end - on).days <= REMIND_DAYS[0] else "ok"))}
+    return out
+
+
+def apply_to_facts(facts: Dict[str, Any], d: Directory) -> Dict[str, Any]:
+    """What choosing a contractor or a title company on a file fills in. Only fills; never empties a fact."""
+    out: Dict[str, Any] = {}
+    c = d.get(facts.get("contractor_id"))
+    if c:
+        # A licence held by a person in his own name, under a trade name (Duwayne Tutt), is written the way the
+        # 21st St papers wrote it: "<person>, trading as <trade name>". Otherwise the company.
+        if c.get("licence_number") and c.get("person") and not re.search(r"\b(LLC|Inc|Corp|Company)\b", c.get("company") or "", re.I) and c.get("company"):
+            out["contractor_name"] = "%s, trading as %s" % (c["person"], c["company"])
+        else:
+            out["contractor_name"] = c.get("company") or c.get("person")
+        if c.get("licence_number"):
+            out["contractor_licence"] = c["licence_number"]
+    t = d.get(facts.get("title_id"))
+    if t:
+        out["title_company"] = t.get("company") or t.get("person")
+    return out

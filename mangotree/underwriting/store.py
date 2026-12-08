@@ -45,7 +45,10 @@ FACT_KEYS = ("address", "state", "county", "arv", "as_is_value", "arv_analysis_i
              # the kind of deal (fund the renovation only, or purchase then renovate) and, for a purchase, the price of the house
              "deal", "purchase_price",
              # for a purchase: the agents' commission when the finished house is sold, in percent (5 when left blank)
-             "sale_commission_pct")
+             "sale_commission_pct",
+             # the contractor and the title company picked from RKB's list (call of 8 Dec 2026), how long the work takes,
+             # and an insurance premium RKB pays at closing for the owner (Michele Dr, Wes's email of 2 Dec 2026)
+             "contractor_id", "title_id", "work_duration", "premium_at_closing")
 
 
 class Refused(Exception):
@@ -168,8 +171,14 @@ def refresh(doc: Dict[str, Any]) -> Dict[str, Any]:
         facts["interest"] = E.interest_plan(facts)      # a file from before the choice existed: said by its months
     a = E.assess(facts)
     items = C.merge(doc.get("items") or [], C.build(facts, a))
+    ctx = {"on_file": doc.get("on_file") or {}, "photos": len(doc.get("photos") or [])}
+    contact = next((i.get("values") or {} for i in items if i["key"] == "owner_contact"), {})
     for item in items:
-        _auto(item, facts)
+        if item["key"] == "insurance_quote":
+            for k in ("phone", "email"):
+                if contact.get(k) and not str((item.get("values") or {}).get(k) or "").strip():
+                    item.setdefault("values", {})[k] = contact[k]
+        _auto(item, facts, ctx)
     doc["assessment"] = a
     doc["items"] = items
     docs = doc.get("documents") or []
@@ -193,14 +202,67 @@ def edited_from_arv(doc: Dict[str, Any]) -> List[Dict[str, Any]]:
 #: What page one already holds is offered on the line that asks for it, so nothing is typed twice.
 #: line -> {field on the line: fact}
 FROM_FACTS = {"owner_contact": {"mailing_address": "borrower_address"}, "guarantor": {"guarantor_name": "guarantor_name"},
-              "licence": {"legal_name": "contractor_name", "licence_number": "contractor_licence"}, "schedule": {"completion_date": "completion_date"}}
+              "licence": {"legal_name": "contractor_name", "licence_number": "contractor_licence"}, "schedule": {"completion_date": "completion_date"},
+              # Goosehead's quote questions: what the file already knows is offered, the rest is asked
+              "insurance_quote": {"name": "owner_name", "mailing_address": "borrower_address", "property_address": "address", "value": "arv",
+                                  "rehab_budget": "builder_cost", "contractor": "contractor_name", "how_long": "work_duration"}}
 
 
-def _auto(item: Dict[str, Any], facts: Dict[str, Any]) -> None:
+def _on_file_values(item: Dict[str, Any], on_file: Dict[str, Any]) -> Dict[str, str]:
+    """What RKB's contractor list holds for a contractor line (call of 8 Dec 2026: pick the contractor, and "all that data
+    gets populated", the licence and the insurance included)."""
+    c = (on_file or {}).get("contractor") or {}
+    if not c:
+        return {}
+    if item["key"] == "licence":
+        return {k: v for k, v in {"legal_name": c.get("legal_name"), "licence_number": c.get("licence_number"), "expires_on": c.get("licence_expires"),
+                                  "address": c.get("address"), "checked_on_register": c.get("licence_checked_on"), "checked_by": c.get("licence_checked_by")}.items() if v}
+    return {}
+
+
+def _from_list(item: Dict[str, Any], facts: Dict[str, Any], on_file: Dict[str, Any]) -> Optional[str]:
+    """A contractor line that RKB's contractor list settles, and why; None when it does not. Only lines that are
+    the same on every job: the licence (current through the completion date and looked up on the register), the
+    W-9 and workers' compensation. The liability certificate names RKB and this house, so it is asked per job."""
+    c = (on_file or {}).get("contractor") or {}
+    if not c:
+        return None
+    from .directory import _day
+    end_work = _day(facts.get("completion_date")) or _day(datetime.now(timezone.utc).date())
+    if item["key"] == "licence":
+        expires = _day(c.get("licence_expires"))
+        if c.get("licence_number") and expires and end_work and expires >= end_work and c.get("licence_checked_on"):
+            return "Licence %s, current to %s, looked up on the register %s (RKB's contractor list)" % (c["licence_number"], expires.isoformat(), c["licence_checked_on"])
+    if item["key"] == "w9" and c.get("w9_on_file"):
+        return "Form W-9 on RKB's contractor list"
+    if item["key"] == "workers_comp" and c.get("workers_comp"):
+        expires = _day(c.get("workers_comp_expires"))
+        if not expires or (end_work and expires >= end_work):
+            return "%s (RKB's contractor list)" % c["workers_comp"]
+    return None
+
+
+def _auto(item: Dict[str, Any], facts: Dict[str, Any], ctx: Optional[Dict[str, Any]] = None) -> None:
     """Items the system itself can settle."""
+    ctx = ctx or {}
     for field, fact in (FROM_FACTS.get(item["key"]) or {}).items():
         if facts.get(fact) not in (None, "") and not str((item.get("values") or {}).get(field) or "").strip():
             item.setdefault("values", {})[field] = str(facts[fact])
+    for field, v in _on_file_values(item, ctx.get("on_file") or {}).items():
+        if not str((item.get("values") or {}).get(field) or "").strip():
+            item.setdefault("values", {})[field] = str(v)
+    why = _from_list(item, facts, ctx.get("on_file") or {})
+    if why and item.get("status") != C.OK:
+        item["status"], item["from_list"] = C.OK, why
+    elif not why and item.get("from_list"):
+        item.pop("from_list")
+        if item.get("status") == C.OK and not item.get("confirmed") and not (item.get("reading") or {}).get("passed"):
+            item["status"] = C.OPEN          # the list no longer settles it (the licence ran out, the contractor changed)
+    if item["key"] == "photos" and ctx.get("photos"):
+        # Inspection photos brought from Buildertrend (or added on the quick check) are the photos this line asks for.
+        if item.get("status") != C.OK:
+            item["status"] = C.OK
+        item["from_list"] = "%d photos of the house are on this file (Buildertrend inspection photos)" % ctx["photos"]
     if item["key"] == "arv":
         linked = bool(facts.get("arv_analysis_id")) and E._n(facts.get("arv")) > 0
         # No ARV file linked: the value on page one was entered by hand, and a person at RKB confirms it.
@@ -211,7 +273,7 @@ def _auto(item: Dict[str, Any], facts: Dict[str, Any]) -> None:
             item["status"] = C.OPEN
     elif item.get("verify") == "filled" and not item.get("needs_file") and item.get("status") in (C.OPEN, C.RECEIVED, C.OK) and not item.get("confirmed"):
         vals = item.get("values") or {}
-        full = bool(item.get("fields")) and all(str(vals.get(f["key"]) or "").strip() for f in item["fields"])
+        full = bool(item.get("fields")) and all(str(vals.get(f["key"]) or "").strip() for f in item["fields"] if not f.get("optional"))
         if item.get("confirm"):
             full = full or bool(vals.get("_confirmed"))
         item["status"] = C.OK if full else C.OPEN
@@ -233,7 +295,9 @@ LABELS = {"arv": "Value after repair", "as_is_value": "Value today", "sqft_above
           "licence_holder": "Whose licence the work is done under", "contractor_name": "Contractor", "contractor_licence": "Contractor's licence number",
           "contract_date": "Customer agreement signed on", "members": "Members of the company", "deed_date": "Date of the owner's deed", "completion_date": "Work complete by",
           "closing_date": "Closing date", "title_company": "Title company", "interest": "How interest is charged", "signer_title": "Signer's title",
-          "minimum_interest_months": "Minimum interest (months)", "deal": "Kind of deal", "purchase_price": "Purchase price of the house", "sale_commission_pct": "Brokerage on the sale"}
+          "minimum_interest_months": "Minimum interest (months)", "deal": "Kind of deal", "purchase_price": "Purchase price of the house", "sale_commission_pct": "Brokerage on the sale",
+          "contractor_id": "Contractor picked from RKB's list", "title_id": "Title company picked from RKB's list", "work_duration": "How long the work takes",
+          "premium_at_closing": "Insurance premium RKB pays at closing"}
 
 
 def set_facts(doc: Dict[str, Any], facts: Dict[str, Any], user: Dict[str, Any], from_arv: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -321,6 +385,41 @@ def fill(doc: Dict[str, Any], key: str, values: Dict[str, Any], user: Dict[str, 
     refresh(doc)
     rewrite_documents(doc)        # a name or a licence number entered on a line is printed in the documents
     return doc
+
+
+def answer(doc: Dict[str, Any], key: str, text: str, user: Dict[str, Any]) -> Dict[str, Any]:
+    """A reply in writing on a line, instead of a paper (Wes, 2 Dec 2026: "we need the ability to provide a response in
+    writing as opposed to just re-uploading a document. Some of these items could be resolved with an explanation and then
+    acceptance by RKB"). The line waits for RKB, who accepts it (RKB confirm, with the password) or sends it back."""
+    item = item_of(doc, key)
+    text = (text or "").strip()[:2000]
+    if not text:
+        raise Refused("Write the reply first.")
+    if item.get("status") in C.DONE:
+        raise Refused("This line is already done.")
+    if key == "identity":
+        from .reader import scrub
+        text = scrub(text)
+    item.setdefault("answers", []).append({"at": _now(), "by": user.get("user_id"), "by_name": user.get("name"), "side": user.get("side") or "rkb", "text": text})
+    if item.get("status") in (C.OPEN, C.REJECTED):
+        C.set_status(item, C.RECEIVED, by=user.get("user_id") or "")
+    log(doc, user, "Replied in writing on: %s (%s)" % (item.get("name") or item["label"], text[:200]), item=key)
+    return refresh(doc)
+
+
+def set_on_file(doc: Dict[str, Any], directory) -> None:
+    """Keep on the file a copy of the contractor and the title company picked from RKB's list, so the lines can be
+    filled from them, and the names the documents print follow the choice."""
+    from . import directory as DIR
+    facts = doc.get("facts") or {}
+    on = {}
+    for key, fid in (("contractor", facts.get("contractor_id")), ("title", facts.get("title_id"))):
+        rec = directory.get(fid) if fid else None
+        if rec:
+            on[key] = {k: v for k, v in rec.items() if k not in ("_id",)}
+    doc["on_file"] = on
+    for k, v in DIR.apply_to_facts(facts, directory).items():
+        facts[k] = v
 
 
 def mark(doc: Dict[str, Any], key: str, status: str, user: Dict[str, Any], reason: Optional[str] = None) -> Dict[str, Any]:

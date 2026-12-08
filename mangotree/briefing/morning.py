@@ -831,6 +831,19 @@ class Scheduler:
                 logger.exception("reading calls failed")
                 self._record("calls", False, str(exc)[:400])
             self._last_calls = datetime.now(timezone.utc)
+        # Contractors' licences and liability insurance (call of 8 Dec 2026, Rakesh Sir): a to-do for RKB's team two months and one
+        # month before one runs out, and when it has run out. From 6 am US Eastern, once a day, so it is on the morning's list.
+        if self.intake_enabled and self._now_local().hour >= 6 and self._claim_daily("uw_reminders"):
+            try:
+                from mangotree.brain.store import BrainStore
+                from mangotree.underwriting.directory import Directory
+                made = Directory(self.mongo).reminders(BrainStore(self.mongo))
+                self._record("uw_reminders", True, {"made": made})
+                self._release_daily("uw_reminders", True)
+            except Exception as exc:
+                logger.exception("the contractor licence reminders failed")
+                self._record("uw_reminders", False, str(exc)[:400])
+                self._release_daily("uw_reminders", False)
         # My day: at 6:30 am US Eastern (2026-11-21; 4:30 before), after the 6 am reading above,
         # each person's list is read over and their morning email goes out. Once a day.
         if self.intake_enabled and self._due_my_day() and self._claim_daily("my_day"):

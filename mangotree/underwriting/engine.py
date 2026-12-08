@@ -164,6 +164,10 @@ def money(facts: Dict[str, Any]) -> Dict[str, Any]:
     cash_owner = _n(facts.get("cash_to_owner"))
     payoffs = sum(l["balance"] for l in liens if l["payoff_at_closing"])
     arrears = sum(l["arrears"] for l in liens if not l["payoff_at_closing"])
+    # An insurance premium RKB pays at closing for the owner (Michele Dr: "They would like to have RKB pay for the insurance and
+    # past due mortgage at the signing", Wes, 2 Dec 2026). It is the owner's cost, not the renovation's: it is treated like the
+    # missed mortgage payments RKB pays, repaid by the owner at the sale with 18% interest, and counted with RKB's money.
+    premium = _n(facts.get("premium_at_closing"))
     staying = sum(l["balance"] for l in liens if not l["payoff_at_closing"])
     contract = _n(facts.get("contract_price"))
     # What RKB funds, and RKB's own charge on it.
@@ -176,11 +180,11 @@ def money(facts: Dict[str, Any]) -> Dict[str, Any]:
     # property with 18% interest but this interest will also be included in waterfall for around 6 months". So it
     # carries no points and nothing from ROI's margin; the owner repays it at the sale with interest, and six
     # months of that interest is counted with RKB's money in the 65% rule and the foreclosure test.
-    mortgage_interest = (payoffs + arrears) * MORTGAGE_MONEY_RATE / 100.0 * COST_MONTHS / 12.0
+    mortgage_interest = (payoffs + arrears + premium) * MORTGAGE_MONEY_RATE / 100.0 * COST_MONTHS / 12.0
     # ROI Blocks' commission: a quarter of the margin at closing, a quarter at the sale.
     # Money in the note that is not the renovation (a mortgage paid off, missed payments,
     # cash to the owner) is not margin, so it is taken out of the note first.
-    beside = payoffs + arrears + cash_owner
+    beside = payoffs + arrears + premium + cash_owner
     retail = (contract - beside) if contract > 0 else 0.0
     margin = (retail - work - rkb_points - rkb_interest) if contract > 0 else 0.0
     roi = round(max(0.0, margin) * ROI_SHARE, 2)
@@ -188,7 +192,7 @@ def money(facts: Dict[str, Any]) -> Dict[str, Any]:
     purchase = _n(facts.get("purchase_price")) if buying else 0.0
     if buying:
         roi = 0.0           # ROI Blocks' share on a purchase has not been set: nothing is assumed
-    before_tax = purchase + work + contingency + roi + closing + payoffs + arrears + cash_owner
+    before_tax = purchase + work + contingency + roi + closing + payoffs + arrears + premium + cash_owner
     principal = contract if contract > 0 else before_tax
     tax = S.recording_tax(facts.get("state") or "", facts.get("county"), principal)
     if contract <= 0:
@@ -203,11 +207,12 @@ def money(facts: Dict[str, Any]) -> Dict[str, Any]:
         {"key": "tax", "label": "Recording tax: " + tax["basis"], "amount": tax["amount"], "note": tax.get("note")},
         {"key": "payoff", "label": "Mortgage paid off at closing", "amount": payoffs},
         {"key": "arrears", "label": "Missed payments on the mortgage, brought up to date", "amount": arrears},
+        {"key": "premium", "label": "Insurance premium paid at closing for the owner", "amount": premium},
         {"key": "owner", "label": "Cash to the owner", "amount": cash_owner},
     ]
     lines = [l for l in lines if l["amount"] > 0]
     cash_out = round(sum(l["amount"] for l in lines), 2)
-    day_one = round(purchase + roi + closing + tax["amount"] + payoffs + arrears + cash_owner, 2)
+    day_one = round(purchase + roi + closing + tax["amount"] + payoffs + arrears + premium + cash_owner, 2)
     # RKB's money in the deal: the figure the 65% rule and the foreclosure test use. Not the note.
     # Exactly four parts (2026-11-20, said three times): "90% of the builder's costs plus roi comission
     # plus 2% points plus 14% interest for 6 months". Money RKB may pay at closing for something else
@@ -222,12 +227,12 @@ def money(facts: Dict[str, Any]) -> Dict[str, Any]:
     # mortgage that stays is ahead of RKB and was always counted; one RKB pays off, and missed payments RKB
     # brings up to date, are now counted as well. This replaces the "four parts and nothing else" rule of
     # 20 Nov 2026 for a house with a mortgage. Cash to the owner is still only said in a notice.
-    for_mortgage = round(payoffs + arrears, 2)
+    for_mortgage = round(payoffs + arrears + premium, 2)
     at_risk = round(at_risk + for_mortgage + mortgage_interest, 2)
     return {"lines": lines, "cash_out": cash_out, "day_one": day_one, "principal": round(principal, 2), "principal_is_contract": contract > 0,
             "staying": round(staying, 2), "liens": liens, "work": work, "contingency": contingency, "tax_sure": tax["sure"],
             "funded": round(funded, 2), "rkb_points": round(rkb_points, 2), "rkb_interest": round(rkb_interest, 2), "roi_at_closing": roi,
-            "payoffs": round(payoffs, 2), "arrears": round(arrears, 2), "cash_owner": round(cash_owner, 2), "at_risk": at_risk,
+            "payoffs": round(payoffs, 2), "arrears": round(arrears, 2), "premium": round(premium, 2), "cash_owner": round(cash_owner, 2), "at_risk": at_risk,
             "purchase": round(purchase, 2), "buying": buying, "for_mortgage": for_mortgage, "mortgage_interest": round(mortgage_interest, 2),
             "commission": {"known": contract > 0 and not buying, "not_set": buying, "note": round(contract, 2), "beside": round(beside, 2), "retail": round(retail, 2), "builder_cost": round(work, 2),
                            "points": round(rkb_points, 2), "interest": round(rkb_interest, 2), "margin": round(margin, 2),
@@ -259,7 +264,8 @@ def rule_65(facts: Dict[str, Any], m: Dict[str, Any]) -> Dict[str, Any]:
                        {"label": "Paid to ROI Blocks at closing", "amount": m["roi_at_closing"]}])
                      + [{"label": "Mortgage paid off at closing with RKB's money", "amount": m["payoffs"]},
                         {"label": "Missed mortgage payments brought up to date with RKB's money", "amount": m["arrears"]},
-                        {"label": "Interest at %.4g%% for %d months on that mortgage money, repaid by the owner at the sale" % (MORTGAGE_MONEY_RATE, COST_MONTHS), "amount": m["mortgage_interest"]}],
+                        {"label": "Insurance premium paid at closing with RKB's money", "amount": m.get("premium", 0.0)},
+                        {"label": "Interest at %.4g%% for %d months on that money, repaid by the owner at the sale" % (MORTGAGE_MONEY_RATE, COST_MONTHS), "amount": m["mortgage_interest"]}],
             "rate": rate, "points": points, "term_months": term, "interest_free_months": free}
 
 
@@ -377,7 +383,7 @@ def budget_test(facts: Dict[str, Any], m: Dict[str, Any]) -> Dict[str, Any]:
     if facts.get("measured") in (None, ""):
         pending.append("whether the area has been measured")
     elif not facts.get("measured"):
-        looks.append("The area has not been measured. A signed measurement with a sketch is on Wes's list.")
+        looks.append("The area has not been measured. A CubiCasa scan (or a sketch signed by whoever measured) is on Wes's list.")
     if psf is None:
         looks.append("Area or builder's cost is missing, so cost per square foot cannot be checked.")
     elif scope:
@@ -471,8 +477,22 @@ def assess(facts: Dict[str, Any]) -> Dict[str, Any]:
     if m["for_mortgage"] > 0 and not missing:
         notices.append("%s of RKB's money goes to the mortgage at closing (%s). The owner repays it at the sale with %.4g%% interest; it is not taken from ROI Blocks' share. "
                        "It is counted in the 65%% rule and the foreclosure test with %d months of that interest (%s)."
-                       % (_money(m["for_mortgage"]), ", ".join("%s %s" % (n, _money(v)) for n, v in (("paid off", m["payoffs"]), ("missed payments", m["arrears"])) if v > 0),
+                       % (_money(m["for_mortgage"]), ", ".join("%s %s" % (n, _money(v)) for n, v in (("paid off", m["payoffs"]), ("missed payments", m["arrears"]), ("insurance premium", m["premium"])) if v > 0),
                           MORTGAGE_MONEY_RATE, COST_MONTHS, _money(m["mortgage_interest"])))
+    # If the owner stops paying the mortgage that stays (Michele Dr, call of 8 Dec 2026: "are we willing to continue to make the
+    # payments?" ... Rakesh Sir: "everything is a business decision ... if it makes sense, we'll do it"). Shown, never a rule:
+    # what six months of those payments would add to RKB's money, and where the 65% rule would then stand.
+    carry = None
+    pay = sum(l["monthly_payment"] for l in m["liens"] if not l["payoff_at_closing"])
+    if pay > 0 and not missing and not is_purchase(facts):
+        six = pay * COST_MONTHS
+        arv = _n(facts.get("arv"))
+        ratio_if = (r65["exposure"] + six) / arv if arv > 0 else None
+        carry = {"monthly": round(pay, 2), "months": COST_MONTHS, "total": round(six, 2), "ratio_if": ratio_if,
+                 "room_if": round(r65["limit_amount"] - r65["exposure"] - six, 2), "passes_if": bool(arv > 0 and r65["exposure"] + six <= r65["limit_amount"] + 0.005)}
+        notices.append("If the owner stopped paying the mortgage that stays (%s a month) and RKB paid it for %d months to protect its lien, that is %s more of RKB's money: "
+                       "the 65%% rule would then read %.1f%%, %s." % (_money(pay), COST_MONTHS, _money(six), (ratio_if or 0) * 100,
+                                                                     ("still inside the limit by %s" % _money(carry["room_if"])) if carry["passes_if"] else ("over the limit by %s" % _money(-carry["room_if"]))))
     if m["cash_owner"] > 0 and not missing:
         notices.append("As entered, %s is also paid to the owner at closing. This is not counted in the 65%% rule or the foreclosure test. "
                        "If RKB pays it, RKB's money in this deal is %s, not %s." % (_money(m["cash_owner"]), _money(m["at_risk"] + m["cash_owner"]), _money(m["at_risk"])))
@@ -508,7 +528,7 @@ def assess(facts: Dict[str, Any]) -> Dict[str, Any]:
             "rejected_second_mortgage": rejected_second, "new_state": new_state,
             "deal": PURCHASE if is_purchase(facts) else RENOVATION,
             "kind": kind, "kind_label": ("Purchase · " + KIND_LABEL[kind].lower()) if is_purchase(facts) else KIND_LABEL[kind], "lien_position": position, "state": (facts.get("state") or "").upper() or None,
-            "state_name": (st or {}).get("name") or ((facts.get("state") or "").upper() or None), "money": m, "rule_65": r65, "foreclosure": fc, "budget": bud,
+            "state_name": (st or {}).get("name") or ((facts.get("state") or "").upper() or None), "money": m, "rule_65": r65, "foreclosure": fc, "budget": bud, "carry": carry,
             "flip": flip(facts, m) if not missing else None,
             "person_checks": ([{"who": "manjunath", "what": "Can this budget finish the work?", "why": bud["looks"]}] if bud["looks"] and not missing else [])}
 

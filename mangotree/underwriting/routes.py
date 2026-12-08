@@ -58,16 +58,67 @@ class DocumentBody(BaseModel):
     restore: Optional[bool] = None
 
 
+class AnswerBody(BaseModel):
+    text: str
+
+
+class EntryBody(BaseModel):
+    entry: Dict[str, Any] = {}
+
+
 MAX_UPLOAD = 40 * 1024 * 1024
-SUFFIXES = (".pdf", ".docx", ".doc", ".xlsx", ".xlsm", ".xls", ".csv", ".txt", ".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif")
+# .eml: an email saved from Outlook or Gmail (the contractor's proposal as the contractor emailed it, call of 8 Dec 2026)
+SUFFIXES = (".pdf", ".docx", ".doc", ".xlsx", ".xlsm", ".xls", ".csv", ".txt", ".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".eml")
 
 
 def install(app, mongo, jobs) -> None:
     from mangotree.arv.rehab import SCOPE_TIERS
-    from . import checklist as C, engine as E, newstate, reader, secret, states as S, store as st
+    from . import checklist as C, directory as DIR, engine as E, newstate, reader, secret, states as S, store as st
     store = st.UwStore(mongo)
     app.state.uw = store
     newstate.load(mongo)     # states whose sheet Claude wrote and RKB approved work like the built-in four
+    people = DIR.Directory(mongo)
+    app.state.uw_directory = people
+    try:
+        people.seed()        # the contractors, title companies and insurance agent on RKB's records, once
+    except Exception:        # never keep the app from starting
+        pass
+
+    # ------------------------------------------------------------- RKB's list of contractors, title companies, insurance agents
+    @app.get("/uw/directory")
+    def uw_directory(kind: Optional[str] = None, user=CurrentUwUser):
+        return data.clean({"items": people.list(kind), "kinds": DIR.KINDS, "can_edit": not is_contractor(user) and user.get("side") != "contractor"})
+
+    @app.post("/uw/directory")
+    def uw_directory_add(body: EntryBody, user=CurrentUwUser):
+        if user.get("side") == "contractor":
+            raise HTTPException(403, "RKB keeps this list.")
+        try:
+            return data.clean(people.save(None, body.entry, user))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+
+    @app.patch("/uw/directory/{entry_id}")
+    def uw_directory_edit(entry_id: str, body: EntryBody, user=CurrentUwUser):
+        if user.get("side") == "contractor":
+            raise HTTPException(403, "RKB keeps this list.")
+        try:
+            rec = people.save(entry_id, body.entry, user)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+        # Every open file that picked this entry takes the new details (a renewed licence settles its line again).
+        for f in store.coll.find({"closed": {"$ne": True}, "$or": [{"facts.contractor_id": entry_id}, {"facts.title_id": entry_id}]}, {"file_id": 1}):
+            doc = store.get(f["file_id"])
+            st.set_on_file(doc, people)
+            store.save(st.refresh(doc))
+        return data.clean(rec)
+
+    @app.delete("/uw/directory/{entry_id}")
+    def uw_directory_remove(entry_id: str, user=CurrentUwUser):
+        if user.get("side") == "contractor":
+            raise HTTPException(403, "RKB keeps this list.")
+        people.remove(entry_id, user)
+        return {"ok": True}
 
     @app.get("/uw/states")
     def uw_states(user=CurrentUwUser):
@@ -216,7 +267,20 @@ def install(app, mongo, jobs) -> None:
     def uw_patch(fid: str, body: FactsBody, user=CurrentUwUser):
         doc = _get(fid, user)
         from_arv = _arv_facts(body.arv_analysis_id, user) if body.arv_analysis_id else None
-        return _out(store.save(_do(st.set_facts, doc, st.clean_facts(body.facts), user, from_arv)), user)
+        facts = st.clean_facts(body.facts)
+        doc = _do(st.set_facts, doc, facts, user, from_arv)
+        if "contractor_id" in facts or "title_id" in facts:
+            # Picked from RKB's list: the names, the licence and the title company follow the choice.
+            st.set_on_file(doc, people)
+            st.refresh(doc)
+            st.rewrite_documents(doc)
+        return _out(store.save(doc), user)
+
+    @app.post("/uw/files/{fid}/items/{key}/answer")
+    def uw_answer(fid: str, key: str, body: AnswerBody, user=CurrentUwUser):
+        """A reply in writing on a line, instead of (or beside) a paper. RKB accepts it or sends the line back."""
+        doc = _get(fid, user)
+        return _out(store.save(_do(st.answer, doc, key, body.text, user)), user)
 
     @app.patch("/uw/files/{fid}/items/{key}")
     def uw_item(fid: str, key: str, body: ItemBody, user=CurrentUwUser):
@@ -339,21 +403,31 @@ def install(app, mongo, jobs) -> None:
         facts, principal = dict(doc["facts"]), doc["assessment"]["money"]["principal"]
 
         def run(job):
-            read = 0
-            for rec, blob in payloads:
-                job.emit("status", {"text": "Reading %s…" % rec["filename"]})
-                reading, error = None, None
-                try:
+            # The files of one upload are ONE paper (Wes, 4 Dec 2026: a statement photographed page by page, several photos):
+            # they are read together, once, and the one reading stands for each of them. Before, each page was read on its
+            # own and sent back as "not the paper asked for".
+            names = " + ".join(rec["filename"] for rec, _ in payloads)
+            job.emit("status", {"text": "Reading %s…" % names})
+            reading, error = None, None
+            try:
+                texts, images = [], []
+                for rec, blob in payloads:
                     ext = reader.extract(blob, rec["filename"])
-                    reading = reader.read(item=item, facts=facts, principal=principal, filename=rec["filename"], text=ext["text"], images=ext["images"])
-                    read += 1
-                except Exception as exc:   # a paper that cannot be read is said so on the item; the job itself does not fail
-                    error = ("%s: %s" % (type(exc).__name__, exc))[:300]
-                fresh = store.get(fid)
-                if fresh:
-                    store.save(st.add_reading(fresh, key, rec["sha256"], reading, error))
-                job.emit("partial", {"key": "reading", "value": {"item": key, "sha256": rec["sha256"], "passed": bool(reading and reading["passed"]), "error": error}})
-            return {"read": read, "files": len(payloads)}
+                    if (ext.get("text") or "").strip():
+                        texts.append(("=== %s ===\n" % rec["filename"]) + ext["text"] if len(payloads) > 1 else ext["text"])
+                    images.extend(ext.get("images") or [])
+                reading = reader.read(item=item, facts=facts, principal=principal, filename=names, text="\n\n".join(texts), images=images[:40])
+            except Exception as exc:   # a paper that cannot be read is said so on the item; the job itself does not fail
+                error = ("%s: %s" % (type(exc).__name__, exc))[:300]
+            fresh = store.get(fid)
+            if fresh:
+                together = {rec["sha256"] for rec, _ in payloads[:-1]}
+                for f in st.item_of(fresh, key).get("files") or []:
+                    if f.get("sha256") in together:
+                        f["reading"], f["error"], f["read_at"], f["read_with"] = reading, error, st._now(), payloads[-1][0]["sha256"]
+                store.save(st.add_reading(fresh, key, payloads[-1][0]["sha256"], reading, error))
+            job.emit("partial", {"key": "reading", "value": {"item": key, "sha256": payloads[-1][0]["sha256"], "passed": bool(reading and reading["passed"]), "error": error}})
+            return {"read": 1 if reading else 0, "files": len(payloads)}
         job = jobs.start("uw_read", {"file_id": fid, "item": key, "by": user["user_id"], "files": len(payloads)}, run)
         return {**_out(doc, user), "job_id": job.job_id}
 

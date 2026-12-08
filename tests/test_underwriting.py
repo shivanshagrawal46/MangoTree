@@ -281,7 +281,8 @@ def test_every_paper_names_the_lender_exactly():
 
 def test_compulsory_and_optional_lines():
     k = _keys(E21)
-    assert {key for key, i in k.items() if not i["required"]} == set(C.OPTIONAL)
+    # 21st St: no mortgage staying (so no monthly proof), and RKB's own ARV file (so no comparable sales asked, Wes 7 Dec 2026)
+    assert {key for key, i in k.items() if not i["required"]} == set(C.OPTIONAL) - {"mortgage_monthly", "comps"}
     for key in ("identity", "recording", "original_note", "commitment", "insurance", "llc_authority", "no_lien", "measurement", "contract"):
         assert k[key]["required"]
     for key in ("identity", "recording", "original_note", "commitment", "insurance", "llc_authority", "no_lien"):
@@ -362,7 +363,7 @@ def test_a_new_file_stands_on_step_four_and_later_steps_are_locked():
 def test_optional_lines_never_hold_the_file():
     s, doc = _file()
     _finish(doc, C.FILE)
-    assert doc["gates"]["file_complete"] and {w["key"] for w in doc["gates"]["optional_open"]} == set(C.OPTIONAL)
+    assert doc["gates"]["file_complete"] and {w["key"] for w in doc["gates"]["optional_open"]} == set(C.OPTIONAL) - {"mortgage_monthly", "comps"}
     assert doc["gates"]["step"] == 5
 
 
@@ -426,8 +427,9 @@ def test_identity_is_confirmed_by_rkb_and_no_number_is_kept():
     s, doc = _file()
     with pytest.raises(st.Refused):                       # who holds the papers, and since when, is the record itself
         st.confirm(doc, "identity", SHIV)
-    st.fill(doc, "identity", {"confirmed_by": "Kayla, 123-45-6789", "confirmed_on": "2026-11-20", "people": "George Parker"}, SHIV)
-    assert "123-45-6789" not in st.item_of(doc, "identity")["values"]["confirmed_by"]
+    st.fill(doc, "identity", {"sent_by": "Kayla, 123-45-6789", "sent_on": "2026-11-20", "received_by": "Margarita Gonzalez"}, SHIV)
+    assert "123-45-6789" not in st.item_of(doc, "identity")["values"]["sent_by"]
+    assert st.item_of(doc, "identity")["when"] == C.CLOSING and st.item_of(doc, "identity")["party"] == C.TITLE    # the Patriot Act form, by title, to the custodian (8 Dec 2026)
     assert st.item_of(doc, "identity")["status"] == C.OPEN          # filling the fields is not the confirmation
     st.confirm(doc, "identity", SHIV)
     assert st.item_of(doc, "identity")["status"] == C.OK and st.item_of(doc, "identity")["confirmed"]["without_paper"] is False
@@ -545,7 +547,8 @@ def test_review_and_sign_opens_only_when_every_step_before_it_is_complete():
     st.sign(doc, RAKESH)
     assert doc["signed"]["by"] == "rakesh" and round(doc["signed"]["ratio"] * 100, 1) == 38.1 and doc["gates"]["step"] == 7
     assert not doc["gates"]["can_fund"]                                  # recording, no-work and the no-lien covenant still hold the money
-    assert {w["key"] for w in doc["gates"]["waiting_closing"]} == {"no_work", "no_lien", "recording"}
+    # and, since 8 Dec 2026, what the owner signs at the table (vacant, not owner-occupied) and the Patriot Act form sent to the custodian
+    assert {w["key"] for w in doc["gates"]["waiting_closing"]} == {"no_work", "no_lien", "recording", "occupancy", "identity"}
     _finish(doc, C.CLOSING)
     assert doc["gates"]["can_fund"] and not doc["gates"]["foreclosure_file"]["complete"]     # the original note and the recorded copy are still to come back
     _finish(doc, C.AFTER)
@@ -612,3 +615,102 @@ def test_only_rkb_deletes_a_file_and_nothing_is_erased(monkeypatch):
     assert s.list() == []                                                 # off the list
     kept = s.get(doc["file_id"])                                          # still in the database, with who and when
     assert kept["deleted"]["by"] == "shivansh" and kept["facts"]["address"] == E21["address"] and kept["items"] and kept["events"][-1]["what"] == "Deleted the file"
+
+
+# ------------------------------------------------------------------ the underwriting call of 8 Dec 2026
+# The shape of the Michele Dr deal (a person, a late first mortgage that stays, a second paid off), with made-up names.
+MICHELE = {"address": "100 Example Drive, Landover, Maryland 20785", "state": "MD", "county": "Prince George's", "arv": 340000, "sqft_above": 1176, "sqft_below": 0,
+           "measured": False, "beds": 3, "baths": 2, "scope": "moderate", "owner_kind": "individual", "owner_name": "Pat Example", "owner_lives_there": False,
+           "has_mortgage": True, "liens": [{"holder": "SPS", "balance": 108023.17, "status": "late_more", "payoff_at_closing": False, "monthly_payment": 1486.33, "arrears": 5945.32},
+                                           {"holder": "Aqua Finance", "balance": 47699.26, "status": "late_more", "payoff_at_closing": True}],
+           "builder_cost": 50483, "contingency": 0, "contract_price": 113625.66, "closing_costs": 0, "interest": "free_6", "arv_analysis_id": "arv_m"}
+
+
+def test_the_call_of_8_dec_moves_what_is_signed_at_the_table_out_of_the_file():
+    k = _keys(MICHELE)
+    # signed at closing, not papers to chase before it
+    for key in ("occupancy", "payoff_permission", "identity"):
+        assert k[key]["when"] == C.CLOSING and not k[key]["needs_file"]
+    assert not any("utility bill" in c or "proof" in c.lower() for c in k["occupancy"]["checks"])
+    assert "searches" not in k and any("bankruptcy" in c for c in k["commitment"]["checks"])          # the title company's own work
+    assert "comps" not in k                                                                             # RKB's ARV file is on the deal
+    assert any("CubiCasa" in c for c in k["measurement"]["checks"]) and not any(c.startswith("Signed and dated") for c in k["measurement"]["checks"])
+    assert any("included in" in c for c in k["budget"]["checks"])                                     # a $0 line says where it is included
+    assert any("accepted by the contractor in Buildertrend" in c for c in k["scope"]["checks"]) and k["scope"]["party"] == C.ROI
+    assert {k[x]["party"] for x in ("licence", "workers_comp", "w9")} == {C.RKB}                       # RKB's back office
+    assert k["identity"]["party"] == C.TITLE and "custodian" in k["identity"]["label"]
+    assert any("A quote is not enough" in c for c in k["insurance"]["checks"])
+    # the mortgage that stays: the owner's word now, and proof each month after closing
+    assert k["mortgage_going"]["required"] and not k["mortgage_monthly"]["required"] and k["mortgage_monthly"]["when"] == C.AFTER
+    assert not k["final_lien_release"]["required"] and k["final_lien_release"]["when"] == C.AFTER
+
+
+def test_a_written_reply_waits_for_rkb_instead_of_a_paper():
+    s, doc = _file(MICHELE)
+    st.answer(doc, "budget", "The $0 lines are included in the paint.", WES)
+    b = st.item_of(doc, "budget")
+    assert b["status"] == C.RECEIVED and b["answers"][-1]["text"].startswith("The $0 lines") and b["answers"][-1]["by"] == "wes"
+    st.confirm(doc, "budget", SHIV, note="Accepted Wes's reply")
+    assert st.item_of(doc, "budget")["status"] == C.OK and st.item_of(doc, "budget")["answers"]           # the reply stays on the line
+    with pytest.raises(st.Refused):
+        st.answer(doc, "budget", "again", WES)
+
+
+def test_premium_paid_at_closing_counts_like_the_missed_payments_and_the_carry_is_shown():
+    a = E.assess(MICHELE)
+    # Wes's change order adds the premium to the contract price, so ROI Blocks' margin is untouched (premium is not margin)
+    b = E.assess(dict(MICHELE, premium_at_closing=703, contract_price=MICHELE["contract_price"] + 703))
+    assert b["money"]["premium"] == 703 and b["money"]["for_mortgage"] == pytest.approx(a["money"]["for_mortgage"] + 703, abs=0.01)
+    assert b["rule_65"]["exposure"] == pytest.approx(a["rule_65"]["exposure"] + 703 * 1.09, abs=0.02)      # with six months at 18%
+    c = a["carry"]
+    assert c["monthly"] == pytest.approx(1486.33) and c["total"] == pytest.approx(8917.98) and not c["passes_if"]
+    assert any("stopped paying the mortgage" in n for n in a["notices"])
+
+
+def test_the_contractor_list_fills_the_back_office_lines_and_reminds_before_a_licence_runs_out():
+    from datetime import date
+    from mangotree.underwriting import directory as DIR
+    m = FakeMongo()
+    d = DIR.Directory(m)
+    assert d.seed() == len(DIR.SEED) and d.seed() == 0
+    tutt = next(r for r in d.list("contractor") if r.get("seed") == "tutt")
+    assert DIR.apply_to_facts({"contractor_id": tutt["entry_id"]}, d) == {"contractor_name": "Duwayne Peirce Tutt, trading as Tutt Painting and Remodeling", "contractor_licence": "111574"}
+    assert next(r for r in d.list("title") if r.get("preferred"))["company"] == "KVS Title, LLC"
+    s, doc = _file(dict(E21, contractor_id=tutt["entry_id"], completion_date="2027-01-31"))
+    st.set_on_file(doc, d)
+    st.refresh(doc)
+    assert st.item_of(doc, "licence")["status"] != C.OK                 # not looked up on the register yet
+    d.save(tutt["entry_id"], {**tutt, "licence_checked_on": "2026-12-08", "licence_checked_by": "Shivansh", "w9_on_file": True}, SHIV)
+    st.set_on_file(doc, d)
+    st.refresh(doc)
+    assert st.item_of(doc, "licence")["status"] == C.OK and "111574" in st.item_of(doc, "licence")["from_list"] and st.item_of(doc, "w9")["status"] == C.OK
+    st.set_facts(doc, {"completion_date": "2027-07-01"}, SHIV)          # work running past the licence: the line opens again
+    assert st.item_of(doc, "licence")["status"] == C.OPEN
+
+    class Brain:
+        def __init__(self):
+            self.items, self.files = [], {}
+
+        def get_file(self, pid):
+            return self.files.get(pid)
+
+        def save_file(self, pid, f):
+            self.files[pid] = f
+
+        def add_item(self, pid, **kw):
+            self.items.append(kw)
+            return {"id": "i%d" % len(self.items)}
+    brain = Brain()
+    assert [r["days"] for r in d.reminders(brain, today=date(2027, 4, 10))] == [55]            # two months before 4 Jun 2027
+    assert d.reminders(brain, today=date(2027, 4, 20)) == []                                    # once per step
+    assert [r["days"] for r in d.reminders(brain, today=date(2027, 5, 10))] == [25]            # one month before: payments stop if not renewed
+    assert "payments stop" in brain.items[-1]["title"] and brain.items[-1]["owner"] == "shivansh"
+
+
+def test_an_email_saved_as_eml_is_read_with_its_header_and_attachments():
+    from email.message import EmailMessage
+    msg = EmailMessage()
+    msg["From"], msg["To"], msg["Subject"] = "A Contractor <contractor@example.com>", "pm@example.com", "Proposal 100 Example Drive"
+    msg.set_content("Attached is our proposal for $50,483.")
+    out = reader.extract(bytes(msg), "proposal.eml")
+    assert "contractor@example.com" in out["text"] and "$50,483" in out["text"] and "EMAIL HEADER" in out["text"]

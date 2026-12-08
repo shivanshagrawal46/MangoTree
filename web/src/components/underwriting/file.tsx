@@ -32,8 +32,9 @@ function last(i: Item): string {
   const p = (i.files || [])[(i.files || []).length - 1];
   if (i.confirmed) return `${i.confirmed.by_name}${i.confirmed.without_paper ? ", without a paper" : ""} · ${day(i.confirmed.at)}`;
   if (i.status === "rejected") return `Sent back${p ? ` · paper of ${day(p.uploaded_at)}` : ""}`;
+  if (i.status === "received" && i.answers?.length) return `Replied ${day(i.answers[i.answers.length - 1].at)} · ${i.answers[i.answers.length - 1].by_name ?? ""}`;
   if (i.status === "received") return p ? `Uploaded ${day(p.uploaded_at)} · ${p.uploaded_by_name ?? ""}` : "";
-  if (i.status === "ok") return p ? `Passed · ${day(p.uploaded_at)}` : "Filled in";
+  if (i.status === "ok") return i.from_list ? "From RKB's list" : p ? `Passed · ${day(p.uploaded_at)}` : "Filled in";
   return "";
 }
 
@@ -63,6 +64,7 @@ export function LinePanel({ f, item, onClose, run, save }: { f: UwFile; item: It
   const k = lineState(item), done = isDone(item), paper = (item.files || [])[(item.files || []).length - 1];
   const [vals, setVals] = React.useState<Record<string, string>>({});
   const [pw, setPw] = React.useState(""); const [note, setNote] = React.useState(""); const [why, setWhy] = React.useState(""); const [busy, setBusy] = React.useState(false);
+  const [reply, setReply] = React.useState("");
   const fileRef = React.useRef<HTMLInputElement>(null);
   const { upload, reading } = useUpload(f, save);
   const rd = paper?.reading;
@@ -96,7 +98,19 @@ export function LinePanel({ f, item, onClose, run, save }: { f: UwFile; item: It
         {f.me.can_confirm && !done && <>{" "}<button type="button" className={linkBtn} disabled={busy} onClick={() => act(uw.beforeClosingAgain(f.file_id, item.key), "A condition of closing again.")}>Make it a condition of closing again</button></>}</div>}
       <div><Lab>What is asked</Lab><div className="mt-0.5">{item.label}</div></div>
       <div><Lab>Why RKB needs it</Lab><div className="mt-0.5">{item.why}</div></div>
+      {item.from_list && <div className="text-[12.5px] text-good">Settled: {item.from_list}.</div>}
       {item.confirm && !done && <div className="text-[12.5px] text-info">{item.confirm}</div>}
+      {/* A reply in writing instead of a paper (Wes, 2 Dec 2026). RKB accepts it with its confirmation, or sends the line back. */}
+      {(item.answers?.length || !done) ? (
+        <div><Lab>Replies in writing</Lab>
+          {(item.answers || []).map((a, n) => (
+            <div key={n} className="mt-1 border-l-2 border-line pl-2 text-[12.5px]"><span className="text-muted">{a.by_name ?? a.by} · {day(a.at)}</span><div className="whitespace-pre-wrap">{a.text}</div></div>
+          ))}
+          {!done && <div className="mt-1.5 flex flex-col gap-1.5">
+            <textarea className={cn(input, "h-auto min-h-[64px] py-1.5")} placeholder="Answer this line in writing, instead of a paper. RKB reads it and accepts it or sends it back." value={reply} onChange={(e) => setReply(e.target.value)} />
+            <Button size="sm" className="h-8 self-start" disabled={busy || !reply.trim()} onClick={async () => { const r = await act(uw.answer(f.file_id, item.key, reply.trim()), "Reply sent. RKB will look at it."); if (r) setReply(""); }}>Send the reply</Button>
+          </div>}
+        </div>) : null}
       {item.checks.length > 0 && (
         <div><Lab>What the system checks on the paper</Lab>
           <ul className="mt-1 flex flex-col gap-1 text-[12.5px]">
@@ -117,7 +131,7 @@ export function LinePanel({ f, item, onClose, run, save }: { f: UwFile; item: It
       {item.fields.length > 0 && (
         <div><Lab>{done ? "On record" : "To fill in"}</Lab>
           {item.fields.map((x) => (
-            <div key={x.key} className="mt-1.5"><div className="text-[12px] text-muted">{x.label}</div>
+            <div key={x.key} className="mt-1.5"><div className="text-[12px] text-muted">{x.label}{x.optional ? " (optional)" : ""}</div>
               {done || !canFill ? <div className="font-medium">{String(item.values?.[x.key] ?? "") || <span className="text-faint font-normal">Not entered</span>}</div>
                 : <input className={input} type={x.type === "date" ? "date" : "text"} value={v(x.key)} onChange={(e) => setVals((s) => ({ ...s, [x.key]: e.target.value }))} autoComplete="off" />}
             </div>
@@ -212,7 +226,9 @@ export function FilePage({ f, run, save, go }: PageProps) {
                       return (
                         <tr key={i.key} onClick={() => setSel(sel === i.key ? null : i.key)} className={cn("cursor-pointer", sel === i.key ? "bg-accent-soft" : "hover:bg-sunken")}>
                           <td className={td}><span className="font-medium">{i.name}</span>
-                            {k === "back" && <span className="block text-critical text-[12px] truncate max-w-[52ch]">{i.reason}</span>}</td>
+                            {k === "back" && <span className="block text-critical text-[12px] truncate max-w-[52ch]">{i.reason}</span>}
+                            {k === "check" && i.answers?.length ? <span className="block text-muted text-[12px] truncate max-w-[52ch]">Replied: {i.answers[i.answers.length - 1].text}</span> : null}
+                            {i.from_list && isDone(i) ? <span className="block text-muted text-[12px] truncate max-w-[52ch]">{i.from_list}</span> : null}</td>
                           {group === "status" && <td className={cn(td, "text-muted")}>{PARTY[i.party]}</td>}
                           <td className={td}><Tag kind={tagOf(i)} /></td>
                           {!item && <><td className={cn(td, "text-muted text-[12px] whitespace-nowrap")}>{last(i)}</td>
