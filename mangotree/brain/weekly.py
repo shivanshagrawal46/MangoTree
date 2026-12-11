@@ -173,8 +173,9 @@ def _d(v: Any) -> str:
 
 #: Construction properties the weekly update leaves out, though they stay in the Construction list
 #: (admin, 2026-12-07: "remove the 904 bayshore property from weekly report" — no site work logged since
-#: September 2025, so its page only ever said so).
-LEFT_OUT = frozenset({"bayshore_904"})
+#: September 2025, so its page only ever said so). Lodestone since 2026-12-11 ("remove the lodestone from the
+#: weekly update"): the contractor logged all work complete on 20 November.
+LEFT_OUT = frozenset({"bayshore_904", "lodestone"})
 
 
 def construction_ids(store: BrainStore) -> List[str]:

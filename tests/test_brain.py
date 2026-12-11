@@ -1771,13 +1771,14 @@ def test_the_weekly_writer_sees_what_rkb_did_with_a_bill_and_the_mornings_emails
     assert len(got) == 1 and "Please send photos. Account [number]" in got[0] and "manjunath" in got[0]
 
 
-def test_weekly_leaves_out_904_bayshore_though_it_stays_in_construction():
-    # admin, 2026-12-07: "remove the 904 bayshore property from weekly report"
+def test_weekly_leaves_out_904_bayshore_and_lodestone_though_they_stay_in_construction():
+    # admin, 2026-12-07: "remove the 904 bayshore property from weekly report"; 2026-12-11: "remove the lodestone"
     import mongomock
     from types import SimpleNamespace
     from mangotree.brain.weekly import construction_ids
     db = mongomock.MongoClient().db
     db.property_files.insert_many([{"property_id": "bayshore_904", "stage": {"stage": "construction"}},
+                                   {"property_id": "lodestone", "stage": {"stage": "construction"}},
                                    {"property_id": "durham_st", "stage": {"stage": "construction"}},
                                    {"property_id": "tahona", "stage": {"stage": "listed"}}])
     assert construction_ids(SimpleNamespace(files=db.property_files)) == ["durham_st"]
