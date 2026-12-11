@@ -114,6 +114,11 @@ CONTRACTOR_PAPERS = ("licence", "liability", "workers_comp", "w9")
 TITLE_HANDLES = ("identity", "owners_all")
 #: The title company's papers RKB collects. One paper is read once against all of them (``routes.uw_upload``).
 TITLE_PAPERS = ("commitment", "searches", "taxes", "liens_clear", "foreclosure_status", "payoff_letters", "settlement", "cpl", "endorsements")
+#: Every title paper is due at closing, on the last step, and none holds the file, the documents or the signature (Shivansh, 10 Dec 2026:
+#: "the title company things we don't need that at files section time, we need that at the time of closing means at the last section").
+#: These are the ones that were asked on the file until then. They are still conditions of the loan, so the commitment letter goes on
+#: listing them while they are open; the money stays locked until they are done.
+TITLE_CONDITIONS = ("commitment", "searches", "taxes", "liens_clear", "foreclosure_status")
 
 
 def build(facts: Dict[str, Any], assessment: Optional[Dict[str, Any]] = None, on_file: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
@@ -351,6 +356,7 @@ def build(facts: Dict[str, Any], assessment: Optional[Dict[str, Any]] = None, on
     # company"); Wes is never asked for them. RKB still reads each one: it is how RKB knows it will be insured, for how much and where,
     # and what must be cleared. They are split into sub-lines because title companies send them in pieces (Michele Dr: pre-title docs,
     # then a commitment, then an affidavit), and one paper the title company sends is read once and ticks every sub-line it covers.
+    # All of them are due at closing (10 Dec 2026): they are asked on the last step and hold the money, never the file.
     staying_names = " and ".join(l["holder"] for l in staying)
     title_checks = ["Proposed insured reads exactly: %s, its successors and/or assigns" % LENDER_NAME,
                     "Amount of insurance is the note amount, %s, or more" % note,
@@ -363,17 +369,16 @@ def build(facts: Dict[str, Any], assessment: Optional[Dict[str, Any]] = None, on
         title_checks.append("Ground rent: none, or redeemed and insured as fee simple")
     add(_item("commitment", TITLE, "Title commitment: RKB insured, for the note amount, in the right position",
               "It says who owns the house, what is against it, and that RKB's lien can be insured where we expect. The documents are written from it.",
-              hard=True, foreclosure=True, checks=title_checks))
+              when=CLOSING, hard=True, foreclosure=True, checks=title_checks))
     add(_item("searches", TITLE, "Judgment, lien and bankruptcy searches on every signer",
-              "A judgment or a bankruptcy against a signer can sit ahead of RKB or stop the loan. The title company runs them; they often come with the commitment.", hard=True,
-              checks=["Run on every person signing%s" % (" and on the company" if owner == S.LLC else ""), "Clear, or every item is to be paid at closing", "No open bankruptcy"]))
-    add(_item("taxes", TITLE, "Property tax, water and city-lien certificate", "Taxes and city charges come ahead of every lender.", hard=True,
+              "A judgment or a bankruptcy against a signer can sit ahead of RKB or stop the loan. The title company runs them; they often come with the commitment.",
+              when=CLOSING, hard=True, checks=["Run on every person signing%s" % (" and on the company" if owner == S.LLC else ""), "Clear, or every item is to be paid at closing", "No open bankruptcy"]))
+    add(_item("taxes", TITLE, "Property tax, water and city-lien certificate", "Taxes and city charges come ahead of every lender.", when=CLOSING, hard=True,
               checks=["No tax sale and no tax-sale certificate outstanding", "Taxes, water and city charges paid, or paid on the settlement statement"]))
     add(_item("liens_clear", TITLE, "Every other lien on the title cleared", "Anything else recorded against the house (an old deed of trust, a financing statement, "
-              "a judgment) is released at closing or insured over in writing, or it sits ahead of RKB.", hard=True, foreclosure=True,
+              "a judgment) is released at closing or insured over in writing, or it sits ahead of RKB.", when=CLOSING, hard=True, foreclosure=True,
               checks=["Each lien or financing statement on the title other than %s is released at closing, or the title company confirms in writing that it insures over it"
                       % (staying_names or "RKB's own")]))
-    # Closing day: made for the day itself, so they hold the money, not the file.
     late = [l for l in staying if l["arrears"] > 0 or l["status"] != E.LIEN_CURRENT]
     if paid_off or late:
         figs = (["Payoff letter from %s good through the closing date, for the amount to the day" % l["holder"] for l in paid_off] +
@@ -382,7 +387,7 @@ def build(facts: Dict[str, Any], assessment: Optional[Dict[str, Any]] = None, on
                   "A mortgage paid off must be released, not just paid; one brought up to date must be cured to the dollar.", when=CLOSING, hard=True, foreclosure=True,
                   checks=figs + ["The settlement statement pays exactly these amounts"]))
     if kind == E.KIND_C:
-        add(_item("foreclosure_status", TITLE, "Written status of the old lender's foreclosure, with any sale date", "RKB must close before a sale date, with time to spare.", hard=True,
+        add(_item("foreclosure_status", TITLE, "Written status of the old lender's foreclosure, with any sale date", "RKB must close before a sale date, with time to spare.", when=CLOSING, hard=True,
                   checks=["From the lender or its foreclosure attorney", "Says whether a sale is set, and when"]))
     add(_item("settlement", TITLE, "Settlement statement for RKB's approval", "No loan money goes to the owner, and every fee is one we agreed.", when=CLOSING, hard=True,
               checks=["Lender is %s" % LENDER_NAME, "The loan amount shown is the note amount, %s" % note, "Cash to the borrower is $0.00",
@@ -394,7 +399,7 @@ def build(facts: Dict[str, Any], assessment: Optional[Dict[str, Any]] = None, on
     add(_item("cpl", TITLE, "Closing protection letter and the agent's wire instructions", "The insurer stands behind the settlement agent who holds our money.", when=CLOSING,
               checks=["Closing protection letter addressed to %s" % LENDER_NAME, "Wire instructions on the agent's letterhead"],
               fields=[_f("wire_confirmed_by_phone", "Wire details confirmed by phone with", "text"), _f("wire_confirmed_on", "On", "date")]))
-    add(_item("endorsements", TITLE, "Construction-loan endorsement agreed in writing", "Later draws must be insured in the same position as the first dollar.",
+    add(_item("endorsements", TITLE, "Construction-loan endorsement agreed in writing", "Later draws must be insured in the same position as the first dollar.", when=CLOSING,
               checks=["The insurer's written agreement to issue the construction-loan (ALTA 32 family) endorsement, and what it asks of RKB"]))
     add(_item("recording", TITLE, "The %s is recorded" % instrument.lower(), "No money moves, and no work starts, until this is confirmed.", when=CLOSING, file=False, hard=True, foreclosure=True,
               fields=[_f("recorded_on", "Recorded on", "date"), _f("reference", "Book and page, or instrument number"), _f("confirmed_by", "Confirmed by (at the title company)")]))
@@ -494,6 +499,8 @@ def _from_the_lists(items: List[Dict[str, Any]], facts: Dict[str, Any], on_file:
                 i["required"] = False
                 i["handled_by"] = by
                 i["name"] = "%s · %s handles it" % (NAMES.get(i["key"], i["name"]), by)
+                if i["when"] == FILE:
+                    i["when"] = CLOSING     # the title company's work: shown with its other things at closing, never on the file (10 Dec 2026)
 
 
 def merge(old: List[Dict[str, Any]], new: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

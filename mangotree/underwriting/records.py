@@ -143,10 +143,12 @@ def file_block(doc: Dict[str, Any]) -> str:
     if fc:
         out.append("Foreclosure test: %s left for RKB against %s of RKB's money; %s." % (_money(fc.get("left_for_rkb")), _money(fc.get("rkb_out")), "passes" if fc.get("passed") else "FAILS"))
     out += ["Note: %s" % x for x in a.get("notices") or []]
-    out += ["", "THE LINES OF THE FILE (what each person owes before closing)"]
+    out += ["", "THE LINES OF THE FILE (what each person owes, and when it is due)"]
+    due = {C.FILE: "due now, before the documents", C.CLOSING: "due at closing", C.AFTER: "due after closing"}
     for i in doc.get("items") or []:
         state = {C.OK: "done", C.RECEIVED: "received, being checked", C.REJECTED: "sent back", C.OPEN: "not received"}.get(i.get("status"), i.get("status"))
-        out.append("- %s (%s, %s): %s%s%s" % (i.get("name") or i["label"], C.PARTY_LABEL.get(i["party"], i["party"]), "needed" if i.get("required", True) else "optional", state,
+        out.append("- %s (%s, %s, %s): %s%s%s" % (i.get("name") or i["label"], C.PARTY_LABEL.get(i["party"], i["party"]), "needed" if i.get("required", True) else "optional",
+                                                 due.get(i.get("when"), "due now, before the documents"), state,
                                              (". Sent back because: " + i["reason"]) if i.get("status") == C.REJECTED and i.get("reason") else "",
                                              ". Allowed after closing" if i.get("deferred") else ""))
     pr = doc.get("photo_review")

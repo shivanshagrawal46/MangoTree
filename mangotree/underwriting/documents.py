@@ -552,8 +552,9 @@ def commitment(c: Ctx) -> List[Dict[str, Any]]:
     # RKB's own lines (the ARV file, Manju Sir's look at the budget, an exception) are RKB's steps,
     # not conditions the Borrower satisfies: they are not printed in a letter the Borrower signs.
     # Nor is the line that asks ROI Blocks for the builder's cost: that is between RKB and ROI Blocks.
-    open_lines = [i for i in c.doc.get("items") or [] if i["when"] == C.FILE and i.get("required", True) and i.get("status") != C.OK and i["party"] != C.RKB
-                  and i["key"] not in NOT_FOR_BORROWER]
+    # The title papers are asked at closing, on the last step (10 Dec 2026), and are still conditions of the loan: the letter lists them as before.
+    open_lines = [i for i in c.doc.get("items") or [] if (i["when"] == C.FILE or i["key"] in C.TITLE_CONDITIONS) and i.get("required", True) and i.get("status") != C.OK
+                  and i["party"] != C.RKB and i["key"] not in NOT_FOR_BORROWER]
     n = 0
     for party in C.PARTY_ORDER:
         rows = [i for i in open_lines if i["party"] == party]

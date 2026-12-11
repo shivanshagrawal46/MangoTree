@@ -29,7 +29,9 @@ function Rows({ rows, sel, pick, goes }: { rows: Item[]; sel: string | null; pic
       <tr key={i.key} onClick={() => pick(i.key)} className={cn("cursor-pointer", sel === i.key ? "bg-accent-soft" : "hover:bg-sunken")}>
         <td className={td}><span className="font-medium">{i.name}</span></td><td className={cn(td, "text-muted")}>{PARTY[i.party]}</td>
         {goes && <td className={cn(td, "text-muted")}>{GOES[i.key] || "RKB"}</td>}
-        <td className={td}><Status tone={lineState(i)} /></td><td className={cn(td, "text-muted text-[12px]")}>{record(i)}</td>
+        {/* What the picked title company does itself is not asked of anyone: it says so, as on the file page, instead of "Needed". */}
+        <td className={td}>{i.handled_by && !isDone(i) ? <span className="text-[12px] text-muted whitespace-nowrap">{i.handled_by} handles it</span> : <Status tone={lineState(i)} />}</td>
+        <td className={cn(td, "text-muted text-[12px]")}>{record(i)}</td>
       </tr>))}</tbody>
   );
 }

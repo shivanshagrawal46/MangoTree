@@ -152,8 +152,14 @@ def test_the_commitment_letter_lists_exactly_the_compulsory_lines_still_open():
     letter = _text(_by(D.build(doc))["commitment_letter"])
     assert "Title commitment" in letter and "Photos" not in letter      # optional lines are not conditions
     assert "Patriot Act form to RKB's custodian." not in letter          # completed at the table, not a condition before it (8 Dec 2026)
+    # the title papers are asked at closing (10 Dec 2026) and stay conditions in the letter until they are in
+    assert next(i for i in doc["items"] if i["key"] == "commitment")["when"] == C.CLOSING
     for i in doc["items"]:
         if i["when"] == C.FILE and i["required"]:
+            i["status"] = C.OK
+    assert "Title commitment" in _text(_by(D.build(doc))["commitment_letter"])
+    for i in doc["items"]:
+        if i["key"] in C.TITLE_CONDITIONS:
             i["status"] = C.OK
     assert "Every condition of the file has been satisfied" in _text(_by(D.build(doc))["commitment_letter"])
 

@@ -205,8 +205,8 @@ export function FilePage({ f, run, save, go }: PageProps) {
               className={cn("px-3 py-1.5 border-r border-line last:border-r-0 text-[13px]", stage === k ? "bg-accent-soft text-accent font-semibold" : "text-muted hover:bg-sunken")}>{l}{n ? <span className="ml-1.5 tnum">{n}</span> : null}</button>;
           })}
         </span>
-        <span className="text-[12.5px] text-muted">{stage === "file" ? "Before closing: the documents are written from these. The title company's commitment and tax certificate come now; RKB takes them from the title company directly."
-          : stage === "closing" ? "On the day: signed at the table, or brought by the title company (settlement statement, payoff letters, closing protection letter, Patriot Act form). The money moves only when all are done."
+        <span className="text-[12.5px] text-muted">{stage === "file" ? "Before closing: the documents are written from these. The title company's papers are not asked here; they are due at closing."
+          : stage === "closing" ? "At closing: what is signed at the table, and every paper of the title company (commitment, searches, tax certificate, payoff letters, settlement statement, closing protection letter). RKB takes these from the title company directly. The money moves only when all are done."
           : "After closing: the papers that come back (original note and recorded deed of trust to the custodian), the monthly mortgage proof, the final lien release."}</span>
       </div>
       <Panel className="px-3.5 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-2.5">

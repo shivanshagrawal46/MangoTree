@@ -548,7 +548,9 @@ def test_review_and_sign_opens_only_when_every_step_before_it_is_complete():
     assert not doc["gates"]["can_fund"]                                  # recording, no-work and the no-lien covenant still hold the money
     # and, since 8 Dec 2026, what the owner signs at the table (vacant, not owner-occupied) and the Patriot Act form sent to the custodian
     # and the title company's closing-day papers, which RKB takes from the title company directly (call of 8 Dec 2026)
-    assert {w["key"] for w in doc["gates"]["waiting_closing"]} == {"no_work", "no_lien", "recording", "occupancy", "identity", "settlement", "cpl", "contract"}
+    # and, since 10 Dec 2026, every title paper: the commitment, the searches, the tax certificate and the other liens are due at closing, not on the file
+    assert {w["key"] for w in doc["gates"]["waiting_closing"]} == {"no_work", "no_lien", "recording", "occupancy", "identity", "settlement", "cpl", "contract",
+                                                                   "commitment", "searches", "taxes", "liens_clear"}
     _finish(doc, C.CLOSING)
     assert doc["gates"]["can_fund"] and not doc["gates"]["foreclosure_file"]["complete"]     # the original note and the recorded copy are still to come back
     _finish(doc, C.AFTER)
@@ -751,8 +753,15 @@ def test_an_email_saved_as_eml_is_read_with_its_header_and_attachments():
 def test_the_title_papers_are_rkbs_to_collect_and_one_paper_ticks_every_part_it_covers():
     s, doc = _file(MICHELE)
     k = {i["key"]: i for i in doc["items"]}
+    # due at closing, on the last step: they hold the money, never the file (Shivansh, 10 Dec 2026)
     for key in ("commitment", "searches", "taxes", "liens_clear"):
-        assert k[key]["required"] and k[key]["when"] == C.FILE and k[key]["party"] == C.TITLE and key in C.TITLE_PAPERS
+        assert k[key]["required"] and k[key]["when"] == C.CLOSING and k[key]["party"] == C.TITLE and key in C.TITLE_PAPERS
+    assert not [i for i in doc["items"] if i["party"] == C.TITLE and i["when"] == C.FILE]
+    assert not [w for w in doc["gates"]["waiting_file"] if w["key"] in C.TITLE_PAPERS]
+    assert {"commitment", "searches", "taxes", "liens_clear"} <= {w["key"] for w in doc["gates"]["waiting_closing"]}
+    # what a picked title company handles itself (who must sign) is shown with its other things at closing, not on the file
+    picked = {i["key"]: i for i in C.build(doc["facts"], doc["assessment"], on_file={"title": {"short": "KVS"}})}
+    assert k["owners_all"]["when"] == C.FILE and picked["owners_all"]["when"] == C.CLOSING and picked["owners_all"]["handled_by"] == "KVS"
     assert any("second position: SPS stays" in c for c in k["commitment"]["checks"])
     assert any("Reinstatement quote from SPS" in c for c in k["payoff_letters"]["checks"]) and any("Payoff letter from Aqua Finance" in c for c in k["payoff_letters"]["checks"])
     assert any("30 days" in c for c in k["mortgage_statement"]["checks"])
