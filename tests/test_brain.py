@@ -1749,6 +1749,28 @@ def test_weekly_work_done_is_the_proposal_weighted_by_price_and_a_persons_figure
     assert week_start(datetime(2026, 11, 30, 13, tzinfo=timezone.utc)) == datetime(2026, 11, 23, tzinfo=timezone.utc)
 
 
+def test_the_weekly_writer_sees_what_rkb_did_with_a_bill_and_the_mornings_emails():
+    """11 Dec 2026: the update asked for a bill Manjunath Sir had approved an hour before, and for one paid in November."""
+    from datetime import timedelta
+    from types import SimpleNamespace
+    import mongomock
+    from mangotree.brain.store import now
+    from mangotree.brain.weekly import Weekly
+    db = mongomock.MongoClient(tz_aware=True).db
+    at = datetime(2026, 12, 11, 11, 18, tzinfo=timezone.utc)
+    db.bill_tracking.insert_many([{"bill_id": 1, "steps": {"manju_approved": {"at": at}}}, {"bill_id": 2, "steps": {"manju_approved": {"at": at}, "paid": {"at": at}}}, {"bill_id": 3, "steps": {"paid": None}}])
+    mail = lambda sha, hours, text: {"source_type": "email", "property_ids": ["oak_st"], "sha256": sha, "date": now() - timedelta(hours=hours), "subject": "Bill", "author_person_id": "manjunath", "body_clean": text}
+    db.artifacts.insert_many([mail("new", 1, "Please send  photos. Account 1234567890"), mail("read", 2, "Read at six"), mail("old", 40, "Two days ago")])
+    db.property_activity.insert_one({"property_id": "oak_st", "sha": "read", "at": now()})
+    w = Weekly.__new__(Weekly)
+    w.mongo, w.store = SimpleNamespace(db=db), SimpleNamespace(activity=db.property_activity)
+    assert w._our_step({"bill_id": 1}) == " · AT RKB: approved by Manjunath Sir 11 Dec"
+    assert w._our_step({"bill_id": 2}).endswith("marked paid by JP Sir 11 Dec") and w._our_step({"bill_id": 3}) == w._our_step({"bill_id": 4}) == ""
+    assert w._videos({"files": [{"ext": "mp4"}, {"ext": ".MOV"}, {"ext": "pdf"}]}) == " · 2 VIDEOS POSTED, not viewed by you" and w._videos({}) == ""
+    got = w._last_emails("oak_st")
+    assert len(got) == 1 and "Please send photos. Account [number]" in got[0] and "manjunath" in got[0]
+
+
 def test_weekly_leaves_out_904_bayshore_though_it_stays_in_construction():
     # admin, 2026-12-07: "remove the 904 bayshore property from weekly report"
     import mongomock
@@ -1759,6 +1781,45 @@ def test_weekly_leaves_out_904_bayshore_though_it_stays_in_construction():
                                    {"property_id": "durham_st", "stage": {"stage": "construction"}},
                                    {"property_id": "tahona", "stage": {"stage": "listed"}}])
     assert construction_ids(SimpleNamespace(files=db.property_files)) == ["durham_st"]
+
+
+def test_weekly_pdf_goes_to_the_four_once_a_week(monkeypatch):
+    # admin, 2026-12-07: "send the pdf now and make it automatic"
+    import mongomock
+    from types import SimpleNamespace
+    from mangotree.brain import weeklypdf as wp
+    week = datetime(2026, 11, 30, tzinfo=timezone.utc)
+    page = {"week": week, "week_end": week + timedelta(days=6), "written_at": datetime(2026, 12, 7, 12, 3, tzinfo=timezone.utc),
+            "properties": [{"property_id": "durham_st", "name": "1631 North Durham St", "status": "concerns", "where": "Slab poured.",
+                            "work": {"percent": 42, "lines": 10, "entered": 0}, "phase": "framing", "finish": "31 Dec", "photos": [],
+                            "who": [{"person": "manjunath", "what": "Approve the <draw>", "mark": "late"}],
+                            "asks": {"wes": {"questions": ["Underpinning?"]}}, "attention": ["No permit on record."]}]}
+    html = wp.build_html(page, {})
+    assert "Update of Monday 7 December 2026" in html and "the week 30 November – 6 December" in html
+    assert "1631 North Durham St" in html and "Approve the &lt;draw&gt;" in html and "To Wes · 1 questions" in html
+    db = mongomock.MongoClient().db
+    queued = []
+
+    class Box:
+        coll = db.outbox
+
+        def queue(self, **k):
+            queued.append(k)
+            db.outbox.insert_one({"kind": k["kind"], "ref": k["ref"], "status": "queued", "outbox_id": "ob-1"})
+            return {"outbox_id": "ob-1", "status": "queued"}
+    w = wp.WeeklyPdf(SimpleNamespace(db=db), outbox=Box(), printer=lambda h: b"%PDF-1.7 test")
+    monkeypatch.setattr(wp.WeeklyPdf, "page", lambda self, week=None: page)
+    monkeypatch.setattr(wp.WeeklyPdf, "photos", lambda self, p: {})
+    out = w.send()
+    assert out["status"] == "queued" and out["week"] == "2026-11-30" and len(queued) == 1
+    q = queued[0]
+    assert [a for _, a in q["to"]] == ["rakesh@mtreh.com", "manjunath@mtreh.com", "jp@mtreh.com", "shivansh@mtreh.com"]
+    assert q["kind"] == "weekly_pdf" and q["ref"] == "2026-11-30" and q["subject"] == "Construction weekly update · Monday 7 December 2026"
+    assert q["attachments"][0][0] == "Construction weekly update 7 December 2026.pdf" and q["attachments"][0][1].startswith(b"%PDF")
+    again = w.send()                                                         # the same week is never emailed twice
+    assert again["deduped"] and len(queued) == 1
+    monkeypatch.setattr(wp.WeeklyPdf, "page", lambda self, week=None: {"week": None, "properties": []})
+    assert w.send()["status"] == "skipped"
 
 
 def test_weekly_never_gives_rakesh_sir_a_bill_and_the_email_becomes_a_draft_only_when_opened(monkeypatch):

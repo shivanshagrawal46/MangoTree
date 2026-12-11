@@ -1,8 +1,10 @@
 """Weekly update: one page per construction property, read top to bottom (admin, 2026-12-01).
 
-Every Monday morning, for each property in the Construction list, one Opus 5.5 call reads the
-week's records — the contractor's daily logs, the latest site reading of the photos, the bills
-and approved change orders, the open to-dos, the file — and writes only what matters:
+Every Thursday morning, for each property in the Construction list, one Opus 5.5 call reads the
+week's records — the contractor's daily logs, the latest site reading of the photos, Kelly's draw
+report, the bills and approved change orders, the open to-dos, the file — and writes only what matters.
+(Thursday since 2026-12-10: Rakesh Sir's schedule of 7 December has Kelly send the draw sheet and next
+week's projections on Wednesday, the system write the update on Thursday, and the team meet on Monday.)
 
 * where the job stands in two sentences, the status and the finish date;
 * at most three things that need attention, and who has to do what (one line each);
@@ -14,6 +16,11 @@ What keeps it honest:
   in code. The model only judges, line by line of the proposal, how far the work it can see in the
   logs and photos has gone; the percentage is those lines weighted by their price. A figure
   Manjunath Sir enters for a line on the money sheet replaces the model's for that line.
+* Kelly's draw report (``drawsheet.py``) is read and checked in code, cell by cell; the model only says
+  whether the logs and photos show each line of it, and what it says is dropped if it names a sum or a
+  date that is not in the records.
+* What it writes are notes; ``polish.py`` turns them into plain, full sentences without codes, and code checks
+  that every amount, date and name is the note's. A line that fails is shown as it was noted (2026-12-10).
 * Bills: Manjunath Sir approves, JP Sir pays once approved. Rakesh Sir is never asked to decide
   whether a bill is paid (admin, 2026-12-01).
 * An email is not a draft until someone presses "Review and send": then it is put on To reply,
@@ -23,7 +30,9 @@ Collection: ``weekly_updates`` (one row per property per week; ``week`` is the f
 """
 from __future__ import annotations
 
+import copy
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -31,12 +40,14 @@ from mangotree.core import eastern
 from mangotree.core.logging import logger
 from mangotree.storage.mongo import Mongo
 
-from . import prompts, snapshot
+from . import drawsheet, polish, prompts, snapshot
 from .buildertrend import Buildertrend, PAID, usd
 from .llm import BrainError, cost_of, structured
 from .store import BrainStore, name_of, now
 
 DAYS = 7
+#: Thursday, the day after Kelly's draw sheet is due (Rakesh Sir, 2026-12-07). Monday is 0.
+WRITE_DAY = 3
 #: Who the questions go to, and who is copied. JP Sir goes in Bcc by the rule in drafts.py.
 ASK_TO = {"wes": {"name": "Wes Stone", "email": "wes@roiblocks.com"}, "kelly": {"name": "Kelly Stone", "email": "kelly@roiblocks.com"}}
 ASK_CC = [{"name": "Manjunath", "email": "manjunath@mtreh.com"}]
@@ -60,9 +71,10 @@ WRITE
   (whose date it is, or why it is in doubt). When the contractor has logged the work complete,
   finish is "Done 20 Nov" (the day of that log) and finish_note what is left ("walkthrough 2 Dec").
 * figures — exactly two figures that matter most for THIS property this week, each a label of at
-  most 3 words and a value of at most 6 words (for example "Drawn vs done" / "43% vs 30–35%",
-  "Waiting on us" / "$2,835 bill to approve", "Permit" / "Not confirmed"). Take every number from
-  the records exactly. The count of logs and photos is shown already; do not repeat it.
+  most 3 words and a value of at most 6 words (for example "Waiting on us" / "$2,835 bill to approve", "Permit" / "Not confirmed"). Take every number from
+  the records exactly. The page already shows the count of logs and photos, how much of the work is
+  done, and how much Kelly's sheet has drawn: never use those as a figure, and never write a share of
+  work done anywhere on the page (an older one in the records is out of date).
 * attention — at most three points, most serious first, each at most 14 words: a fact with its
   date, not advice.
 * who — at most five lines, the most pressing, one per thing: who must do what, at most 10 words.
@@ -72,6 +84,11 @@ WRITE
   approved — and say what shows it in the line ("Signed CO-0004: approved by Wes 30 Nov").
   BILLS: Manjunath Sir approves the bills; JP Sir pays a bill once it is approved. Rakesh Sir
   never decides whether a bill is paid — never give Rakesh Sir a bill to approve, hold or pay.
+  A bill marked "AT RKB: approved by Manjunath Sir" needs no approval: it is with JP Sir to pay. One marked "AT RKB: ... marked
+  paid by JP Sir" is settled, whatever Buildertrend says: leave it out. When an
+  email shows RKB has already asked Kelly or Wes about a bill, do not write "approve or query": the line is
+  theirs, to answer it ("Answer Manjunath Sir's questions on the $9,491.11 bill").
+  Never cite a section number (§) or write "listed in": name the things themselves.
   A bill in review belongs to Manjunath Sir ("Approve or query Repair-7, $2,835").
 * phase — where the job visibly stands.
 * line_work — EVERY proposal line given (by key), each with how far its work has gone over the
@@ -93,8 +110,28 @@ WRITE
   a blank line after the greeting, after that line, and between the questions. End with the last
   question; the sign-off is added. Leave a person's questions empty when
   there is nothing to ask them. Do not ask what RKB already asked this week and is waiting on,
-  unless it is overdue — then say it is a reminder. Do not ask Wes or Kelly about RKB's own
+  unless it is overdue — then say it is a reminder. Do not ask who someone is when the record says it.
+  You cannot see a log's videos. Such a log is never empty or without detail: say its videos were not
+  viewed, and ask for what is missing beside them (a written list, by trade). Do not ask Wes or Kelly about RKB's own
   payments.
+* draw — KELLY'S DRAW REPORT at the end of the record, when there is one. One entry for EVERY line of it
+  that has a key ([s0d1], [s0p1] ...), and nothing else; an empty list when there are no keys.
+  - seen: what the photos and logs show of that line's own work, taken to the "after" share.
+    "shown": the site photos (or the reading of them) show it done to about that share.
+    "logged": a contractor's log says it is done, and no photo shows it. His word is not a sighting.
+    "partly": photos or logs show some of that line's own work, and the note names it.
+    "not_shown": nothing shows it. A room or item never photographed or logged is not_shown, never partly.
+    A line for materials is judged by the materials being on site or in use. For a projected line, work
+    since the sheet was sent counts.
+  - note: at most 14 words, the log or photo it rests on with its date ("8 Dec log and photos: oak sanded
+    upstairs"), or what is missing ("No bathroom photo since 26 Nov"). Never repeat the line's amount.
+    Being billed, drawn or projected is never evidence that the work is done.
+  The sheet's figures are exact: take any sum or share from it as written, never work one out. Its shares
+  are of money drawn, not of work done, so they never count for line_work.
+  Use the report in the rest of the page: what Kelly plans for the coming week belongs in "where" or in
+  an attention point when it matters; a line drawn to 100% that the site does not show, a check the
+  system made on the sheet, or a projection that was not carried out, is a question for Kelly. When this
+  week's sheet has NOT arrived, ask Kelly for it. When Kelly has sent none for this job, do not mention it.
 """
 
 _WHO = {"type": "object", "additionalProperties": False, "required": ["person", "other_name", "what", "mark", "item_id"],
@@ -104,7 +141,7 @@ _ASK = {"type": "object", "additionalProperties": False, "required": ["questions
         "properties": {"questions": {"type": "array", "items": {"type": "string"}}, "subject": {"type": "string"}, "body": {"type": "string"}}}
 SCHEMA = {
     "type": "object", "additionalProperties": False,
-    "required": ["status", "where", "finish", "finish_note", "figures", "attention", "who", "phase", "line_work", "work_basis", "asks"],
+    "required": ["status", "where", "finish", "finish_note", "figures", "attention", "who", "phase", "line_work", "work_basis", "asks", "draw"],
     "properties": {
         "status": {"type": "string", "enum": STATUS_ORDER},
         "where": {"type": "string"}, "finish": {"type": "string"}, "finish_note": {"type": "string"},
@@ -117,6 +154,8 @@ SCHEMA = {
                                                  "properties": {"key": {"type": "string"}, "percent": {"type": "integer"}}}},
         "work_basis": {"type": "string"},
         "asks": {"type": "object", "additionalProperties": False, "required": ["wes", "kelly"], "properties": {"wes": _ASK, "kelly": _ASK}},
+        "draw": {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["key", "seen", "note"],
+                                            "properties": {"key": {"type": "string"}, "seen": {"type": "string", "enum": drawsheet.SEEN}, "note": {"type": "string"}}}},
     },
 }
 
@@ -151,6 +190,7 @@ class Weekly:
         self.store = store or BrainStore(mongo)
         self.bt = Buildertrend(mongo)
         self.coll = mongo.db["weekly_updates"]
+        self.draws = drawsheet.DrawSheets(mongo)
 
     def ensure_indexes(self) -> None:
         self.coll.create_index([("week", -1), ("property_id", 1)], unique=True)
@@ -188,6 +228,39 @@ class Weekly:
             out = [{"photo_id": p["photo_id"], "caption": p.get("title") or "", "date": p.get("date")} for p in self.bt.latest_photos(pid, limit=3)]
         return out[:3]
 
+    def _papers(self, b: Dict[str, Any]) -> str:
+        """What is attached to a bill, as the bill check read it, so that nobody is asked for a receipt RKB already has."""
+        names = [n for n in b.get("file_names") or [] if n][:3]
+        if not names or b.get("holdback"):
+            return ""
+        read = self.mongo.db["bill_checks"].find_one({"bill_id": b.get("bill_id")}, {"_id": 0, "reading.papers.title": 1, "reading.papers.says": 1}) or {}
+        says = [str(p.get("says") or "")[:260] for p in (read.get("reading") or {}).get("papers") or [] if p.get("says")][:2]
+        return f"\n  attached: {', '.join(names)}" + (f". The papers say: {' '.join(says)}" if says else "")
+
+    @staticmethod
+    def _videos(l: Dict[str, Any]) -> str:
+        n = sum(1 for f in l.get("files") or [] if str(f.get("ext") or "").lower().lstrip(".") in ("mp4", "mov", "m4v", "avi"))
+        return f" · {n} VIDEO{'S' if n > 1 else ''} POSTED, not viewed by you" if n else ""
+
+    def _our_step(self, b: Dict[str, Any]) -> str:
+        """What RKB itself has done with a bill: Buildertrend goes on saying "In review" after Manjunath Sir has approved it here."""
+        steps = (self.mongo.db["bill_tracking"].find_one({"bill_id": b.get("bill_id")}, {"_id": 0, "steps": 1}) or {}).get("steps") or {}
+        said = [f"{word} {_d(eastern.to_et(steps[k]['at']))}" for k, word in (("manju_approved", "approved by Manjunath Sir"), ("paid", "marked paid by JP Sir")) if (steps.get(k) or {}).get("at")]
+        return f" · AT RKB: {', '.join(said)}" if said else ""
+
+    def _last_emails(self, pid: str) -> List[str]:
+        """Emails that came or went after the property file was last read (it is read at 6 and 11 am): what RKB asked this morning is not asked again."""
+        read = {a.get("sha") for a in self.store.activity.find({"property_id": pid, "at": {"$gte": now() - timedelta(days=3)}}, {"sha": 1})}
+        out = []
+        for a in self.mongo.db["artifacts"].find({"source_type": "email", "property_ids": pid, "date": {"$gte": now() - timedelta(days=1)}},
+                                                 {"sha256": 1, "date": 1, "subject": 1, "body_clean": 1, "author_person_id": 1}).sort("date", -1).limit(12):
+            body = " ".join(str(a.get("body_clean") or "").split())
+            if a.get("sha256") in read or not body:
+                continue
+            body = re.sub(r"\d{9,}", "[number]", body)
+            out.append(f"- {eastern.to_et(a['date']):%d %b, %H:%M} ET · from {a.get('author_person_id') or 'someone else'} · “{a.get('subject') or ''}”: {body[:900]}")
+        return out[:8]
+
     def _record(self, pid: str, start: datetime, logs, reading, lines) -> str:
         f = self.store.get_file(pid) or {}
         st = f.get("stage") or {}
@@ -197,7 +270,9 @@ class Weekly:
         out += ["WHERE THE DEAL STANDS (the property file)", f"Stage: {st.get('stage')}. {st.get('one_line') or ''}",
                 f"On site now: {st.get('site_now') or 'nothing recorded'}",
                 f"Completion date on record: {_d(st.get('construction_expected')) or 'none'}. {st.get('construction_basis') or ''}",
-                f"Headline: {f.get('headline') or ''}", "", (f.get("status") or "")[:5000], "", "TO WATCH:"]
+                f"Headline: {f.get('headline') or ''}"]
+        out += [f"Contractor: {str(x.get('value') or '')[:400]}" for x in f.get("facts") or [] if x.get("key") == "Contractor"][:1]
+        out += ["", (f.get("status") or "")[:5000], "", "TO WATCH:"]
         out += [f"- {w}" for w in (f.get("watch") or [])[:15]]
         out += ["", f"OPEN TO-DOS (today is {today:%Y-%m-%d}):"]
         for i in f.get("open_items") or []:
@@ -206,7 +281,7 @@ class Weekly:
                 out.append(f"- [{i.get('id')}] {i.get('owner')} · {i.get('kind')} · due {due} · {i.get('title')}")
         out += ["", f"THE CONTRACTOR'S DAILY LOGS THIS WEEK ({len(logs)}):"]
         for l in sorted(logs, key=lambda l: l.get("date") or now()):
-            out.append(f"- {l['date']:%a %d %b} · {l.get('by') or ''} · “{l.get('title') or ''}” · {len(l.get('photos') or [])} photos\n  {(l.get('notes') or '(photos only)')[:1200]}")
+            out.append(f"- {l['date']:%a %d %b} · {l.get('by') or ''} · “{l.get('title') or ''}” · {len(l.get('photos') or [])} photos{self._videos(l)}\n  {(l.get('notes') or '(no text)')[:1200]}")
         if not logs:
             last = self.bt.logs.find_one({"property_id": pid}, {"date": 1, "title": 1}, sort=[("date", -1)])
             out.append(f"(none; the last log was {_d(last.get('date')) if last else 'never'})")
@@ -226,10 +301,10 @@ class Weekly:
         bills = list(self.bt.bills.find({"property_id": pid, "status": {"$ne": PAID}}, {"_id": 0, "raw": 0, "line_items": 0}).sort("invoice_date", -1))
         out += ["", "BILLS NOT PAID (Buildertrend):"]
         out += [f"- {b.get('number')} · {b.get('title')} · {usd(b.get('amount'))} · {b.get('status')}{' · hold-back, payable at completion' if b.get('holdback') else ''}"
-                f" · invoice {_d(b.get('invoice_date'))}" for b in bills[:25]] or ["(none)"]
+                f" · invoice {_d(b.get('invoice_date'))}{self._our_step(b)}{self._papers(b)}" for b in bills[:25]] or ["(none)"]
         cos = self.bt.change_orders_of(pid)
         out += ["", "CHANGE ORDERS, APPROVED (only approved ones count):"]
-        out += [f"- {c.get('number')} · {c.get('title')} · {usd(c.get('owner_price'))} · {c.get('status_text') or ''}" for c in cos[:12]] or ["(none)"]
+        out += [f"- {c.get('number')} · {c.get('title')} · builder's cost {usd(c.get('builder_cost'))}, price to the owner {usd(c.get('owner_price'))} · {c.get('status_text') or ''}" for c in cos[:12]] or ["(none)"]
         try:
             from mangotree.permits.register import PermitRegister
             permits = PermitRegister(self.mongo).for_property(pid)
@@ -242,6 +317,9 @@ class Weekly:
         acts = self.store.recent_activity(pid, days=DAYS + 1, limit=40)
         out += ["", "WHAT HAPPENED IN EMAIL, CALLS AND CHAT THIS WEEK (newest first):"]
         out += [f"- {_d(a.get('at'))} · {a.get('kind')} · {a.get('who') or ''} · {a.get('title')}: {(a.get('summary') or '')[:300]}" for a in acts] or ["(nothing)"]
+        mails = self._last_emails(pid)
+        if mails:
+            out += ["", "EMAILS SINCE THE FILE WAS LAST READ (newest first; what they ask or settle is already asked or settled):"] + mails
         out += ["", "THE PROPOSAL LINES (key · title · price · work done entered by Manjunath Sir, if any):"]
         def line(l: Dict[str, Any]) -> str:
             code = f" ({l['cost_code']})" if l["cost_code"] else ""
@@ -249,6 +327,28 @@ class Weekly:
             return f"- {l['key']} · {l['title']}{code} · {usd(l['price'])}{entered}"
         out += [line(l) for l in lines] or ["(no proposal on file)"]
         return "\n".join(out)
+
+    def _draw(self, pid: str) -> Optional[Dict[str, Any]]:
+        """Kelly's draw report, read and checked. None when it could not be worked out: the page then says so."""
+        draws = getattr(self, "draws", None)
+        if draws is None:
+            return None
+        try:
+            return draws.report(pid, name_of(pid), bt=self.bt)
+        except Exception:
+            logger.exception("weekly: the draw report of %s could not be read", pid)
+            return None
+
+    def _plain(self, pid: str, doc: Dict[str, Any]) -> None:
+        """The notes in plain, full sentences (``polish.py``). Whatever goes wrong, the notes themselves stay."""
+        try:
+            names = polish.people_of(self.mongo, pid, self.bt)
+            bills = list(self.bt.bills.find({"property_id": pid}, {"_id": 0, "raw": 0, "line_items": 0}))
+            out = polish.polish(copy.deepcopy(doc), names=names, legend=polish.Legend(bills, self.bt.change_orders_of(pid)), ask=structured, cost=cost_of)
+            out["cost_usd"] = round(float(doc.get("cost_usd") or 0) + out["polish"]["cost_usd"], 4)
+            doc.update(out)                       # all of it or none of it
+        except Exception:
+            logger.exception("weekly: the wording of %s could not be improved; its notes are shown", pid)
 
     # ------------------------------------------------------------ writing
     @staticmethod
@@ -273,7 +373,8 @@ class Weekly:
         from .sitework import SiteWork
         reading = SiteWork(self.mongo, self.store).latest(pid)
         lines = self._lines(pid)
-        text = self._record(pid, start, logs, reading, lines)
+        draw = self._draw(pid)
+        text = self._record(pid, start, logs, reading, lines) + "\n\n" + drawsheet.render(draw)
         try:
             r = structured(system=prompts.CORE + "\n" + BRIEF, user=text, schema=SCHEMA, effort="high", max_tokens=16_000, label=f"weekly {pid}")
         except BrainError as exc:
@@ -309,7 +410,9 @@ class Weekly:
             "figures": (d.get("figures") or [])[:2], "attention": (d.get("attention") or [])[:3], "who": who,
             "phase": d["phase"], "work": {**work, "basis": d.get("work_basis") or ""} if work else None,
             "photos": [{**p, "date": self.bt._day(p.get("date"))} for p in self._photos(pid, logs, reading)], "asks": asks,
+            "draw": drawsheet.judged(draw, d.get("draw") or [], text),
         }
+        self._plain(pid, doc)
         old = self.coll.find_one({"week": start, "property_id": pid}, {"asks": 1}) or {}
         for k, a in (old.get("asks") or {}).items():          # a draft already made from last writing is kept
             if a.get("draft_id") and k in doc["asks"]:
@@ -336,6 +439,36 @@ class Weekly:
                 if emit:
                     emit("status", {"text": f"{len(out['written']) + len(out['failed'])} of {len(pids)} written"})
         out["cost_usd"] = round(out["cost_usd"], 2)
+        return out
+
+    def rewrite_for_new_sheets(self) -> Dict[str, Any]:
+        """Kelly's sheet came after the update was written: that property is written again, once per file.
+
+        Only the newest week, and only while it is the current one (until the next Thursday's run)."""
+        weeks = self.weeks()
+        out: Dict[str, Any] = {"rewritten": [], "failed": []}
+        if not weeks or now() - weeks[0] >= timedelta(days=2 * DAYS - 1):
+            return out
+        current = set(construction_ids(self.store))
+        for row in self.coll.find({"week": weeks[0]}, {"_id": 0, "property_id": 1, "at": 1, "draw": 1, "draw_tried": 1}):
+            pid = row["property_id"]
+            if pid not in current:
+                continue
+            a = self.mongo.db["artifacts"].find_one({"source_type": "attachment", "property_ids": pid, "filename": drawsheet.FILE, "date": {"$gte": drawsheet.SINCE}},
+                                                    {"sha256": 1, "created_at": 1}, sort=[("date", -1)])
+            seen = {s.get("sha256") for s in (row.get("draw") or {}).get("sheets") or []} | {((row.get("draw") or {}).get("unread") or {}).get("sha256")} | set(row.get("draw_tried") or [])
+            came = (a or {}).get("created_at")
+            if not a or a["sha256"] in seen or not came or came <= row["at"]:
+                continue
+            self.coll.update_one({"week": weeks[0], "property_id": pid}, {"$addToSet": {"draw_tried": a["sha256"]}})      # whatever happens, once per file
+            try:
+                doc = self.write(pid, start=weeks[0])
+            except Exception:
+                logger.exception("weekly: %s could not be written again for a new draw sheet", pid)
+                doc = None
+            (out["rewritten"] if doc else out["failed"]).append(pid)
+            if doc:
+                self.coll.update_one({"week": weeks[0], "property_id": pid}, {"$addToSet": {"draw_tried": a["sha256"]}})
         return out
 
     # ------------------------------------------------------------ reading back

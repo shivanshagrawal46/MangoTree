@@ -855,10 +855,12 @@ class Scheduler:
                 logger.exception("the morning emails failed")
                 self._record("my_day", False, str(exc)[:400])
                 self._release_daily("my_day", False)
-        # Weekly update (2026-12-01): Monday from 7 am US Eastern, after the 6 am reading, one page
-        # per construction property for the seven days to Sunday. Once a week.
+        # Weekly update (2026-12-01): from 7 am US Eastern, after the 6 am reading, one page per
+        # construction property for the seven days to yesterday. Once a week, on Thursday since
+        # 2026-12-10: Kelly's draw sheets are due on Wednesday and the team meets on Monday.
+        from mangotree.brain.weekly import WRITE_DAY
         local = self._now_local()
-        if self.intake_enabled and local.weekday() == 0 and 7 <= local.hour < 12 and self._claim_daily("weekly_update"):
+        if self.intake_enabled and local.weekday() == WRITE_DAY and 7 <= local.hour < 12 and self._claim_daily("weekly_update"):
             try:
                 from mangotree.brain.weekly import Weekly
                 out = Weekly(self.mongo).write_all()
@@ -871,6 +873,37 @@ class Scheduler:
                 logger.exception("the weekly update failed")
                 self._record("weekly_update", False, str(exc)[:400])
                 self._release_daily("weekly_update", False)
+        # A draw sheet Kelly sends after the update was written: that property's page is written again,
+        # once per file. Looked for once an hour in the working day.
+        if self.intake_enabled and 8 <= local.hour < 21 and self._claim_daily(f"weekly_sheets_{local.hour:02d}"):
+            try:
+                from mangotree.brain.weekly import Weekly
+                out = Weekly(self.mongo).rewrite_for_new_sheets()
+                if out["rewritten"] or out["failed"]:
+                    self._record("weekly_sheets", not out["failed"], out)
+                    from mangotree.api import swr
+                    swr.clear()
+                self._release_daily(f"weekly_sheets_{local.hour:02d}", True)
+            except Exception as exc:
+                logger.exception("looking for new draw sheets failed")
+                self._record("weekly_sheets", False, str(exc)[:400])
+                self._release_daily(f"weekly_sheets_{local.hour:02d}", True)
+        # The weekly update as a PDF (2026-12-07, admin: "make it automatic"): once the pages above are
+        # written, the same pages are printed and emailed to Rakesh Sir, Manjunath Sir, JP Sir and Shivansh.
+        # Once a week; a failure is tried again on the next ticks (the lock's attempts), until noon.
+        if (self.intake_enabled and local.weekday() == WRITE_DAY and 7 <= local.hour < 12
+                and (self.locks.find_one({"job": "weekly_update", "day": self._day()}) or {}).get("status") == "ok"
+                and self._claim_daily("weekly_pdf")):
+            try:
+                from mangotree.brain.weeklypdf import WeeklyPdf
+                out = WeeklyPdf(self.mongo).send()
+                ok = out.get("status") in ("queued", "sent")
+                self._record("weekly_pdf", ok, out)
+                self._release_daily("weekly_pdf", ok)
+            except Exception as exc:
+                logger.exception("the weekly update PDF failed")
+                self._record("weekly_pdf", False, str(exc)[:400])
+                self._release_daily("weekly_pdf", False)
         # A person's question outranks everything below. Heavy passes wait for
         # the next tick (60s) until no answer is in flight.
         try:

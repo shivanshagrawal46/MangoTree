@@ -177,7 +177,12 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-        f = parse_qs(raw.decode("utf-8"), keep_blank_values=True)
+        try:
+            # strict: a form posted in another encoding (Buildertrend's robots.txt is windows-1252) would
+            # otherwise store "It�s" for "It’s". The page must set form.acceptCharset = 'UTF-8'.
+            f = parse_qs(raw.decode("utf-8"), keep_blank_values=True, errors="strict")
+        except UnicodeDecodeError:
+            return self._reply(500, say("REFUSED a post: it is not UTF-8 text; set form.acceptCharset = 'UTF-8' in the page and send it again"))
         name, kind, data = (f.get("name") or [""])[0], (f.get("kind") or ["text"])[0], (f.get("data") or [""])[0]
         try:
             self._reply(200, handle(name, kind, data))
