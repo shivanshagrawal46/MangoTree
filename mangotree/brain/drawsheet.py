@@ -33,7 +33,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from mangotree.core import eastern
 from mangotree.core.logging import logger
 
-VERSION = 1
+VERSION = 2                                    # 2: a line with a cost under the totals row is read, not refused (2026-12-14)
 CENT = 0.05                                    # sheets keep fractions of a cent; Buildertrend rounds each line
 SINCE = datetime(2026, 8, 1, tzinfo=timezone.utc)
 #: Kelly sends the sheet on Wednesday (Rakesh Sir, 2026-12-07); the first one due was 9 December 2026.
@@ -208,10 +208,14 @@ def _read_sheet(ws: Any, wf: Any, hdr: int, filename: str) -> Dict[str, Any]:
         text = {k: str(ws.cell(r, cols[k]).value or "").strip() for k in ("title", "code", "group", "desc", "notes") if k in cols}
         cost = number(r, cols["cost"])
         if text.get("title") or text.get("desc") or (text.get("code") and cost is not None):
-            if total_row:
+            # A line under the totals row is read when it has a Builder Cost of its own: Kelly's Durham sheet of
+            # 11 December 2026 put the contingency there, outside the sums (admin, 2026-12-14). It is a line like
+            # the others, said in the checks, and kept out of the checks of the sheet's own totals. Anything else
+            # under the totals is still refused.
+            if total_row and not (cost and cost > CENT):
                 raise Unreadable(f"'{ws.title}': a line of work (row {r}) sits under the totals row {total_row}")
             lines.append({"row": r, "title": text.get("title") or text.get("desc", "")[:60] or text.get("code"), "code": text.get("code", ""),
-                          "group": text.get("group", ""), "desc": text.get("desc", "")[:300], "cost": cost or 0.0})
+                          "group": text.get("group", ""), "desc": text.get("desc", "")[:300], "cost": cost or 0.0, "below": bool(total_row)})
         elif lines and not total_row and max(abs(cost or 0), abs(number(r, fwd[0]) or 0)) > CENT:
             total_row = r                      # some sheets total only the balances, and have empty formula rows (0.00) above the totals
     if not lines:
@@ -229,10 +233,14 @@ def _read_sheet(ws: Any, wf: Any, hdr: int, filename: str) -> Dict[str, Any]:
                 l["name"] = f"{nice(l['title'])} ({t})" if t else nice(l["title"])
 
     issues: List[Dict[str, Any]] = []
+    below = [l for l in lines if l["below"]]
+    for l in below:
+        issues.append({"block": 0, "text": f"{nice(l['title'])} ({usd(l['cost'])}) is in row {l['row']}, under the totals row {total_row}, so the sheet's totals leave it out; it is counted here as a line."})
     cost_sum = sum(l["cost"] for l in lines)
+    above_sum = sum(l["cost"] for l in lines if not l["below"])
     said_cost = next((v for v in (number(total_row, cols["cost"]), number(total_row, fwd[0])) if v), None) if total_row else None
-    if said_cost is not None and abs(said_cost - cost_sum) > CENT:
-        issues.append({"block": 0, "text": f"The sheet's total for Builder Cost, in row {total_row}, is {usd(said_cost)}, but its lines add up to {usd(cost_sum)}."})
+    if said_cost is not None and abs(said_cost - above_sum) > CENT:
+        issues.append({"block": 0, "text": f"The sheet's total for Builder Cost, in row {total_row}, is {usd(said_cost)}, but its lines add up to {usd(above_sum)}."})
 
     # ---- the draws
     left = {l["row"]: l["cost"] for l in lines}
@@ -284,8 +292,9 @@ def _read_sheet(ws: Any, wf: Any, hdr: int, filename: str) -> Dict[str, Any]:
             issues.append({"block": n, "text": f"For {nice(t)}, {asked:.0%} of the {usd(before)} left is {usd(asked * before)}, but the sheet draws {usd(amount)} (row {r}, column {L(a)})."})
         if total_row and d["lines"]:
             said = number(total_row, pay[0])
-            if said is not None and len(pay) == 1 and abs(said - raw_pay) > CENT:
-                issues.append({"block": n, "text": f"The draw's total in cell {L(pay[0])}{total_row} is {usd(said)}, but its lines add up to {usd(raw_pay)}."})
+            summed = sum(number(l["row"], c) or 0.0 for l in lines if not l["below"] for c in pay)       # the totals row sums the lines above it only
+            if said is not None and len(pay) == 1 and abs(said - summed) > CENT:
+                issues.append({"block": n, "text": f"The draw's total in cell {L(pay[0])}{total_row} is {usd(said)}, but its lines add up to {usd(summed)}."})
         if d["lines"]:
             draws.append(d)
 

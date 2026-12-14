@@ -153,6 +153,23 @@ def test_a_layout_not_understood_is_refused_never_guessed(edit, says):
         ds.read_workbook(b"not a workbook")
 
 
+def test_a_line_with_a_cost_under_the_totals_is_read_and_said_but_left_out_of_the_total_checks():
+    # admin, 2026-12-14: Kelly's Durham sheet of 11 December put the contingency in row 50, under the totals in row 45
+    def contingency(wb, ws):
+        ws.cell(9, 2, "Contractual Costs / Contingency")
+        ws.cell(9, 5, 3_000.0)
+        ws.cell(9, 8, 3_000.0)                                    # its own Balance fwd, and a materials draw of $500 with no hold-back
+        ws.cell(9, 11, 500.0)
+    s, = ds.read_workbook(sheet(PLUMB, [("", {0: .4})], edit=contingency))
+    assert s["cost"] == 19_000 and [l["title"] for l in s["lines"]][-1] == "Contractual Costs / Contingency"
+    assert s["draws"][0]["contractor"] == 4_100                        # $3,600 on Plumbing and $500 on the contingency
+    texts = [x["text"] for x in s["issues"]]
+    assert texts == ["Contractual Costs / Contingency ($3,000.00) is in row 9, under the totals row 6, so the sheet's totals leave it out; it is counted here as a line."]
+    with pytest.raises(ds.Unreadable) as e:                            # a title with no cost of its own under the totals is still refused
+        ds.read_workbook(sheet(PLUMB, [("", {0: .4})], edit=lambda wb, ws: ws.cell(9, 2, "A note")))
+    assert "sits under the totals row" in str(e.value)
+
+
 def test_two_lines_of_one_name_are_told_apart():
     s, = ds.read_workbook(sheet([("Drywall", 100.0, "02 - General", "x"), ("Drywall", 200.0, "09. Basement", "x"),
                                  ("Floors", 50.0, "05 Flooring", "Fill the holes"), ("Floors", 60.0, "05 Flooring", "- Sand and stain")], [("", {0: 1})]))
