@@ -450,21 +450,75 @@ def against_proposal(sheet: Dict[str, Any], estimate: Optional[Dict[str, Any]], 
 
 
 def last_plan(sheet: Dict[str, Any], before: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """What the sheet before projected, line by line, and how much of it this sheet shows as drawn since."""
+    """What the sheet before projected, line by line, and how much of it this sheet shows as drawn since; then
+    the lines drawn since that were not in that plan (planned 0). ``before``/``after``: the share of the line
+    drawn before the plan, and what the plan (or, for a line not planned, the draw) took it to (2026-12-14)."""
     key = lambda l: (norm(l["title"]), norm(l["desc"])[:80])
-    now_drawn: Dict[Any, float] = {}
+    now: Dict[Any, Dict[str, Any]] = {}
     for l in sheet["lines"]:
-        now_drawn[key(l)] = now_drawn.get(key(l), 0.0) + l["drawn"]
-    out, rows = [], {}
+        x = now.setdefault(key(l), {"title": l["title"], "name": l["name"], "drawn": 0.0, "cost": 0.0})
+        x["drawn"] += l["drawn"]
+        x["cost"] += l["cost"]
+    rows: Dict[Any, Dict[str, Any]] = {}
     for l in before["lines"]:
-        if abs(l["planned"]) > 0.005:
-            r = rows.setdefault(key(l), {"title": l["name"], "planned": 0.0, "had": 0.0})
-            r["planned"] += l["planned"]
-        if key(l) in rows or abs(l["drawn"]) > 0.005:
-            rows.setdefault(key(l), {"title": l["title"], "planned": 0.0, "had": 0.0})["had"] += l["drawn"]
-    for k, r in rows.items():
-        if r["planned"] > 0.005:
-            out.append({"title": r["title"], "planned": round(r["planned"], 2), "drawn": round(max(0.0, now_drawn.get(k, 0.0) - r["had"]), 2)})
+        x = rows.setdefault(key(l), {"title": l["title"], "name": l["name"], "planned": 0.0, "had": 0.0, "cost": 0.0})
+        x["planned"] += l["planned"]
+        x["had"] += l["drawn"]
+        x["cost"] += l["cost"]
+    out, late = [], []
+    for k, x in rows.items():
+        since = round(max(0.0, (now.get(k) or {}).get("drawn", x["had"]) - x["had"]), 2)
+        if x["planned"] > 0.005:
+            out.append({"title": x["title"], "name": x["name"], "planned": round(x["planned"], 2), "drawn": since,
+                        "before": pct(x["had"], x["cost"]), "after": pct(x["had"] + x["planned"], x["cost"])})
+        elif since > 0.005:
+            c = (now.get(k) or {}).get("cost") or x["cost"]
+            late.append({"title": x["title"], "name": x["name"], "planned": 0.0, "drawn": since, "before": pct(x["had"], c), "after": pct(x["had"] + since, c)})
+    for k, x in now.items():                    # a line that is new on this sheet and already drawn
+        if k not in rows and x["drawn"] > 0.005:
+            late.append({"title": x["title"], "name": x["name"], "planned": 0.0, "drawn": round(x["drawn"], 2), "before": 0, "after": pct(x["drawn"], x["cost"])})
+    return out + late if out else []
+
+
+#: What became of a line of Kelly's plan for a week that is over: read from the site (the model's "seen") and the sheet.
+OUTCOMES = ["done", "logged", "partly", "paid_not_seen", "not_done", "not_checked", "unplanned"]
+
+
+def outcome(planned: float, drawn: float, seen: str) -> str:
+    if planned <= 0.005:
+        return "unplanned"
+    if seen == "shown":
+        return "done"
+    if seen in ("logged", "partly"):
+        return seen
+    if seen == "not_shown":
+        return "paid_not_seen" if drawn > 0.005 else "not_done"
+    return "not_checked"
+
+
+def plan_check(rep: Optional[Dict[str, Any]], today: date) -> List[Dict[str, Any]]:
+    """For each current sheet: the last plan of Kelly's for a week that is over, against what was drawn and what
+    the site shows (admin, 2026-12-14: "tell what Kelly told for the previous week in his planned week target and
+    do they achieve that or not"). The newest sheet's own plan when its week is over and no sheet came since;
+    otherwise the plan of the sheet before it. Lines drawn since that were not in the plan come last."""
+    out = []
+    for s in (rep or {}).get("sheets") or []:
+        p, lp = s.get("planned"), s.get("last_plan")
+        if p and date.fromisoformat(p["week"]) + timedelta(days=7) <= today:
+            done = bool(p.get("billed"))
+            rows = [{"key": l["key"], "title": l["title"], "planned": round(l["contractor"] + l["held"], 2), "drawn": round(l["contractor"] + l["held"], 2) if done else 0.0,
+                     "before": l["before"], "after": l["after"], "seen": l.get("seen") or "not_checked", "why": l.get("why") or ""} for l in p["lines"]]
+            src = {"sent": s["sent"], "week": p["week"], "since": None}
+        elif lp and lp.get("lines"):
+            rows = [{k: l.get(k) for k in ("key", "title", "planned", "drawn", "before", "after")} | {"seen": l.get("seen") or "not_checked", "why": l.get("why") or ""} for l in lp["lines"]]
+            src = {"sent": lp["sent"], "week": lp.get("week"), "since": s["sent"]}
+        else:
+            continue
+        for x in rows:
+            x["result"] = outcome(x["planned"], x["drawn"], x["seen"])
+        planned = [x for x in rows if x["planned"] > 0.005]
+        out.append({**src, "contractor": s.get("contractor") or "", "lines": rows, "planned": len(planned), "done": sum(1 for x in planned if x["result"] == "done"),
+                    "planned_amount": round(sum(x["planned"] for x in planned), 2), "drawn_amount": round(sum(x["drawn"] for x in rows), 2)})
     return out
 
 
@@ -692,12 +746,12 @@ class DrawSheets:
             if x["note"] and x["note"] not in {n["text"] for n in notes}:
                 notes.append({"on": _et_day(x["sent"]).isoformat(), "text": x["note"]})
         prev = next((e for e in earlier if any(l["planned"] > 0.005 for l in e["lines"]) and timedelta(days=3) < s["sent"] - e["sent"] <= timedelta(days=21)), None)
-        result = last_plan(s, prev) if prev else []
+        result = [{**{k: v for k, v in x.items() if k != "name"}, "key": f"s{i}q{k}", "title": called(x)} for k, x in enumerate(last_plan(s, prev) if prev else [], 1)]
         return {
             "sha256": s["sha256"], "filename": s["filename"], "sent": s["sent"], "sender": s["sender"], "notes": notes, "contractor": s["contractor"], "tab": s["tab"],
             "cost": s["cost"], "drawn": drawn, "to_contractor": round(drawn - held, 2), "held": held, "percent": pct(drawn, s["cost"]), "left": round(s["cost"] - drawn, 2),
             "draws": len(draws), "tied": sum(1 for m in matched[:len(draws)] if m and abs(m["diff"]) <= 1),
-            "this": this, "planned": planned, "last_plan": {"sent": prev["sent"], "lines": result} if result else None,
+            "this": this, "planned": planned, "last_plan": {"sent": prev["sent"], "week": monday_after(_et_day(prev["sent"])).isoformat(), "lines": result} if result else None,
             "outside": [{"title": k, "amount": round(a, 2)} for k, a in sorted(outside.items(), key=lambda x: -x[1])],
             "checks": sorted(checks, key=lambda c: c["level"] != "fix"),
             "lines": [{"title": l["name"], "group": l["group"], "cost": l["cost"], "drawn": l["drawn"], "planned": l["planned"], "left": l["left"]} for l in s["lines"] if abs(l["cost"]) > 0.005 or abs(l["drawn"]) > 0.005],
@@ -738,8 +792,11 @@ def render(rep: Optional[Dict[str, Any]]) -> str:
         else:
             out.append("KELLY PROJECTS NOTHING for the following week on this sheet.")
         if s["last_plan"]:
-            out.append(f"WHAT THE SHEET BEFORE ({day(_et_day(s['last_plan']['sent']))}) PROJECTED, and what has been drawn since: "
-                       + "; ".join(f"{x['title']} projected {usd(x['planned'])}, drawn {usd(x['drawn'])}" for x in s["last_plan"]["lines"][:10]))
+            lp = s["last_plan"]
+            out.append(f"KELLY'S PLAN ON THE SHEET BEFORE ({day(_et_day(lp['sent']))}), FOR THE WEEK OF {day(date.fromisoformat(lp['week']))}, and what has been drawn since"
+                       " (amounts include the hold-back; a line with no plan was drawn without being planned):")
+            out += [f"- [{x['key']}] {x['title']}: " + (f"planned {usd(x['planned'])} ({x['before']}% -> {x['after']}% of the line), drawn since {usd(x['drawn'])}" if x["planned"] > 0.005
+                    else f"NOT IN THE PLAN, drawn since {usd(x['drawn'])} ({x['before']}% -> {x['after']}% of the line)") for x in lp["lines"][:16]]
         if s["outside"]:
             out.append("Billed on other orders, not part of this sheet: " + "; ".join(f"{x['title']} {usd(x['amount'])}" for x in s["outside"][:8]))
         if s["checks"]:
@@ -769,7 +826,7 @@ def judged(rep: Optional[Dict[str, Any]], said: Sequence[Dict[str, Any]], record
     with a sum or a date that is not in the record, is marked as not checked rather than shown as fact."""
     by = {x.get("key"): x for x in said or []}
     for s in (rep or {}).get("sheets") or []:
-        for part in (s["this"], s["planned"]):
+        for part in (s["this"], s["planned"], s.get("last_plan")):
             for l in (part or {}).get("lines") or []:
                 a = by.get(l["key"])
                 ok = bool(a) and a.get("seen") in SEEN and grounded(a.get("note") or "", record)

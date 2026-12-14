@@ -1,10 +1,11 @@
 "use client";
 
 /* Weekly update (2026-12-01) — one report, one screen per construction property, the next one
-   under it as you scroll. Each shows only what matters: where the job stands, how much of the
-   work is done, three photos, what needs attention, who does what, and the questions for Wes
-   and Kelly as emails ready to send, and Kelly's draw report read against the site and Buildertrend
-   (2026-12-10). Written every Thursday morning, the day after the sheets are due. */
+   under it as you scroll. Written every Thursday morning, the day after Kelly's sheets are due.
+   Since 2026-12-14 ("a very well structured report"), a summary table on top, then each property in
+   one flow, Kelly's sheet folded into its sections rather than a second report under it:
+   1 work done against paid, and the change since last week; 2 Kelly's plan for the week that is over,
+   the draw and the site; 3 Kelly's plan for next week; 4 what needs doing; 5 the questions to send. */
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
@@ -16,18 +17,22 @@ import { Skeleton } from "@/components/ui";
 import { Btn, PageBody, PageHead, Tag, type Tone } from "@/components/ds";
 import { cn } from "@/lib/utils";
 import { errText } from "@/lib/brain";
-import { DrawReport, type Draw } from "@/components/brain/drawreport";
+import { NextPlan, PlanCheck, SheetFacts, usd, type Draw, type Plan } from "@/components/brain/drawreport";
 
 type Who = { person: string; other_name?: string; what: string; mark: "none" | "late" | "today" | "can_close"; item_id?: string };
 type Ask = { questions: string[]; subject: string; body: string; draft_id?: string | null };
 type Week = {
   property_id: string; name: string; at: string; status: string; where: string; finish: string; finish_note: string;
   site: { logs: number; photos: number; last_log?: string | null }; figures: { label: string; value: string }[];
-  attention: string[]; who: Who[]; phase: string; work?: { percent: number; lines: number; entered: number; basis?: string } | null;
+  attention: string[]; who: Who[]; phase: string; work?: Work | null; money?: Money | null; plan?: Plan[] | null;
   photos: { photo_id: number; caption: string; date?: string | null }[]; asks: Record<string, Ask>; draw?: Draw | null;
   /** The short notes each sentence was written from, and the ones shown as noted because their sentence did not pass the check. */
   notes?: { where: string; note: string; text: string }[]; polish?: { fields: number; passed: number; kept: { where: string; note: string; why: string[] }[] };
 };
+type ByLine = { key?: string; title: string; price: number; percent?: number | null; last?: number | null; reason?: string; by: string };
+type Work = { percent: number; lines: number; entered: number; basis?: string; last_percent?: number | null; by_line?: ByLine[] };
+/** Paid against the proposal and the approved change orders (held back and waiting apart); not comparable where most bills are not tied to a line. */
+type Money = { budget: number; paid: number; held: number; waiting: number; other_paid: number; other_bills: number; comparable: boolean; percent: number };
 type Page = { week?: string | null; week_end?: string | null; weeks: string[]; written_at?: string | null; properties: Week[]; can_write: boolean; writing: boolean };
 
 const STATUS: Record<string, { label: string; tone: string }> = {
@@ -103,6 +108,7 @@ export default function WeeklyPage() {
                   This update covers {d.properties.length} properties under construction, for the week from {day(d.week)} to {day(d.week_end)}. It was written at {d.written_at ? new Date(d.written_at).toLocaleTimeString("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" }) + " ET" : ""}.
                 </div>
               </div>
+              <Summary ps={d.properties} go={go} />
               {d.properties.map((p, i) => <Sheet key={p.property_id} p={p} n={i + 1} of={d.properties.length} week={d.week || ""} />)}
             </>
           )}
@@ -113,13 +119,12 @@ export default function WeeklyPage() {
 
 function Sheet({ p, n, of, week }: { p: Week; n: number; of: number; week: string }) {
   const s = STATUS[p.status] || STATUS.steady;
-  const site = p.site.logs ? `The contractor posted ${p.site.logs} daily log${p.site.logs > 1 ? "s" : ""}${p.site.photos ? ` with ${p.site.photos} photo${p.site.photos > 1 ? "s" : ""}` : " and no photos"}.`
+  const site = p.site.logs ? `The contractor posted ${p.site.logs} daily log${p.site.logs > 1 ? "s" : ""}${p.site.photos ? ` with ${p.site.photos} photo${p.site.photos > 1 ? "s" : ""}` : " and no photos"} this week.`
     : p.site.last_log ? `There has been no daily log since ${day(p.site.last_log)}.` : "There is no daily log yet.";
-  const figs = [{ label: "Site this week", value: site }, ...p.figures];
   const asks = Object.entries(p.asks || {}).filter(([, a]) => a.questions?.length);
   return (
-    <section id={`p-${p.property_id}`} className="max-w-[1180px] mx-auto px-4 sm:px-8 pt-6 pb-9 border-b-8 border-line-soft min-h-[calc(100vh-48px)]" style={{ scrollMarginTop: 48 }}>
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+    <section id={`p-${p.property_id}`} className="max-w-[1180px] mx-auto px-4 sm:px-8 pt-6 pb-9 border-b-8 border-line-soft" style={{ scrollMarginTop: 48 }}>
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 pb-3 border-b border-line">
         <span className="text-faint text-[12px]">{n} of {of}</span>
         <h2 className="text-[20px] font-semibold">{p.name}</h2>
         <span className={cn("font-medium whitespace-nowrap inline-flex items-center gap-1.5", s.tone)}><span className="h-2 w-2 rounded-full bg-current" />{s.label}</span>
@@ -129,16 +134,11 @@ function Sheet({ p, n, of, week }: { p: Week; n: number; of: number; week: strin
           <div className="text-[12px] text-muted max-w-[260px]">{p.finish_note}</div>
         </div>
       </div>
-      <p className="text-[15px] leading-relaxed max-w-[78ch] mt-1.5 mb-4">{p.where}</p>
-
-      <WorkBar p={p} />
-
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-8 gap-y-2 mb-4">
-        {figs.map((f, i) => <div key={i} className="min-w-0"><div className="text-[12px] text-muted">{f.label}</div><div className="font-medium">{f.value}</div></div>)}
-      </div>
+      <p className="text-[15px] leading-relaxed max-w-[78ch] mt-3 mb-1">{p.where}</p>
+      <p className="text-[12px] text-muted mb-3">{site}</p>
 
       {p.photos.length > 0 && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 mb-6">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 mb-2">
           {p.photos.map((ph) => (
             <figure key={ph.photo_id} className="m-0 min-w-0">
               <a href={`/api/brain/site/photo/${ph.photo_id}`} target="_blank" rel="noreferrer">
@@ -151,35 +151,152 @@ function Sheet({ p, n, of, week }: { p: Week; n: number; of: number; week: strin
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_1fr_1.15fr] gap-7">
-        <div>
-          <h3 className="text-[12px] font-semibold text-muted mb-1">Needs attention</h3>
-          {p.attention.length ? (
-            <ul>{p.attention.map((a, i) => <li key={i} className="flex gap-2 py-1.5 border-b border-line-soft"><span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-high" />{a}</li>)}</ul>
-          ) : <div className="text-faint py-1.5">Nothing this week.</div>}
+      <Part n={1} title="Work done against paid"><Progress p={p} /></Part>
+      <Part n={2} title="Last week: Kelly's plan, the draw and the site"><PlanCheck plans={p.plan} d={p.draw} /></Part>
+      <Part n={3} title="Next week: Kelly's plan"><NextPlan d={p.draw} /><SheetFacts d={p.draw} /></Part>
+      <Part n={4} title="What needs doing">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-8 gap-y-4">
+          <div className="min-w-0">
+            <h4 className="text-[12px] font-semibold text-muted mb-1">Needs attention</h4>
+            {p.attention.length ? (
+              <ul>{p.attention.map((a, i) => <li key={i} className="flex gap-2 py-1.5 border-b border-line-soft"><span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-high" />{a}</li>)}</ul>
+            ) : <div className="text-faint py-1.5">Nothing this week.</div>}
+          </div>
+          <div className="min-w-0">
+            <h4 className="text-[12px] font-semibold text-muted mb-1">Who does what</h4>
+            <ul>
+              {p.who.map((w, i) => (
+                <li key={i} className="flex items-baseline gap-2.5 py-1.5 border-b border-line-soft">
+                  <span className="w-[96px] shrink-0 text-muted">{PERSON[w.person] || w.other_name || "Other"}</span>
+                  <span className="flex-1 min-w-0">{w.what}</span>
+                  {MARK[w.mark] && <Tag tone={MARK[w.mark].tone}>{MARK[w.mark].label}</Tag>}
+                </li>
+              ))}
+            </ul>
+          </div>
         </div>
-        <div>
-          <h3 className="text-[12px] font-semibold text-muted mb-1">Who does what</h3>
-          <ul>
-            {p.who.map((w, i) => (
-              <li key={i} className="flex items-baseline gap-2.5 py-1.5 border-b border-line-soft">
-                <span className="w-[96px] shrink-0 text-muted">{PERSON[w.person] || w.other_name || "Other"}</span>
-                <span className="flex-1 min-w-0">{w.what}</span>
-                {MARK[w.mark] && <Tag tone={MARK[w.mark].tone}>{MARK[w.mark].label}</Tag>}
-              </li>
-            ))}
-          </ul>
-        </div>
-        <div>
-          <h3 className="text-[12px] font-semibold text-muted mb-1">Ready to send</h3>
-          {asks.length ? asks.map(([to, a]) => <AskCard key={to} to={to} a={a} pid={p.property_id} week={week} />) : <div className="text-faint py-1.5">No questions this week.</div>}
-        </div>
-      </div>
-
-      <DrawReport d={p.draw} />
+      </Part>
+      <Part n={5} title="Questions ready to send">
+        {asks.length ? <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-6">{asks.map(([to, a]) => <AskCard key={to} to={to} a={a} pid={p.property_id} week={week} />)}</div>
+          : <div className="text-faint">No questions this week.</div>}
+      </Part>
 
       <Notes p={p} />
     </section>
+  );
+}
+
+/** One numbered section of a property. */
+function Part({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
+  return (
+    <div className="mt-5 pt-4 border-t border-line-soft">
+      <h3 className="flex items-center gap-2 text-[14px] font-semibold mb-2.5">
+        <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-line-soft text-[11px] text-muted">{n}</span>{title}
+      </h3>
+      {children}
+    </div>
+  );
+}
+
+/** The change since last week: up, down or level. */
+function Change({ now, last }: { now: number; last?: number | null }) {
+  if (last == null) return <span className="text-[12px] text-faint">first week</span>;
+  const d = now - last;
+  return d > 0 ? <span className="text-[12px] font-semibold text-good">▲ {d} pt{d === 1 ? "" : "s"}</span> : d < 0 ? <span className="text-[12px] font-semibold text-critical">▼ {-d} pt{d === -1 ? "" : "s"}</span> : <span className="text-[12px] text-faint">no change</span>;
+}
+
+/** Dollars without cents, for the figures beside the bars. */
+const whole = (v: number) => v.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+
+/** Work paid ahead of work done, or the other way, in points. Five points either way is "level". */
+const gapOf = (w?: Work | null, m?: Money | null) => (w && m?.comparable ? m.percent - w.percent : null);
+
+/** Section 1: work done (with last week's mark) and paid, on one scale; then the lines that moved. */
+function Progress({ p }: { p: Week }) {
+  const w = p.work, m = p.money;
+  const at = PHASES.find(([k]) => k === p.phase)?.[1];
+  const gap = gapOf(w, m);
+  const lines = w?.by_line || [];
+  const up = lines.filter((l) => l.last != null && l.percent != null && l.percent > l.last).sort((a, b) => ((b.percent! - b.last!) * b.price) - ((a.percent! - a.last!) * a.price)).slice(0, 5);
+  const down = lines.filter((l) => l.last != null && l.percent != null && l.percent < l.last);
+  const bar = "relative h-3 rounded bg-line-soft";
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-10 gap-y-4">
+      <div className="min-w-0">
+        <div className="grid grid-cols-[76px_minmax(0,1fr)] sm:grid-cols-[76px_minmax(0,1fr)_168px] items-center gap-x-3 gap-y-1 sm:gap-y-3">
+          <span className="text-muted whitespace-nowrap">Work done</span>
+          <div className={bar} role="progressbar" aria-valuenow={w?.percent || 0} aria-valuemin={0} aria-valuemax={100}>
+            <div className="absolute inset-y-0 left-0 rounded bg-accent" style={{ width: `${Math.min(100, w?.percent || 0)}%` }} />
+            {w?.last_percent != null && <div className="absolute -top-1 -bottom-1 w-0.5 bg-fg" style={{ left: `${Math.min(100, w.last_percent)}%` }} title={`Last week ${w.last_percent}%`} />}
+          </div>
+          <div className="min-w-0 col-span-2 sm:col-span-1 mb-2 sm:mb-0"><span className="text-[16px] font-semibold mr-2">{w ? `${w.percent}%` : "—"}</span>{w && <Change now={w.percent} last={w.last_percent} />}
+            <div className="text-[12px] text-faint">{w?.last_percent != null ? `last week ${w.last_percent}%` : w ? "" : "no proposal on file"}{at ? ` · stage: ${at}` : ""}</div></div>
+
+          <span className="text-muted">Paid</span>
+          {m?.comparable ? (
+            <div className={bar}>
+              <div className="absolute inset-y-0 left-0 rounded bg-fg/60" style={{ width: `${Math.min(100, m.percent)}%` }} />
+              <div className="absolute inset-y-0 bg-line-strong" style={{ left: `${Math.min(100, m.percent)}%`, width: `${Math.max(0, Math.min(100 - m.percent, (100 * m.held) / m.budget))}%` }} title="Held back" />
+            </div>
+          ) : <div className={cn(bar, "bg-[repeating-linear-gradient(45deg,var(--color-line-soft),var(--color-line-soft)_6px,transparent_6px,transparent_12px)]")} />}
+          <div className="min-w-0 col-span-2 sm:col-span-1">
+            <span className="text-[16px] font-semibold">{m?.comparable ? `${m.percent}%` : "—"}</span>
+            <div className="text-[12px] text-faint">{!m ? "no money sheet" : m.comparable ? `${whole(m.paid)} of ${whole(m.budget)}${m.held ? ` · ${whole(m.held)} held back` : ""}${m.waiting ? ` · ${whole(m.waiting)} waiting` : ""}` : "not comparable"}</div>
+          </div>
+        </div>
+        <div className={cn("mt-3 rounded px-3 py-2 text-[13px]", gap == null ? "bg-line-soft text-muted" : gap >= 5 ? "bg-critical-soft text-critical" : gap <= -5 ? "bg-good-soft text-good" : "bg-line-soft text-muted")}>
+          {m && !m.comparable ? `Most of this job's bills (${m.other_bills}, ${usd(m.other_paid)}) are not tied to a proposal line in Buildertrend, so what is paid cannot be set against the work.`
+            : gap == null ? "Paid cannot be set against the work: there is no proposal or money sheet."
+            : gap >= 5 ? <>Paid is <b>{gap} points ahead</b> of the work done.</> : gap <= -5 ? <>Work done is <b>{-gap} points ahead</b> of the money paid.</> : "Paid and work done are level."}
+        </div>
+      </div>
+      <div className="min-w-0">
+        <h4 className="text-[12px] font-semibold text-muted mb-1">What moved since last week</h4>
+        {w?.last_percent == null ? <div className="text-faint py-1">This is the first week with figures line by line.</div>
+          : !up.length && !down.length ? <div className="text-faint py-1">No line moved this week.</div> : (
+          <div className="overflow-x-auto"><table className="w-full border-collapse text-[13px]">
+            <tbody>
+              {up.map((l, i) => <tr key={`u${i}`}><td className="py-1.5 pr-2 border-b border-line-soft">{l.title}</td><td className="py-1.5 px-2 border-b border-line-soft text-right tnum text-muted">{whole(l.price)}</td><td className="py-1.5 pl-2 border-b border-line-soft text-right tnum whitespace-nowrap">{l.last}% → <b>{l.percent}%</b></td></tr>)}
+              {down.map((l, i) => <tr key={`d${i}`} title={l.reason}><td className="py-1.5 pr-2 border-b border-line-soft">{l.title}<div className="text-[12px] text-faint">{l.reason}</div></td><td className="py-1.5 px-2 border-b border-line-soft text-right tnum text-muted align-top">{whole(l.price)}</td><td className="py-1.5 pl-2 border-b border-line-soft text-right tnum whitespace-nowrap text-critical align-top">{l.last}% → <b>{l.percent}%</b></td></tr>)}
+            </tbody>
+          </table></div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The summary on top: one row per property. */
+function Summary({ ps, go }: { ps: Week[]; go: (pid: string) => void }) {
+  const th = "py-1.5 px-2 text-left text-[12px] font-medium text-faint border-b border-line whitespace-nowrap";
+  const td = "py-2 px-2 border-b border-line-soft align-top";
+  return (
+    <div className="max-w-[1180px] mx-auto px-4 sm:px-8 pt-4 pb-6 border-b-8 border-line-soft">
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-[13px]">
+          <thead><tr><th className={th}>Property</th><th className={th}>Status</th><th className={cn(th, "text-right")}>Work done</th><th className={cn(th, "text-right")}>Paid</th><th className={th}>Paid vs work</th><th className={cn(th, "text-right")}>Kelly&apos;s plan done</th><th className={th}>Finish</th><th className={th}>Most pressing</th></tr></thead>
+          <tbody>
+            {ps.map((p) => {
+              const st = STATUS[p.status] || STATUS.steady, w = p.work, m = p.money, gap = gapOf(w, m);
+              const plan = p.plan?.[0];
+              return (
+                <tr key={p.property_id}>
+                  <td className={cn(td, "min-w-[150px]")}><button type="button" onClick={() => go(p.property_id)} className="text-left text-accent hover:underline">{p.name}</button></td>
+                  <td className={cn(td, "whitespace-nowrap font-medium", st.tone)}>{st.label}</td>
+                  <td className={cn(td, "text-right tnum whitespace-nowrap")}>{w ? <>{w.last_percent != null && <span className="text-muted">{w.last_percent}% → </span>}<b>{w.percent}%</b> <Change now={w.percent} last={w.last_percent} /></> : "—"}</td>
+                  <td className={cn(td, "text-right tnum")}>{m?.comparable ? `${m.percent}%` : "—"}</td>
+                  <td className={cn(td, "whitespace-nowrap")}>{gap == null ? <span className="text-faint">—</span> : gap >= 5 ? <Tag tone="red">paid +{gap}</Tag> : gap <= -5 ? <Tag tone="green">work +{-gap}</Tag> : <Tag>level</Tag>}</td>
+                  <td className={cn(td, "text-right tnum whitespace-nowrap")}>{plan ? `${plan.done} of ${plan.planned}` : <span className="text-faint">—</span>}</td>
+                  <td className={cn(td, "whitespace-nowrap")}>{longMonth(p.finish)}</td>
+                  <td className={cn(td, "min-w-[320px]")}>{p.attention[0] || ""}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-2 text-[12px] text-faint">Work done: each proposal line judged from the logs and photos, weighted by price; a line keeps last week&apos;s figure unless a record shows a change. Paid: bills paid against the proposal and the approved change orders; money held back is shown apart. Kelly&apos;s plan done: the lines Kelly planned for the week that is over, shown done in the photos.</p>
+    </div>
   );
 }
 
@@ -199,29 +316,6 @@ function Notes({ p }: { p: Week }) {
           ))}
         </ul>
       )}
-    </div>
-  );
-}
-
-/** How much of the work is done: the proposal lines weighted by their price, and where the job stands. */
-function WorkBar({ p }: { p: Week }) {
-  const w = p.work;
-  const at = PHASES.findIndex(([k]) => k === p.phase);
-  return (
-    <div className="mb-4 max-w-[720px]">
-      <div className="flex items-baseline gap-2 mb-1">
-        <span className="text-[12px] text-muted">Work done</span>
-        <span className="text-[16px] font-semibold">{w ? `${w.percent}%` : "—"}</span>
-        <span className="text-[12px] text-faint truncate" title={w?.basis || ""}>
-          {w ? (w.entered ? `Manjunath Sir entered ${w.entered} of the ${w.lines} lines; the rest are judged from the logs and photos.` : "Judged from the contractor's logs and photos, line by line against the proposal.") : "There is no proposal on file."}
-        </span>
-      </div>
-      <div className="h-2 rounded-full bg-line-soft overflow-hidden" role="progressbar" aria-valuenow={w?.percent || 0} aria-valuemin={0} aria-valuemax={100}>
-        <div className="h-full rounded-full bg-accent" style={{ width: `${Math.max(0, Math.min(100, w?.percent || 0))}%` }} />
-      </div>
-      <div className="flex justify-between mt-1 text-[11px]">
-        {PHASES.map(([k, label], i) => <span key={k} className={cn(i === at ? "text-fg font-semibold" : cn("hidden sm:inline", i < at ? "text-muted" : "text-faint"))}>{label}</span>)}
-      </div>
     </div>
   );
 }

@@ -34,7 +34,7 @@ import copy
 import json
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from mangotree.core import eastern
 from mangotree.core.logging import logger
@@ -93,7 +93,10 @@ WRITE
 * phase — where the job visibly stands.
 * line_work — EVERY proposal line given (by key), each with how far its work has gone over the
   WHOLE job to date (not this week only), in steps of 10 (0 to 100), read from all the
-  contractor's logs, the photo reading and the records. A log saying the work is complete ("All
+  contractor's logs, the photo reading and the records. A line that shows "last week N%" STARTS
+  from N: keep N unless a log, photo or record since then shows more work done (then raise it), or
+  shows the work undone or wrongly credited (then lower it and say why in reason, at most 14 words).
+  reason is empty when the figure is not lowered. A figure is never lowered for lack of a new photo. A log saying the work is complete ("All
   exterior and interior work completed", "change order items completed") makes the lines it
   covers 100, unless a later record shows that line unfinished — then say so in work_basis. A
   line no record speaks to (disposal, labour) follows the job: 100 when all work is logged
@@ -125,6 +128,9 @@ WRITE
     since the sheet was sent counts.
   - note: at most 14 words, the log or photo it rests on with its date ("8 Dec log and photos: oak sanded
     upstairs"), or what is missing ("No bathroom photo since 26 Nov"). Never repeat the line's amount.
+  - KELLY'S PLAN ON THE SHEET BEFORE ([s0q1] ...): judge each line by what the site shows of it done to the
+    "->" share, by the end of the records you have. A line NOT IN THE PLAN was drawn without being planned:
+    judge it the same way.
     Being billed, drawn or projected is never evidence that the work is done.
   The sheet's figures are exact: take any sum or share from it as written, never work one out. Its shares
   are of money drawn, not of work done, so they never count for line_work.
@@ -150,8 +156,8 @@ SCHEMA = {
         "attention": {"type": "array", "items": {"type": "string"}},
         "who": {"type": "array", "items": _WHO},
         "phase": {"type": "string", "enum": PHASES},
-        "line_work": {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["key", "percent"],
-                                                 "properties": {"key": {"type": "string"}, "percent": {"type": "integer"}}}},
+        "line_work": {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["key", "percent", "reason"],
+                                                 "properties": {"key": {"type": "string"}, "percent": {"type": "integer"}, "reason": {"type": "string"}}}},
         "work_basis": {"type": "string"},
         "asks": {"type": "object", "additionalProperties": False, "required": ["wes", "kelly"], "properties": {"wes": _ASK, "kelly": _ASK}},
         "draw": {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["key", "seen", "note"],
@@ -207,6 +213,45 @@ class Weekly:
             return []
         return [{"key": r["key"], "title": r.get("title") or "", "cost_code": r.get("cost_code") or "", "price": r.get("revised") or 0.0,
                  "work_done": r.get("work_done"), "by": r.get("input_by")} for r in rows if r.get("kind") != "other" and (r.get("revised") or 0) > 0]
+
+    def _before(self, pid: str, start: datetime) -> Optional[Dict[str, Any]]:
+        """The update of the week before this one, if there is one."""
+        return self.coll.find_one({"property_id": pid, "week": {"$lt": start}}, {"_id": 0, "week": 1, "work": 1}, sort=[("week", -1)])
+
+    @staticmethod
+    def last_week(lines: List[Dict[str, Any]], before: Optional[Dict[str, Any]]) -> Dict[str, int]:
+        """Each line's work-done figure of the week before, by key; an older update kept no keys, so it is matched
+        by title and price."""
+        old = ((before or {}).get("work") or {}).get("by_line") or []
+        by_key = {x["key"]: x["percent"] for x in old if x.get("key") and x.get("percent") is not None}
+        by_name = {(x.get("title") or "", round(float(x.get("price") or 0), 2)): x["percent"] for x in old if x.get("percent") is not None}
+        out = {}
+        for l in lines:
+            v = by_key.get(l["key"], by_name.get((l.get("title") or "", round(float(l.get("price") or 0), 2))))
+            if v is not None:
+                out[l["key"]] = int(v)
+        return out
+
+    def _money(self, pid: str) -> Optional[Dict[str, Any]]:
+        """Paid against the proposal and the approved change orders, from the money sheet (admin, 2026-12-14: "work
+        done against paid"). Held-back money and bills waiting are apart. Where the bills not tied to a proposal line
+        outweigh those tied (Varnum, Decatur: most were never entered against the proposal), paid is not comparable."""
+        try:
+            from .moneysheet import MoneySheet
+            rows = MoneySheet(self.mongo, self.store).build(pid)["rows"]
+        except Exception:
+            logger.exception("weekly: the money of %s could not be read", pid)
+            return None
+        con = [r for r in rows if r.get("kind") != "other"]
+        other = [r for r in rows if r.get("kind") == "other"]
+        s = lambda rs, k: round(sum(float(r.get(k) or 0) for r in rs), 2)
+        budget, paid = s(con, "revised"), s(con, "paid")
+        if budget <= 0:
+            return None
+        out = {"budget": budget, "paid": paid, "held": s(con, "held_back"), "waiting": s(con, "in_review"), "other_paid": s(other, "paid"), "other_bills": len(other)}
+        out["comparable"] = out["other_paid"] <= paid
+        out["percent"] = int(round(100 * paid / budget))
+        return out
 
     def _photos(self, pid: str, logs: List[Dict[str, Any]], reading: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Three photos: the site reading's best ones from this week first, newest first; then this week's newest."""
@@ -321,11 +366,12 @@ class Weekly:
         mails = self._last_emails(pid)
         if mails:
             out += ["", "EMAILS SINCE THE FILE WAS LAST READ (newest first; what they ask or settle is already asked or settled):"] + mails
-        out += ["", "THE PROPOSAL LINES (key · title · price · work done entered by Manjunath Sir, if any):"]
+        out += ["", "THE PROPOSAL LINES (key · title · price · work done last week · work done entered by Manjunath Sir, if any):"]
         def line(l: Dict[str, Any]) -> str:
-            code = f" ({l['cost_code']})" if l["cost_code"] else ""
+            code = f" ({l['cost_code']})" if l.get("cost_code") else ""
+            last = "" if l.get("last") is None else f" · last week {l['last']}%"
             entered = "" if l.get("work_done") is None else f" · ENTERED {l['work_done']}%"
-            return f"- {l['key']} · {l['title']}{code} · {usd(l['price'])}{entered}"
+            return f"- {l['key']} · {l.get('title') or ''}{code} · {usd(l['price'])}{last}{entered}"
         out += [line(l) for l in lines] or ["(no proposal on file)"]
         return "\n".join(out)
 
@@ -353,6 +399,27 @@ class Weekly:
 
     # ------------------------------------------------------------ writing
     @staticmethod
+    def carried(lines: List[Dict[str, Any]], said: Dict[str, Dict[str, Any]]) -> Tuple[Dict[str, int], Dict[str, str]]:
+        """Each line's figure this week: the model's, starting from last week's. A line it did not answer keeps last
+        week's; a lower figure stands only with a reason, otherwise last week's is kept (admin, 2026-12-14: the
+        figure must not move with no new record, so that the week's change means something)."""
+        out: Dict[str, int] = {}
+        why: Dict[str, str] = {}
+        for l in lines:
+            k, last, w = l["key"], l.get("last"), said.get(l["key"])
+            if w is None:
+                if last is not None:
+                    out[k] = last
+                continue
+            v, reason = max(0, min(100, int(w["percent"]))), str(w.get("reason") or "").strip()
+            if last is not None and v < last and not reason:
+                v = last
+            out[k] = v
+            if last is not None and v < last:
+                why[k] = reason[:160]
+        return out, why
+
+    @staticmethod
     def work_figure(lines: List[Dict[str, Any]], model: Dict[str, int]) -> Optional[Dict[str, Any]]:
         """Work done, as the proposal lines weighted by their price. A person's figure wins over the model's."""
         total = sum(l["price"] for l in lines)
@@ -374,6 +441,10 @@ class Weekly:
         from .sitework import SiteWork
         reading = SiteWork(self.mongo, self.store).latest(pid)
         lines = self._lines(pid)
+        before = self._before(pid, start)
+        last = self.last_week(lines, before)
+        for l in lines:
+            l["last"] = last.get(l["key"])
         draw = self._draw(pid)
         text = self._record(pid, start, logs, reading, lines) + "\n\n" + drawsheet.render(draw)
         try:
@@ -383,12 +454,14 @@ class Weekly:
             return None
         d = r["data"]
         keys = {l["key"] for l in lines}
-        judged = {w["key"]: int(w["percent"]) for w in d.get("line_work") or [] if w.get("key") in keys}
+        said = {w["key"]: w for w in d.get("line_work") or [] if w.get("key") in keys}
+        judged, why = self.carried(lines, said)
         work = self.work_figure(lines, judged)
         if work:       # line by line, so the figure can be checked: a person's entry, else the model's, else none given
-            work["by_line"] = [{"title": l.get("title") or "","price": round(l["price"], 2),
-                                "percent": l["work_done"] if l.get("work_done") is not None else judged.get(l["key"]),
-                                "by": "entered" if l.get("work_done") is not None else ("model" if l["key"] in judged else "none")} for l in lines]
+            work["by_line"] = [{"key": l["key"], "title": l.get("title") or "", "price": round(l["price"], 2),
+                                "percent": l["work_done"] if l.get("work_done") is not None else judged.get(l["key"]), "last": l.get("last"), "reason": why.get(l["key"], ""),
+                                "by": "entered" if l.get("work_done") is not None else ("model" if l["key"] in said else "last week" if l["key"] in judged else "none")} for l in lines]
+            work["last_percent"] = ((before or {}).get("work") or {}).get("percent")
         items = {i.get("id"): i for i in (self.store.get_file(pid) or {}).get("open_items") or []}
         who = []
         for w in (d.get("who") or [])[:5]:
@@ -412,7 +485,9 @@ class Weekly:
             "phase": d["phase"], "work": {**work, "basis": d.get("work_basis") or ""} if work else None,
             "photos": [{**p, "date": self.bt._day(p.get("date"))} for p in self._photos(pid, logs, reading)], "asks": asks,
             "draw": drawsheet.judged(draw, d.get("draw") or [], text),
+            "money": self._money(pid),
         }
+        doc["plan"] = drawsheet.plan_check(doc["draw"], eastern.to_et(now()).date())
         self._plain(pid, doc)
         old = self.coll.find_one({"week": start, "property_id": pid}, {"asks": 1}) or {}
         for k, a in (old.get("asks") or {}).items():          # a draft already made from last writing is kept

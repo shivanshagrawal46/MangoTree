@@ -1823,6 +1823,24 @@ def test_weekly_pdf_goes_to_the_four_once_a_week(monkeypatch):
     assert w.send()["status"] == "skipped"
 
 
+def test_work_done_starts_from_last_week_and_goes_down_only_with_a_reason():
+    # admin, 2026-12-14: "the percentage of work done last week to today increase" must mean something
+    from mangotree.brain.weekly import Weekly
+    lines = [{"key": "e1", "title": "Paint", "price": 100.0}, {"key": "e2", "title": "Door", "price": 100.0}, {"key": "e3", "title": "Tile", "price": 100.0},
+             {"key": "e4", "title": "Trim", "price": 100.0}]
+    before = {"work": {"percent": 40, "by_line": [{"title": "Paint", "price": 100.0, "percent": 50}, {"title": "Door", "price": 100.0, "percent": 50},
+                                                  {"key": "e3", "title": "Tile (renamed)", "price": 1.0, "percent": 60}]}}
+    last = Weekly.last_week(lines, before)
+    assert last == {"e1": 50, "e2": 50, "e3": 60}                                            # an older update is matched by title and price
+    for l in lines:
+        l["last"] = last.get(l["key"])
+    said = {"e1": {"percent": 80, "reason": ""}, "e2": {"percent": 0, "reason": ""}, "e4": {"percent": 30, "reason": ""}}
+    got, why = Weekly.carried(lines, said)
+    assert got == {"e1": 80, "e2": 50, "e3": 60, "e4": 30} and why == {}                     # lowered with no reason: last week's stands; not answered: kept
+    got, why = Weekly.carried(lines, {**said, "e2": {"percent": 0, "reason": "The 10 Dec log says the door was taken out again."}})
+    assert got["e2"] == 0 and why == {"e2": "The 10 Dec log says the door was taken out again."}
+
+
 def test_weekly_never_gives_rakesh_sir_a_bill_and_the_email_becomes_a_draft_only_when_opened(monkeypatch):
     import mongomock
     from types import SimpleNamespace

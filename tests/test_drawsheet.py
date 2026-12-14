@@ -117,19 +117,33 @@ def test_a_sheet_that_totals_only_the_balances_is_checked_too():
     assert "in row 9, is $15,000.00" in s["issues"][0]["text"]
 
 
-def test_the_pdf_prints_the_draw_reports_after_the_property_pages():
+def test_the_pdf_has_each_property_in_five_sections_and_the_summary_on_the_cover():
+    # admin, 2026-12-14: work done against paid, the week's change, Kelly's plan against what happened, one flow per property
     from mangotree.brain import weeklypdf as wp
-    part = {"contractor": 1_800.0, "lines": [{"title": "Paint <1>", "before": 50, "after": 100, "contractor": 1_800.0, "seen": "logged"}, {"title": "Tile", "before": 0, "after": 40, "contractor": 90.0, "seen": "shown"}]}
-    s = {"sent": datetime(2026, 12, 2, 18, tzinfo=UTC), "contractor": "ABC", "percent": 38, "drawn": 6_000, "cost": 16_000, "this": part, "planned": None, "checks": [{"level": "fix", "text": "A sum is off"}]}
+    part = {"contractor": 1_800.0, "held": 200.0, "amount": 2_000.0, "week": "2026-12-14", "lines": [{"title": "Paint <1>", "before": 50, "after": 100, "contractor": 1_800.0, "held": 200.0, "seen": "logged"}]}
+    s = {"sent": datetime(2026, 12, 2, 18, tzinfo=UTC), "contractor": "ABC", "percent": 38, "drawn": 6_000, "cost": 16_000, "this": None, "planned": part, "checks": []}
+    work = {"percent": 69, "last_percent": 54, "lines": 3, "entered": 0, "by_line": [
+        {"title": "Floors", "price": 5_000, "percent": 100, "last": 0}, {"title": "Door", "price": 900, "percent": 0, "last": 50, "reason": "Taken out again on 9 Dec."}]}
+    money = {"budget": 100_000, "paid": 82_000, "held": 5_000, "waiting": 0, "other_paid": 0, "other_bills": 0, "comparable": True, "percent": 82}
+    plan = [{"sent": datetime(2026, 11, 25, 18, tzinfo=UTC), "week": "2026-11-30", "since": datetime(2026, 12, 2, 18, tzinfo=UTC), "contractor": "ABC", "planned": 2, "done": 1,
+             "planned_amount": 4_000, "drawn_amount": 5_000, "lines": [
+                 {"title": "Paint", "planned": 2_000, "drawn": 2_000, "seen": "shown", "why": "2 Dec photos", "result": "done"},
+                 {"title": "Floors", "planned": 2_000, "drawn": 0, "seen": "not_shown", "why": "", "result": "not_done"},
+                 {"title": "Plumbing", "planned": 0, "drawn": 1_000, "seen": "partly", "why": "", "result": "unplanned"}]}]
     page = {"week": datetime(2026, 12, 3, tzinfo=UTC), "week_end": datetime(2026, 12, 9, tzinfo=UTC), "written_at": datetime(2026, 12, 10, 12, tzinfo=UTC),
-            "properties": [{"property_id": "oak_st", "name": "12 Oak St", "draw": {"state": "ok", "late": True, "due": "2026-12-09", "sheets": [s]}}, {"property_id": "elm", "name": "9 Elm Ave"}]}
+            "properties": [{"property_id": "oak_st", "name": "12 Oak St", "work": work, "money": money, "plan": plan,
+                            "draw": {"state": "ok", "late": True, "due": "2026-12-09", "sheets": [s]}},
+                           {"property_id": "elm", "name": "9 Elm Ave", "money": {**money, "comparable": False, "other_bills": 142, "other_paid": 388_506.6}}]}
     html = wp.build_html(page, {})
-    assert "0% → 40%" in html and ">% →" not in html                                              # a line not drawn before reads 0%, never a bare %
-    tail = html.split('<section class="draws">')[1]
-    assert "sheet of 2 December · ABC" in tail and "Paint &lt;1&gt;" in tail and "50% → 100%" in tail and "logged only" in tail and "due 9 December, has not come" in tail and "A sum is off" in tail
-    assert "9 Elm Ave" not in tail
-    page["properties"] = page["properties"][1:]
-    assert 'class="draws"' not in wp.build_html(page, {})                                    # nobody sent one: the PDF is as it was
+    cover = html.split('<section class="sheet">')[0]
+    assert "54% → <b>69%</b>" in cover and "▲ 15 pts" in cover and "paid +13" in cover and "1 of 2" in cover
+    oak = html.split('<section class="sheet">')[1]
+    assert [h in oak for h in ("Work done against paid", "Last week: Kelly's plan, the draw and the site", "Next week: Kelly's plan", "What needs doing", "Questions ready to send")] == [True] * 5
+    assert "Paid is <b>13 points ahead</b>" in oak and "0% → <b>100%</b>" in oak and "Taken out again on 9 Dec." in oak
+    assert "<b>1 of 2 done as planned</b>" in oak and "Drawn, not planned" in oak and "Not done" in oak and "not planned" in oak
+    assert "Paint &lt;1&gt;" in oak and "50% → 100%" in oak and "logged only" in oak and "due 9 December, has not come" in oak
+    elm = html.split('<section class="sheet">')[2]
+    assert "not comparable" in elm and "142" in elm and "Kelly has not sent a draw sheet" in elm and 'class="draws"' not in html
 
 
 def test_more_than_the_line_is_flagged():
@@ -247,7 +261,9 @@ def test_the_report_from_the_email_to_the_page():
     assert s["notes"] == [{"on": "2026-12-02", "text": "Paint finishes next week."}]
     assert s["this"]["contractor"] == 5_400 and [l["title"] for l in s["this"]["lines"]] == ["Plumbing", "Paint"]           # billed a day apart: one request
     assert s["this"]["billed"]["bills"][1]["status"] == "paid" and s["planned"]["week"] == "2026-12-07" and s["planned"]["contractor"] == 1_800
-    assert s["last_plan"]["lines"] == [{"title": "Paint", "planned": 2_000, "drawn": 2_000}, {"title": "Floors", "planned": 2_000, "drawn": 0}]
+    assert [{k: l[k] for k in ("key", "title", "planned", "drawn", "before", "after")} for l in s["last_plan"]["lines"]] == [
+        {"key": "s0q1", "title": "Paint", "planned": 2_000, "drawn": 2_000, "before": 0, "after": 50}, {"key": "s0q2", "title": "Floors", "planned": 2_000, "drawn": 0, "before": 0, "after": 100}]
+    assert s["last_plan"]["week"] == "2026-11-23"
     assert s["outside"] == [{"title": "HVAC", "amount": 14_000}]
     said = " | ".join(c["text"] for c in s["checks"])
     assert "Billed since this sheet was sent, and not on it: Work ($700.00)." in said and "BILL-" not in said and "$400.00 held back on the last draw has no hold-back bill" in said
@@ -257,7 +273,27 @@ def test_the_report_from_the_email_to_the_page():
     assert ds.DrawSheets(mongo).report("oak_st", "12 Oak St", today=datetime(2026, 12, 10, 12, tzinfo=UTC), bt=bt)["sheets"][0]["drawn"] == 6_000
 
     text = ds.render(r)
-    assert "NOT arrived" in text and "[s0p1] Paint: 50% -> 100% of the line, $1,800.00" in text and "Floors projected $2,000.00, drawn $0.00" in text
+    assert "NOT arrived" in text and "[s0p1] Paint: 50% -> 100% of the line, $1,800.00" in text and "[s0q2] Floors: planned $2,000.00 (0% -> 100% of the line), drawn since $0.00" in text
+
+
+def test_kellys_plan_for_a_week_that_is_over_against_the_draw_and_the_site():
+    # admin, 2026-12-14: "tell what Kelly told for the previous week in his planned week target and do they achieve that or not"
+    one = sheet(PLUMB, [("", {0: .4}), ("PROJECTED", {1: .5, 2: 1})])
+    two = sheet(PLUMB, [("", {0: .4}), ("", {1: .5, 0: .5}), ("PROJECTED", {1: 1})])            # Paint drawn as planned, Floors not, Plumbing drawn unplanned
+    mongo, bt = world([((11, 18), "Oak St Draws.xlsx", one, ""), ((12, 2), "Oak St Draws.xlsx", two, "")],
+                      bills=[bill(1, 3_600, 1, "Plumbing"), bill(2, 4_500, 2, "Paint")])
+    r = ds.DrawSheets(mongo).report("oak_st", "12 Oak St", today=datetime(2026, 12, 10, 12, tzinfo=UTC), bt=bt)
+    lp = r["sheets"][0]["last_plan"]
+    assert [(l["key"], l["title"], l["planned"], l["drawn"]) for l in lp["lines"]] == [("s0q1", "Paint", 2_000, 2_000), ("s0q2", "Floors", 2_000, 0), ("s0q3", "Plumbing", 0, 3_000)]
+    ds.judged(r, [{"key": "s0q1", "seen": "shown", "note": "2 Dec photos: painted"}, {"key": "s0q2", "seen": "not_shown", "note": ""},
+                  {"key": "s0q3", "seen": "partly", "note": "on 9 Dec"}], "2 Dec")
+    c, = ds.plan_check(r, date(2026, 12, 10))
+    assert (c["week"], c["planned"], c["done"]) == ("2026-11-23", 2, 1)
+    assert [l["result"] for l in c["lines"]] == ["done", "not_done", "unplanned"] and c["lines"][2]["why"] == ""      # "9 Dec" is not in the record: not shown as fact
+    # the newest sheet's own plan, once its week is over and no sheet has come since
+    c, = ds.plan_check(r, date(2026, 12, 14))
+    assert c["week"] == "2026-12-07" and [(l["title"], l["planned"], l["drawn"], l["result"]) for l in c["lines"]] == [("Paint", 2_000, 0, "not_checked")]
+    assert ds.outcome(500, 500, "not_shown") == "paid_not_seen" and ds.outcome(500, 0, "logged") == "logged"
 
 
 def test_an_earlier_draw_with_no_bill_is_said():
