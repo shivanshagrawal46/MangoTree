@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from typing import Any, Dict, List, Optional, Sequence, Union
 
 from mangotree.config.settings import SETTINGS
@@ -41,6 +42,40 @@ def client():
             import anthropic
             _client = anthropic.Anthropic(api_key=SETTINGS.anthropic_api_key, max_retries=3, timeout=900.0)
         return _client
+
+
+def dropped(exc: BaseException) -> bool:
+    """The connection to the model broke while the reply was coming (14 Dec 2026: "peer closed connection
+    without sending complete message body" in the middle of a chat answer's check). The SDK retries a request
+    that never started; a stream cut off half way reaches us as one of these, and is worth one more try."""
+    import anthropic
+    import httpx
+    if isinstance(exc, (httpx.TransportError, anthropic.APIConnectionError)):
+        return True
+    if isinstance(exc, anthropic.APIStatusError):
+        return (exc.status_code or 0) >= 500 or "overloaded" in str(getattr(exc, "body", "") or exc).lower()
+    return False
+
+
+def final_message(params: Dict[str, Any], *, label: str = "call", on_event=None, on_retry=None):
+    """Stream one request to the end and return the final message. If the connection drops part way, the
+    whole request is sent once more (``on_retry`` is called first, so a caller can forget what it had
+    collected); a second drop is raised to the caller."""
+    for attempt in (1, 2):
+        try:
+            with client().messages.stream(**params) as stream:
+                if on_event is not None:
+                    for event in stream:
+                        on_event(event)
+                return stream.get_final_message()
+        except Exception as exc:
+            if attempt == 2 or not dropped(exc):
+                raise
+            logger.warning("%s: the connection dropped part way through the reply (%s: %s); asking once more",
+                           label, type(exc).__name__, str(exc)[:160])
+            if on_retry is not None:
+                on_retry()
+            time.sleep(3)
 
 
 def system_blocks(*parts: str) -> List[dict]:
@@ -110,8 +145,7 @@ def structured(*, system: Union[str, Sequence[dict]], user: Union[str, List[dict
         params["tool_choice"] = {"type": "none"}
     last: Optional[Exception] = None
     for attempt in (1, 2):
-        with client().messages.stream(**params) as stream:
-            r = stream.get_final_message()
+        r = final_message(params, label=label)
         METER.record_anthropic(bc.MODEL, r)
         if r.stop_reason == "refusal":
             cat = getattr(getattr(r, "stop_details", None), "category", None)

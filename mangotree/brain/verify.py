@@ -27,7 +27,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from mangotree.core.logging import logger
 
 from . import config as bc
-from .llm import BrainError, structured
+from .llm import BrainError, dropped, structured
 
 KINDS = ("unsupported", "contradicted", "overtaken", "misattributed", "wrong_arithmetic", "question_not_answered")
 
@@ -98,8 +98,12 @@ def check(*, system: Sequence[dict], asked: str, written: str, evidence: str, fr
     ]
     try:
         r = structured(system=system, user=user, schema=SCHEMA, effort=bc.EFFORT_VERIFY, max_tokens=24_000, label=f"verify {kind}", tools=tools)
-    except BrainError as exc:
-        # A check that could not run is said out loud; it is never reported as a pass.
+    except Exception as exc:
+        # A check that could not run is said out loud; it is never reported as a pass. A connection that
+        # dropped twice is one of these too: the answer is still shown, marked as not checked, rather than
+        # thrown away with the minutes spent writing it (14 Dec 2026).
+        if not (isinstance(exc, BrainError) or dropped(exc)):
+            raise
         logger.warning("verification could not run: %s", exc)
         return {"ran": False, "error": str(exc)[:200], "problems": [], "statements_checked": 0, "usage": {}}
     d = r["data"]

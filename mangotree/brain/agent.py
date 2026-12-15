@@ -19,7 +19,7 @@ from mangotree.core.logging import logger
 from mangotree.core.usage import METER
 
 from . import config as bc
-from .llm import add_usage, client, usage_dict
+from .llm import add_usage, final_message, usage_dict
 
 OnText = Callable[[str], None]
 OnTool = Callable[[Dict[str, Any]], None]
@@ -86,13 +86,15 @@ def run_loop(*, system: Sequence[dict], messages: List[dict], toolkit, effort: s
         if tools:
             params["tools"] = tools
         round_text: List[str] = []
-        with client().messages.stream(**params) as stream:
-            for event in stream:
-                if event.type == "text":
-                    round_text.append(event.text)
-                    if on_text:
-                        on_text(event.text)
-            r = stream.get_final_message()
+
+        def take(event) -> None:
+            if event.type == "text":
+                round_text.append(event.text)
+                if on_text:
+                    on_text(event.text)
+
+        # A connection dropped part way is asked once more; what this round had collected is forgotten first.
+        r = final_message(params, label=f"round {round_no}", on_event=take, on_retry=round_text.clear)
         METER.record_anthropic(bc.MODEL, r)
         add_usage(res.usage, usage_dict(r))
         res.stop_reason = r.stop_reason or ""
