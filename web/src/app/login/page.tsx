@@ -22,7 +22,7 @@ export default function LoginPage() {
       qc.setQueryData(["me"], me);
       // Contractor accounts have one home: the portal. RKB goes to the dashboard.
       // Wes's and Kelly's login (2026-12-16) opens the RKB frame on the weekly update.
-      window.location.assign(me?.home === "weekly" ? "/weekly" : me?.side === "contractor" || me?.home === "portal" ? "/portal" : "/");
+      window.location.assign(me?.home === "today" ? "/today" : me?.home === "weekly" ? "/weekly" : me?.side === "contractor" || me?.home === "portal" ? "/portal" : "/");
     }
     catch (ex: any) { setErr(ex.message || "Sign-in failed"); } finally { setBusy(false); }
   };

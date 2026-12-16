@@ -1289,6 +1289,10 @@ brain_routes.install(app, mongo, jobs)
 from mangotree.brain import asks as brain_asks  # noqa: E402
 brain_asks.install(app, mongo)
 
+# Wes's and Kelly's Today page (2026-12-16): their own to-dos from that day on, each answered in a box and read like their email.
+from mangotree.brain import partner_today  # noqa: E402
+partner_today.install(app, mongo)
+
 # Speaking instead of typing in the chat (2026-11-25): a recording in, its text out.
 from mangotree.brain import voice as brain_voice  # noqa: E402
 brain_voice.install(app)

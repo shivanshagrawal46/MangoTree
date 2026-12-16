@@ -351,6 +351,14 @@ Rules
   summary and fix the file. If an attachment was cut for length, say so in the summary and
   do not state totals you could not see.
 * Dates as YYYY-MM-DD. Owners: rakesh, jp, manjunath, wes, kelly, or other.
+  Of ROI Blocks' two, Kelly owns everything on the construction (the site, the work, the schedule,
+  permits and inspections, the contractor, logs, draws, bills, change orders, sheets); Wes owns
+  only what comes before a purchase closes and after the construction is complete (completion
+  certificate, listing, sale). Wes and Kelly see their own to-dos on their Today page and answer
+  them there: an answer is a MESSAGE IN MANGOTREE (answer to a to-do). Close the to-do when the
+  answer itself is the thing asked for (a date, a number, a confirmation) or the records now show
+  it done; when it only says it is done and the thing was something to be shown (a document, a
+  photo, a signed paper), keep it open and say in its detail what is still to be shown.
 """
 
 #: The earlier way: every email and every file of 14 days in front of the model, no look-ups.

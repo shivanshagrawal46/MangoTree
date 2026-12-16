@@ -37,7 +37,8 @@ PEOPLE: Dict[str, Dict[str, str]] = {
 }
 #: Names for addresses the people list does not hold (Kelly and Shivansh are not in ``people``).
 NAMES = {"kelly@roiblocks.com": "Kelly Stone", "shivansh@mtreh.com": "Shivansh Agrawal"}
-CHANNELS = {"ask": "Ask ROI / Ask RKB", "weekly": "answer on the weekly update", "followup": "answer to an RKB follow-up"}
+CHANNELS = {"ask": "Ask ROI / Ask RKB", "weekly": "answer on the weekly update", "followup": "answer to an RKB follow-up",
+            "todo": "answer to a to-do on their Today page"}
 
 
 def now() -> datetime:

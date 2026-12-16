@@ -83,6 +83,19 @@ class Answers:
                    said=f"RKB's follow-up: {title}")
         return doc
 
+    def answer_todo(self, pid: str, item: Dict[str, Any], text: str, user: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Wes or Kelly answers one of their to-dos on their Today page (2026-12-16). Read like their email: the next
+        reading closes the to-do when the answer settles it, or says in it what is still to be shown."""
+        key = f"{pid}|{item['id']}"
+        doc = self._save("todo", key, text, user, {"property_id": pid, "item_id": item["id"], "title": item.get("title")})
+        name = messages.PEOPLE.get(user.get("user_id") or "", {}).get("name") or user.get("name") or ""
+        said = f"RKB's to-do for {name} [{item['id']}]: {item.get('title')}" + (f" — {item['detail']}" if item.get("detail") else "")
+        self._file("todo", key, doc, pid=pid, thread_key=f"todo:{pid}:{item['id']}", subject=f"To-do: {item.get('title')}"[:200], said=said)
+        return doc
+
+    def todos_for(self, keys: List[str]) -> Dict[str, Dict[str, Any]]:
+        return {d["key"]: self._view(d) for d in self.coll.find({"kind": "todo", "key": {"$in": list(keys)}}, {"_id": 0})}
+
     @staticmethod
     def _view(d: Dict[str, Any]) -> Dict[str, Any]:
         return {k: d.get(k) for k in ("text", "by", "by_name", "at")}

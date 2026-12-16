@@ -28,7 +28,7 @@ import type { PropertySummary } from "@/lib/types";
 /* Every place in the menu has its own colour on its icon (2026-11-26), so the eye finds it without reading.
    The colours are Twenty's own (the --t-color-* of its theme), the ones its menu uses. */
 const TINT: Record<string, string> = {
-  "/": "var(--t-color-blue)", "/replies": "var(--t-color-red)", "/team": "var(--t-color-purple)", "/bills": "var(--t-color-green)", "/weekly": "var(--t-color-amber)", "/chase": "var(--t-color-orange)",
+  "/": "var(--t-color-blue)", "/today": "var(--t-color-blue)", "/replies": "var(--t-color-red)", "/team": "var(--t-color-purple)", "/bills": "var(--t-color-green)", "/weekly": "var(--t-color-amber)", "/chase": "var(--t-color-orange)",
   "/calls": "var(--t-color-turquoise)", "/brokers": "var(--t-color-pink)", "/ask": "var(--t-color-iris)", "/questions": "var(--t-color-blue)", "/arv": "var(--t-color-cyan)", "/underwriting": "var(--t-color-violet)",
   "/sold": "var(--t-color-bronze)", construction: "var(--t-color-orange)", market: "var(--t-color-green)", nonperforming: "var(--t-color-red)",
 };
@@ -83,6 +83,7 @@ const isPartner = (user: Who) => !!user && user.side === "contractor" && (user.t
 function partnerNav(user: Who) {
   const tools = user?.tools || [];
   return [
+    { href: "/today", label: "Today", icon: LayoutGrid },
     { href: "/weekly", label: "Weekly update", icon: HardHat },
     { href: "/ask", label: "Ask", icon: MessageSquare },
     { href: "/questions", label: "Ask RKB", icon: Messages },
@@ -92,7 +93,7 @@ function partnerNav(user: Who) {
   ];
 }
 function partnerMayOpen(user: Who, path: string): boolean {
-  return ["/property/", "/weekly", "/ask", "/questions"].some((p) => path.startsWith(p)) || contractorMayOpen(user, path);
+  return ["/property/", "/today", "/weekly", "/ask", "/questions"].some((p) => path.startsWith(p)) || contractorMayOpen(user, path);
 }
 
 /** The tools a contractor account may be let into, and the one path each opens.
@@ -219,7 +220,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // which it gets inside its own frame. Everything else sends it home.
   React.useEffect(() => {
     if (user?.side !== "contractor") return;
-    if (isPartner(user)) { if (!partnerMayOpen(user, path)) router.replace("/weekly"); }       // Wes and Kelly: their screens; home is the weekly update
+    if (isPartner(user)) { if (!partnerMayOpen(user, path)) router.replace("/today"); }        // Wes and Kelly: their screens; home is Today (since 16 Dec)
     else if (!contractorMayOpen(user, path)) router.replace("/portal");
   }, [user, path, router]);
   React.useEffect(() => {

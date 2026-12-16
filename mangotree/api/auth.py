@@ -116,7 +116,7 @@ def public_user(doc: Dict[str, Any]) -> Dict[str, Any]:
     side = doc.get("side") or "rkb"
     out = {"user_id": doc["user_id"], "login": doc.get("login") or doc["user_id"], "name": doc.get("name"), "full_name": doc.get("full_name"),
            "role": doc.get("role"), "side": side,
-           "home": ("weekly" if "workspace" in (doc.get("tools") or []) else "portal") if side == "contractor" else ROLE_HOME.get(doc.get("role"), "decisions")}
+           "home": ("today" if "workspace" in (doc.get("tools") or []) else "portal") if side == "contractor" else ROLE_HOME.get(doc.get("role"), "decisions")}
     if side == "contractor":
         # The contractor portal needs the organisation and the person behind the
         # login, and the properties the organisation may see — nothing else.

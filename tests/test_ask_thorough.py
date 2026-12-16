@@ -351,3 +351,109 @@ def test_the_reading_can_open_a_message_by_its_tag(m):
         assert "E2026-11873" in text and "THIS CONVERSATION SO FAR (1 message(s)" in text and "MangoTree" in label
     other = Toolkit(m, None, pid="lane_pl", user={"user_id": "brain", "name": "brain"}, allow_actions=False)
     assert other._message(recs[1]["sha256"][:12]) is None                     # another property's message is not opened from here
+
+
+# ================================================================== 9. new deals (2026-12-16: "what if the question is for new property")
+def _uw(m):
+    m.db["uw_files"].insert_many([
+        {"file_id": "uw_walbrook", "created_by": "wes", "created_at": datetime(2026, 12, 1, tzinfo=timezone.utc), "facts": {"address": "1908 Walbrook Ave, Baltimore, MD 21217"}},
+        {"file_id": "uw_evesham", "created_by": "rakesh", "created_at": datetime(2026, 12, 2, tzinfo=timezone.utc), "facts": {"address": "1223 Evesham Ave, Baltimore, MD 21239"}},
+        {"file_id": "uw_test", "created_by": "wes", "created_at": datetime(2026, 12, 3, tzinfo=timezone.utc), "facts": {"address": "TEST FILE - 1 Example St, Richmond, VA"}},
+        {"file_id": "uw_21st", "created_by": "rakesh", "created_at": datetime(2026, 12, 4, tzinfo=timezone.utc), "facts": {"address": "308 East 21st Street, Baltimore, Maryland 21218"}},
+    ])
+
+
+def test_new_deals_are_offered(m):
+    _uw(m)
+    a = Asks(m)
+    rk = [c["id"] for c in a.choices(U["rakesh"]) if c["group"] == "New deals"]
+    assert rk == ["uw:uw_evesham", "uw:uw_walbrook", "new"]                    # no test file; 308 E 21st St is already a property
+    assert [c["id"] for c in a.choices(U["wes"]) if c["group"] == "New deals"] == ["uw:uw_walbrook", "new"]   # Wes: his own
+    assert [c["id"] for c in a.choices(U["kelly"]) if c["group"] == "New deals"] == ["new"]
+    assert a.choices(U["rakesh"])[-1]["id"] == "_general"
+
+
+def test_a_question_on_a_new_deal(m):
+    _uw(m)
+    a = Asks(m)
+    t = a.start(U["rakesh"], to="wes", pid="uw:uw_walbrook", text="Wes, has the seller signed the Walbrook contract?")
+    assert t["property"] == "New deal · 1908 Walbrook Ave" and t["property_id"] == "_general" and t["property_key"] == "uw:uw_walbrook"
+    rec = m.artifacts.find_one({"source_type": "message"})
+    assert rec["property_ids"] == [] and rec["subject"].startswith("[New deal: 1908 Walbrook Ave]")     # read into General, named
+    assert [x["thread_id"] for x in a.list_for(U["rakesh"], deal="uw_walbrook")] == [t["thread_id"]]
+    assert a.list_for(U["rakesh"], deal="uw_evesham") == []
+    with pytest.raises(LookupError):
+        a.start(U["kelly"], to="rakesh", pid="uw:uw_evesham", text="q")                # not one Kelly may open
+
+
+def test_another_new_address(m):
+    a = Asks(m)
+    with pytest.raises(ValueError):
+        a.start(U["kelly"], to="rakesh", pid="new", text="q", address="Elm")           # needs a house number and street
+    t = a.start(U["kelly"], to="rakesh", pid="new", text="Is this one worth a look?", address="  4410  Park Heights Ave, Baltimore ")
+    assert t["property"] == "New deal · 4410 Park Heights Ave, Baltimore" and t["property_key"] == "new:4410 Park Heights Ave, Baltimore"
+
+
+# ================================================================== 10. Wes's and Kelly's Today page
+def _file_with_items(m):
+    from mangotree.brain import partner_today
+    old = partner_today.FROM - timedelta(days=3)
+    new = partner_today.FROM + timedelta(hours=1)
+    m.db["property_files"].insert_one({"property_id": "durham_st", "open_items": [
+        {"id": "i-old", "title": "Old one", "owner": "kelly", "kind": "waiting", "status": "open", "added_at": old, "opened_at": old},
+        {"id": "i-new", "title": "Send the electrical permit copy", "owner": "kelly", "kind": "waiting", "status": "open", "added_at": new, "opened_at": new,
+         "due": datetime(2026, 12, 15, tzinfo=timezone.utc)},
+        {"id": "i-new2", "title": "Confirm the drywall start", "owner": "kelly", "kind": "waiting", "status": "open", "added_at": new + timedelta(hours=1), "opened_at": new},
+        {"id": "i-wes", "title": "Send the listing agreement", "owner": "wes", "kind": "waiting", "status": "open", "added_at": new, "opened_at": new},
+        {"id": "i-rkb", "title": "Approve the bill", "owner": "manjunath", "kind": "action", "status": "open", "added_at": new, "opened_at": new},
+        {"id": "i-done", "title": "Book the inspection", "owner": "kelly", "kind": "waiting", "status": "done", "added_at": new, "opened_at": new,
+         "closed_at": new + timedelta(hours=2), "closed_note": "Kelly said it is booked for 21 Dec"},
+    ]})
+    m.db["property_files"].insert_one({"property_id": "varnum", "open_items": [
+        {"id": "i-other", "title": "Not his property", "owner": "kelly", "kind": "waiting", "status": "open", "added_at": new, "opened_at": new}]})
+
+
+def test_today_shows_only_their_own_new_to_dos(m):
+    from mangotree.brain import partner_today
+    from mangotree.brain.answers import Answers
+    from mangotree.brain.store import BrainStore
+    _file_with_items(m)
+    at = partner_today.FROM + timedelta(days=1)
+    out = partner_today.todos(BrainStore(m), Answers(m), U["kelly"], at=at)
+    assert [r["id"] for r in out["open"]] == ["i-new", "i-new2"]               # not the old one, not Wes's, not RKB's, not another property; late first
+    assert out["open"][0]["late"] is True and out["open"][1]["late"] is False
+    assert [r["id"] for r in out["done"]] == ["i-done"] and out["done"][0]["closed_note"].startswith("Kelly said")
+    assert [r["id"] for r in partner_today.todos(BrainStore(m), Answers(m), U["wes"], at=at)["open"]] == ["i-wes"]
+
+
+def test_today_answers_are_read_like_email(m, monkeypatch):
+    from mangotree.brain import partner_today
+    _file_with_items(m)
+    app = FastAPI()
+    partner_today.install(app, m)
+    who = {"u": U["kelly"]}
+    monkeypatch.setattr(auth, "current_session", lambda request: dict(who["u"]))
+    c = TestClient(app)
+    r = c.post("/brain/partner/today/answer", json={"property_id": "durham_st", "item_id": "i-new", "text": "Attached in Buildertrend: permit E2026-11873."})
+    assert r.status_code == 200
+    rec = m.artifacts.find_one({"source_type": "message"})
+    assert rec["channel"] == "todo" and rec["property_ids"] == ["durham_st"] and rec["direction"] == "received"
+    assert rec["body_clean"].startswith("RKB's to-do for Kelly [i-new]: Send the electrical permit copy")
+    assert "Kelly's answer: Attached in Buildertrend" in rec["body_clean"]
+    got = c.get("/brain/partner/today").json()
+    assert got["open"][0]["answer"]["text"].startswith("Attached in Buildertrend")
+    for body, code in (({"property_id": "durham_st", "item_id": "i-old", "text": "x"}, 404),       # an old to-do
+                       ({"property_id": "durham_st", "item_id": "i-wes", "text": "x"}, 404),       # Wes's
+                       ({"property_id": "durham_st", "item_id": "i-rkb", "text": "x"}, 404),       # RKB's
+                       ({"property_id": "durham_st", "item_id": "i-done", "text": "x"}, 409),      # closed
+                       ({"property_id": "varnum", "item_id": "i-other", "text": "x"}, 404)):       # not his property
+        assert c.post("/brain/partner/today/answer", json=body).status_code == code, body
+    who["u"] = U["rakesh"]
+    assert c.get("/brain/partner/today").status_code == 403
+    who["u"] = U["duwayne"]
+    assert c.get("/brain/partner/today").status_code == 403
+
+
+def test_the_reading_is_told_who_owns_roi_to_dos():
+    from mangotree.brain import prompts
+    assert "Kelly owns everything on the construction" in prompts.EVENT_LEAN and "Kelly owns everything on the construction" in prompts.EVENT

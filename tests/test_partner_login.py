@@ -50,9 +50,9 @@ def test_may_see_their_properties_and_general_only():
     assert auth.may_see(RAKESH, "marmon")
 
 
-def test_partner_home_is_the_weekly_update():
+def test_partner_home_is_today():
     doc = {**WES}
-    assert auth.public_user(doc)["home"] == "weekly"
+    assert auth.public_user(doc)["home"] == "today"
     assert auth.public_user({**SITE_ONLY})["home"] == "portal"
 
 

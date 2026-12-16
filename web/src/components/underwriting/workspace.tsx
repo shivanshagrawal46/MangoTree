@@ -15,6 +15,7 @@ import { ChevronLeft } from "lucide-react";
 import { Skeleton } from "@/components/ui";
 import { cn } from "@/lib/utils";
 import { errText, pct, uw, type UwFile } from "@/lib/uw";
+import { api } from "@/lib/api";
 import { Panel } from "./bits";
 import { DetailsPage, MorePage } from "./details";
 import { CheckPage } from "./check";
@@ -36,6 +37,17 @@ function sub(f: UwFile, n: number): string {
   if (n === 5) return !g.steps[4].open ? "After the remaining details" : g.documents.total ? `${g.documents.approved} of ${g.documents.total} approved` : "Not written yet";
   if (n === 6) return g.signed ? "Signed" : g.steps[5].open ? "Ready for Rakesh Sir" : "Opens after steps 1 to 5";
   return g.steps[6].done ? "Complete" : g.steps[6].open ? (g.can_fund ? "Money can move" : "Money locked") : "Opens after the signature";
+}
+
+/** The Ask ROI / Ask RKB conversations about this deal (2026-12-16): a new deal has no property file yet, so they are
+ *  reached from here. Nothing is shown to a login without Ask, or when there are none. */
+function DealQuestions({ fileId }: { fileId: string }) {
+  const q = useQuery({ queryKey: ["brain", "ask", "deal", fileId], queryFn: () => api.get<{ threads: { unread: boolean }[] }>(`/brain/ask?deal=${encodeURIComponent(fileId)}`), retry: false, staleTime: 60_000 });
+  const n = q.data?.threads.length || 0;
+  if (!n) return null;
+  const unread = q.data!.threads.filter((t) => t.unread).length;
+  return <Link href={`/questions?deal=${encodeURIComponent(fileId)}`} className="ml-auto text-[12.5px] text-accent hover:underline">
+    {n} question{n === 1 ? "" : "s"} about this deal{unread ? ` · ${unread} unread` : ""} →</Link>;
 }
 
 export function UnderwritingFile({ fileId }: { fileId: string }) {
@@ -65,6 +77,7 @@ export function UnderwritingFile({ fileId }: { fileId: string }) {
           <Link href="/underwriting" className="text-muted hover:text-fg -ml-1" aria-label="Back to all files"><ChevronLeft size={16} /></Link>
           <span className="text-[15px] font-semibold">{f.facts.address || "New file"}</span>
           <span className="text-muted">{[a.kind_label, a.state_name, f.facts.owner_name].filter(Boolean).join(" · ")}</span>
+          <DealQuestions fileId={fileId} />
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7">
           {f.gates.steps.map((s) => {

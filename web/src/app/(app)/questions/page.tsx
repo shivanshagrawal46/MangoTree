@@ -17,11 +17,22 @@ import { cn, fmtET } from "@/lib/utils";
 
 type Person = { id: string; name: string; side: string };
 type Thread = {
-  thread_id: string; property_id: string; property: string; subject: string; from: Person; to: Person; people: Person[];
+  thread_id: string; property_id: string; property: string; property_key: string; deal: { uw_file_id: string | null; address: string } | null;
+  subject: string; from: Person; to: Person; people: Person[];
   count: number; last_by: Person | null; last_text: string; created_at: string; updated_at: string; unread: boolean; answered: boolean;
 };
 type Full = Thread & { messages: { id: string; by: Person; at: string; text: string }[]; can_write: boolean };
-type List = { me: Person; label: string; sees_all: boolean; can_ask: Person[]; properties: { id: string; name: string }[]; threads: Thread[]; unread: number };
+type Choice = { id: string; name: string; group: string; full?: string };
+type List = { me: Person; label: string; sees_all: boolean; can_ask: Person[]; properties: Choice[]; threads: Thread[]; unread: number };
+const GROUPS = ["Properties", "New deals", "General"];
+
+/** The property list, in its three groups: the properties, the new deals (not yet properties), General. */
+function Choices({ list }: { list: Choice[] }) {
+  return <>{GROUPS.map((g) => {
+    const rows = list.filter((p) => p.group === g);
+    return rows.length ? <optgroup key={g} label={g}>{rows.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</optgroup> : null;
+  })}</>;
+}
 
 const KEY = ["brain", "ask"];
 
@@ -62,7 +73,8 @@ function Conversation({ id, me }: { id: string; me: string }) {
       <div className="px-6 py-3 border-b border-line-soft">
         <div className="text-[15px] font-semibold text-fg">{t.subject}</div>
         <div className="text-[12px] text-muted mt-0.5">
-          {t.property_id === "_general" ? t.property : <Link href={`/property/${t.property_id}`} className="hover:underline">{t.property}</Link>}
+          {t.deal?.uw_file_id ? <Link href={`/underwriting/${t.deal.uw_file_id}`} className="hover:underline">{t.property}</Link>
+            : t.property_id === "_general" ? t.property : <Link href={`/property/${t.property_id}`} className="hover:underline">{t.property}</Link>}
           {" · "}{t.people.map((p) => p.name).join(", ")}
         </div>
       </div>
@@ -96,17 +108,18 @@ function Conversation({ id, me }: { id: string; me: string }) {
   );
 }
 
-function NewQuestion({ list, onDone }: { list: List; onDone: (id: string) => void }) {
+function NewQuestion({ list, onDone, initial = "" }: { list: List; onDone: (id: string) => void; initial?: string }) {
   const qc = useQueryClient();
   const [to, setTo] = React.useState(list.can_ask[0]?.id || "");
-  const [pid, setPid] = React.useState("");
+  const [pid, setPid] = React.useState(list.properties.some((p) => p.id === initial) ? initial : "");
+  const [address, setAddress] = React.useState("");
   const [subject, setSubject] = React.useState("");
   const [text, setText] = React.useState("");
   const send = useMutation({
-    mutationFn: () => api.post<Full>("/brain/ask", { to, property_id: pid, subject, text }),
+    mutationFn: () => api.post<Full>("/brain/ask", { to, property_id: pid, subject, text, address }),
     onSuccess: (d) => { qc.invalidateQueries({ queryKey: KEY, exact: true }); qc.setQueryData([...KEY, d.thread_id], d); onDone(d.thread_id); },
   });
-  const ready = to && pid && text.trim();
+  const ready = to && pid && text.trim() && (pid !== "new" || /\d/.test(address) && address.trim().length >= 5);
   return (
     <div className="px-6 py-5 max-w-2xl flex flex-col gap-4">
       <div className="text-[15px] font-semibold text-fg">New question</div>
@@ -120,9 +133,16 @@ function NewQuestion({ list, onDone }: { list: List; onDone: (id: string) => voi
         <span className="text-[12px] text-muted">Property</span>
         <Select value={pid} onChange={(e) => setPid(e.target.value)}>
           <option value="">Choose the property…</option>
-          {list.properties.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          <Choices list={list.properties} />
         </Select>
       </label>
+      {pid === "new" && (
+        <label className="flex flex-col gap-1">
+          <span className="text-[12px] text-muted">New property&rsquo;s address</span>
+          <Input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="House number, street, city" />
+          <span className="text-[11px] text-faint">Not in the system yet: the conversation is kept under General with this address, until the deal becomes a property.</span>
+        </label>
+      )}
       <label className="flex flex-col gap-1">
         <span className="text-[12px] text-muted">Subject (optional)</span>
         <Input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Taken from the question if left empty" />
@@ -148,20 +168,22 @@ function Questions() {
   const open = sp.get("t") || "";
   const writing = sp.get("new") === "1";
   const [view, setView] = React.useState<"all" | "mine" | "unread" | "open">("all");
-  const [pid, setPid] = React.useState("");
+  const [pid, setPid] = React.useState(sp.get("deal") ? `uw:${sp.get("deal")}` : "");
   const q = useQuery({ queryKey: KEY, queryFn: () => api.get<List>("/brain/ask"), refetchInterval: 60_000 });
-  const go = (params: string) => router.replace(`/questions${params}`);
+  const go = (params: string) => router.replace(`/questions${params}${sp.get("deal") && !params.includes("deal=") ? `&deal=${sp.get("deal")}` : ""}`);
   const label = q.data?.label || "Ask";
   const me = q.data?.me.id || "";
   const rows = (q.data?.threads || []).filter((t) =>
-    (!pid || t.property_id === pid) &&
+    (!pid || t.property_key === pid) &&
     (view === "all" || (view === "mine" && t.people.some((p) => p.id === me)) || (view === "unread" && t.unread) || (view === "open" && !t.answered)));
   return (
     <div className="h-screen flex flex-col">
       <PageHead icon={<Messages size={16} strokeWidth={1.6} />} crumbs={[{ label }]}>
         <Select value={pid} onChange={(e) => setPid(e.target.value)} className="w-60">
           <option value="">Every property</option>
-          {(q.data?.properties || []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          <Choices list={[...(q.data?.properties || []).filter((p) => p.id !== "new"),
+            ...(q.data?.threads || []).filter((t) => t.property_key?.startsWith("new:")).map((t) => ({ id: t.property_key, name: t.deal?.address || "", group: "New deals" }))]
+            .filter((p, i, all) => all.findIndex((x) => x.id === p.id) === i)} />
         </Select>
         <Btn variant="accent" onClick={() => go("?new=1")}><Plus size={14} /> New question</Btn>
       </PageHead>
@@ -182,7 +204,7 @@ function Questions() {
             </div>
           </div>
           <div className="flex-1 min-w-0 min-h-0">
-            {writing ? <NewQuestion list={q.data} onDone={(id) => go(`?t=${id}`)} />
+            {writing ? <NewQuestion list={q.data} initial={pid} onDone={(id) => go(`?t=${id}`)} />
               : open ? <Conversation key={open} id={open} me={me} />
               : <div className="p-8 text-[13px] text-faint max-w-md">
                   Choose a conversation, or press New question. {q.data.label === "Ask ROI" ? "Questions go to Wes and Kelly (and within RKB) here instead of by email" : "Questions go to RKB here instead of by email"};
