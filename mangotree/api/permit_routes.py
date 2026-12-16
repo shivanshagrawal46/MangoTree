@@ -10,7 +10,7 @@ from mangotree.config.registry import PROPERTY_INDEX
 from mangotree.retrieve import config as cfg
 
 from . import data
-from .auth import CurrentUser
+from .auth import CurrentUser, PropertyViewer
 
 
 def install(app, mongo, jobs) -> None:
@@ -23,7 +23,7 @@ def install(app, mongo, jobs) -> None:
         return data.clean(reg.board(cfg.analysis_property_ids()))
 
     @app.get("/properties/{pid}/permits")
-    def property_permits(pid: str, user=CurrentUser):
+    def property_permits(pid: str, user=PropertyViewer):
         if pid not in PROPERTY_INDEX:
             raise HTTPException(404, f"unknown property {pid}")
         return data.clean({"items": reg.for_property(pid)})

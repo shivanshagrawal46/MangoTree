@@ -288,6 +288,32 @@ def may_see(user: Dict[str, Any], pid: Any) -> bool:
     return pid == "_general" or pid in (user.get("property_ids") or [])
 
 
+def property_viewer(request: Request, pid: str) -> Dict[str, Any]:
+    """An RKB user, or Wes's / Kelly's login on one of their own properties (2026-12-16: "the property page should
+    look exactly same as RKB team ones ... just do not let them edit the moneysheet"). A read route of one property
+    takes this; it is checked before any cached answer is served."""
+    user = current_viewer(request)
+    if not may_see(user, pid):
+        raise HTTPException(404, f"unknown property {pid}")
+    return user
+
+
+def partner_may_open(mongo: Mongo, user: Dict[str, Any], *, shas: Optional[List[str]] = None, thread_key: Optional[str] = None) -> bool:
+    """Whether a partner may open an email, a document or a conversation: it must belong to one of their properties
+    (an attachment through the email it came with). RKB may open everything."""
+    if not is_contractor(user):
+        return True
+    mine = list(user.get("property_ids") or [])
+    if thread_key is not None:
+        return bool(mongo.artifacts.find_one({"thread_key": thread_key, "property_ids": {"$in": mine}}, {"_id": 1}))
+    for a in mongo.artifacts.find({"sha256": {"$in": list(shas or [])}}, {"property_ids": 1, "parent_email_shas": 1}):
+        if set(a.get("property_ids") or []) & set(mine):
+            return True
+        if a.get("parent_email_shas") and mongo.artifacts.find_one({"sha256": {"$in": a["parent_email_shas"]}, "property_ids": {"$in": mine}}, {"_id": 1}):
+            return True
+    return False
+
+
 def change_password(mongo: Mongo, user_id: str, old: str, new: str) -> None:
     doc = mongo.db["users"].find_one({"user_id": user_id})
     if not doc or not verify_password(old, doc.get("password_hash", "")):
@@ -304,3 +330,4 @@ CurrentContractor = Depends(current_contractor)
 CurrentArvUser = Depends(current_arv_user)
 CurrentUwUser = Depends(current_uw_user)
 CurrentViewer = Depends(current_viewer)
+PropertyViewer = Depends(property_viewer)

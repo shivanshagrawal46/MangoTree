@@ -19,51 +19,14 @@ import { MoneySheetTab } from "@/components/brain/moneysheet";
 import { Timeline } from "@/components/timeline";
 import { PropertyPermits } from "@/components/permits";
 import { cn } from "@/lib/utils";
-import { useUser } from "@/components/providers";
 import type { PropertyFile } from "@/lib/brain";
 import type { PropertySummary } from "@/lib/types";
 
+/* One page for everyone (2026-12-16): Wes's and Kelly's login sees a property exactly as RKB does — every tab and
+   section — on their own properties. What changes things (marking to-dos, the money sheet, rebuilding, re-reading
+   the photos, opening a reply) stays RKB's: the server refuses it and the buttons are not shown to them. */
 export default function PropertyPage() {
-  const { user } = useUser();
-  return user?.side === "contractor" ? <PartnerProperty /> : <RkbPropertyPage />;
-}
-
-/* Wes's and Kelly's login (2026-12-16): the same page with what is theirs — the chat (their own chats only)
-   and the money sheet, to read. General & portfolio is the chat alone. */
-function PartnerProperty() {
-  const { pid } = useParams<{ pid: string }>();
-  const sp = useSearchParams();
-  const router = useRouter();
-  const qc = useQueryClient();
-  const general = pid === "_general";
-  const tab = !general && sp.get("tab") === "sheet" ? "sheet" : "chat";
-  const props = useQuery({ queryKey: ["properties"], queryFn: () => api.get<PropertySummary[]>("/properties"), staleTime: 5 * 60_000 });
-  const name = general ? "General & portfolio" : props.data?.find((p) => p.property_id === pid)?.address || "";
-  React.useEffect(() => {
-    const seen = () => api.post(`/brain/properties/${pid}/seen`).then(() => qc.invalidateQueries({ queryKey: ["brain", "recent"] })).catch(() => {});
-    seen();
-    return () => { seen(); };
-  }, [pid, qc]);
-  const tabs = general ? [] : [{ key: "chat", label: "Chat" }, { key: "sheet", label: "Money sheet" }];
-  return (
-    <div className="h-pane flex flex-col">
-      <div className="border-b border-line bg-elev">
-        <div className="h-11 px-5 flex items-center gap-3"><h1 className="text-[15px] font-semibold truncate">{name || <Skeleton className="h-5 w-72" />}</h1></div>
-        {tabs.length > 0 && (
-          <div className="h-[34px] px-3 flex items-end gap-1 border-t border-line/70">
-            {tabs.map((t) => (
-              <button key={t.key} type="button" onClick={() => router.replace(t.key === "chat" ? `/property/${pid}` : `/property/${pid}?tab=sheet`, { scroll: false })}
-                className={cn("h-[34px] px-2.5 text-[13px] border-b-2 -mb-px", tab === t.key ? "border-accent text-fg font-medium" : "border-transparent text-muted hover:text-fg")}>{t.label}</button>
-            ))}
-          </div>
-        )}
-      </div>
-      <div className="flex-1 min-h-0">
-        {tab === "chat" ? <main className="h-full min-h-0 bg-bg"><BrainChat key={pid} propertyId={pid} bar={false} /></main>
-          : <div className="h-full overflow-auto"><MoneySheetTab pid={pid} /></div>}
-      </div>
-    </div>
-  );
+  return <RkbPropertyPage />;
 }
 
 function RkbPropertyPage() {

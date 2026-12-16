@@ -164,7 +164,9 @@ export function PropertyDetails({ pid, f, days, setDays, onTab }: { pid: string;
   const qc = useQueryClient();
   const key = ["brain", "property", pid, days];
   const router = useRouter();
-  const setOpenDraft = (d: Draft) => router.push(`/replies/${d.draft_id}`);      // a reply opens on its own page
+  // Wes's and Kelly's login sees everything here and changes nothing: their to-dos are answered on their Today page.
+  const partner = user?.side === "contractor";
+  const setOpenDraft = (d: Draft) => { if (!partner) router.push(`/replies/${d.draft_id}`); };      // a reply opens on its own page
   const [openBill, setOpenBill] = React.useState<number | null>(null);
   const [adding, setAdding] = React.useState(false);
   const [title, setTitle] = React.useState("");
@@ -213,7 +215,7 @@ export function PropertyDetails({ pid, f, days, setDays, onTab }: { pid: string;
   const acts = f.activity || [];
   const bills = f.site?.in_buildertrend ? f.site.bills : undefined;
   // A to-do on someone's own list is theirs to mark done; what waits on people outside RKB can be closed by anyone here.
-  const canMark = (i: OpenItem) => !["rakesh", "jp", "manjunath", "shivansh"].includes(i.owner) || i.owner === me;
+  const canMark = (i: OpenItem) => !partner && (!["rakesh", "jp", "manjunath", "shivansh"].includes(i.owner) || i.owner === me);
   const list = (rows: OpenItem[]) => <ul className="divide-y divide-line -my-1">{rows.map((i) => <ItemRow key={i.id} item={i} onDone={canMark(i) ? () => close(i, "done") : undefined} onDrop={canMark(i) ? () => close(i, "dropped") : undefined} />)}</ul>;
 
   return (
@@ -286,7 +288,7 @@ export function PropertyDetails({ pid, f, days, setDays, onTab }: { pid: string;
       )}
 
       {/* ------------------------------------------------------------ to-dos */}
-      <Section title="Needs you" count={mine.length} right={<button type="button" onClick={() => setAdding((v) => !v)} className="h-7 w-7 grid place-items-center rounded-lg text-faint hover:text-fg hover:bg-sunken" title="Add"><Plus size={14} /></button>}>
+      <Section title="Needs you" count={mine.length} right={partner ? undefined : <button type="button" onClick={() => setAdding((v) => !v)} className="h-7 w-7 grid place-items-center rounded-lg text-faint hover:text-fg hover:bg-sunken" title="Add"><Plus size={14} /></button>}>
         {adding && (
           <div className="flex gap-1.5 mb-2">
             <Input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="What needs doing?" onKeyDown={(e) => { if (e.key === "Enter") add(); }} className="h-8 text-[13px]" />

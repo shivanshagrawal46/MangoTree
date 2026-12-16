@@ -24,7 +24,7 @@ from fastapi import Body, FastAPI, File, HTTPException, Response, UploadFile
 from pydantic import BaseModel
 
 from mangotree.api import data, swr
-from mangotree.api.auth import CurrentUser, CurrentViewer, is_partner, may_see
+from mangotree.api.auth import CurrentUser, CurrentViewer, PropertyViewer, is_partner, may_see
 from mangotree.config.registry import PROPERTY_INDEX
 from mangotree.core.logging import logger
 from mangotree.storage.mongo import Mongo
@@ -461,7 +461,7 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
 
     @app.get("/brain/properties/{pid}/site/analysis")
     @swr.cached("site-analysis", fresh=60, keep=900)
-    def brain_site_analysis(pid: str, user=CurrentUser):
+    def brain_site_analysis(pid: str, user=PropertyViewer):
         pid = _file_id(pid)
         g = swr.gather(a=lambda: sitework.latest(pid), photos=lambda: bt.latest_photos(pid, limit=12), s=lambda: bt.summary(pid))
         return data.clean({"analysis": g["a"], "latest_photos": g["photos"], "in_buildertrend": g["s"]["in_buildertrend"],
@@ -598,12 +598,12 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
 
     @app.get("/brain/properties/{pid}/site/logs")
     @swr.cached("site-logs", fresh=60, keep=900)
-    def brain_site_logs(pid: str, skip: int = 0, limit: int = 30, user=CurrentUser):
+    def brain_site_logs(pid: str, skip: int = 0, limit: int = 30, user=PropertyViewer):
         return data.clean(bt.logs_page(_file_id(pid), skip=skip, limit=limit))
 
     @app.get("/brain/properties/{pid}/site/bills")
     @swr.cached("site-bills", fresh=60, keep=900)
-    def brain_site_bills(pid: str, user=CurrentUser):
+    def brain_site_bills(pid: str, user=PropertyViewer):
         return data.clean(bt.bills_page(_file_id(pid)))
 
     # ---------------------------------------------------------- the money sheet
@@ -774,19 +774,21 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
             raise HTTPException(400, str(exc))
 
     @app.get("/brain/calls")
-    def brain_calls(property_id: Optional[str] = None, user=CurrentUser):
-        """The calls that were read, newest first — for one property, or all of them."""
+    def brain_calls(property_id: Optional[str] = None, user=CurrentViewer):
+        """The calls that were read, newest first — for one property, or all of them (Wes's and Kelly's login: one of theirs)."""
+        if is_partner(user) and not (property_id and may_see(user, property_id)):
+            raise HTTPException(403, "the calls of one of your properties only")
         pid = _file_id(property_id) if property_id else None
         return data.clean({"calls": calls.list(pid)})
 
     @app.get("/brain/properties/{pid}/arv")
     @swr.cached("property-arv", fresh=60, keep=900)
-    def brain_property_arv(pid: str, user=CurrentUser):
+    def brain_property_arv(pid: str, user=PropertyViewer):
         return data.clean(snapshot.arv_detail(mongo, _file_id(pid)))
 
     @app.get("/brain/properties/{pid}")
     @swr.cached("property", fresh=30, keep=120, per_user=False)
-    def brain_property(pid: str, days: int = 7, user=CurrentUser):
+    def brain_property(pid: str, days: int = 7, user=PropertyViewer):
         pid = _file_id(pid)
         p = PROPERTY_INDEX.get(pid)
         base = {"property_id": pid, "name": name_of(pid), "is_general": pid == bc.GENERAL_ID,

@@ -124,3 +124,60 @@ def test_followup_answers():
     a.answer_followup("no_log:durham_st:x", "No daily log for 9 days", "durham_st", "Logged today with photos", WES)
     got = a.followups_for(["no_log:durham_st:x", "other"])
     assert list(got) == ["no_log:durham_st:x"] and got["no_log:durham_st:x"]["by"] == "wes"
+
+
+# ------------------------------------------------------------------ the property page, as RKB sees it (2026-12-16)
+def test_property_viewer_lets_partners_read_their_own_properties_only(monkeypatch):
+    for who, pid, ok in ((WES, "durham_st", True), (WES, "lane_pl", True), (KELLY, "lane_pl", False), (WES, "marmon", False),
+                         (WES, "_general", True), (RAKESH, "marmon", True)):
+        monkeypatch.setattr(auth, "current_session", lambda request, w=who: dict(w))
+        if ok:
+            assert auth.property_viewer(None, pid)["user_id"] == who["user_id"]
+        else:
+            with pytest.raises(HTTPException) as e:
+                auth.property_viewer(None, pid)
+            assert e.value.status_code == 404
+    monkeypatch.setattr(auth, "current_session", lambda request: dict(SITE_ONLY))
+    with pytest.raises(HTTPException) as e:
+        auth.property_viewer(None, "durham_st")
+    assert e.value.status_code == 403
+
+
+def test_partner_opens_only_records_of_their_properties():
+    from mangotree.storage.mongo import Mongo
+    import mongomock
+    m = Mongo.__new__(Mongo)
+    m.db = mongomock.MongoClient(tz_aware=True).db
+    m.artifacts = m.db["artifacts"]
+    m.artifacts.insert_many([
+        {"sha256": "a" * 64, "source_type": "email", "property_ids": ["durham_st"], "thread_key": "t-durham"},
+        {"sha256": "b" * 64, "source_type": "attachment", "property_ids": [], "parent_email_shas": ["a" * 64]},
+        {"sha256": "c" * 64, "source_type": "email", "property_ids": ["marmon"], "thread_key": "t-marmon"},
+        {"sha256": "d" * 64, "source_type": "attachment", "property_ids": [], "parent_email_shas": ["c" * 64]},
+    ])
+    assert auth.partner_may_open(m, WES, shas=["a" * 64]) and auth.partner_may_open(m, WES, shas=["b" * 64])
+    assert not auth.partner_may_open(m, WES, shas=["c" * 64]) and not auth.partner_may_open(m, WES, shas=["d" * 64])
+    assert auth.partner_may_open(m, WES, thread_key="t-durham") and not auth.partner_may_open(m, WES, thread_key="t-marmon")
+    assert auth.partner_may_open(m, RAKESH, shas=["c" * 64]) and auth.partner_may_open(m, RAKESH, thread_key="t-marmon")
+
+
+def test_the_property_page_routes_take_the_property_check():
+    """Every read route of the property page lets a partner in only through PropertyViewer (or its own check);
+    every route that changes something stays RKB's."""
+    import os
+    os.environ.setdefault("MT_NO_WARM", "1")             # importing the app must not warm its caches from the database
+    from mangotree.api import app as appmod
+    found = {}
+    for r in appmod.app.routes:
+        path, methods = getattr(r, "path", ""), getattr(r, "methods", set()) or set()
+        dep = [d.call.__name__ for d in getattr(getattr(r, "dependant", None), "dependencies", [])]
+        found[(path, tuple(sorted(methods)))] = dep
+    reads = ["/properties/{pid}/timeline", "/properties/{pid}/documents", "/properties/{pid}/comms", "/properties/{pid}/files",
+             "/properties/{pid}/permits", "/brain/properties/{pid}", "/brain/properties/{pid}/site/analysis", "/brain/properties/{pid}/site/logs",
+             "/brain/properties/{pid}/site/bills", "/brain/properties/{pid}/arv"]
+    for p in reads:
+        assert found[(p, ("GET",))] == ["property_viewer"], p
+    for p, meth in (("/brain/properties/{pid}/items/{item_id}", "PATCH"), ("/brain/properties/{pid}/items", "POST"), ("/brain/properties/{pid}/rebuild", "POST"),
+                    ("/brain/properties/{pid}/site/analysis", "POST"), ("/brain/properties/{pid}/sheet/entry", "POST"), ("/brain/properties/{pid}/sheet/line", "POST"),
+                    ("/brain/properties/{pid}/sheet/accept-suggestions", "POST"), ("/brain/properties/{pid}/sheet/figure", "POST")):
+        assert found[(p, (meth,))] == ["current_user"], (p, meth)

@@ -86,7 +86,6 @@ function partnerNav(user: Who) {
     { href: "/questions", label: "Ask RKB", icon: Messages },
     ...(tools.includes("arv") ? [{ href: "/arv", label: "ARV & underwriting", icon: Calculator }] : []),
     ...(tools.includes("underwriting") ? [{ href: "/underwriting", label: "Underwriting", icon: FileCheck }] : []),
-    { href: "/portal", label: "Next steps, bills and logs", icon: ClipboardList },
   ];
 }
 function partnerMayOpen(user: Who, path: string): boolean {

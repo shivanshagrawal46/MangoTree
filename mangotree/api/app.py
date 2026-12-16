@@ -29,7 +29,7 @@ from mangotree.storage.mongo import get_mongo
 from mangotree.tasks.store import OWNERS, TaskStore
 
 from . import data
-from .auth import (AnySession, CurrentArvUser, CurrentUser, CurrentViewer, change_password, current_session, ensure_users, is_contractor,
+from .auth import (AnySession, CurrentArvUser, CurrentUser, CurrentViewer, PropertyViewer, may_see, partner_may_open, change_password, current_session, ensure_users, is_contractor,
                    is_partner, login, logout, may_see)
 from .jobs import JobRunner, _jsonable
 from . import swr
@@ -232,20 +232,20 @@ def get_property(pid: str, user=CurrentUser):
 @app.get("/properties/{pid}/timeline")
 @swr.cached("timeline", fresh=30, keep=900)
 def get_timeline(pid: str, types: Optional[str] = None, start: Optional[str] = None, end: Optional[str] = None,
-                 as_of: Optional[str] = None, q: Optional[str] = None, user=CurrentUser):
+                 as_of: Optional[str] = None, q: Optional[str] = None, user=PropertyViewer):
     return data.timeline(mongo, _pid(pid), types=[t for t in (types or "").split(",") if t] or None,
                          start=_dt(start), end=_dt(end), as_of=_dt(as_of), q=q)
 
 
 @app.get("/properties/{pid}/documents")
 @swr.cached("documents", fresh=30, keep=900)
-def get_documents(pid: str, placement: Optional[str] = None, source_type: Optional[str] = None, q: Optional[str] = None, user=CurrentUser):
+def get_documents(pid: str, placement: Optional[str] = None, source_type: Optional[str] = None, q: Optional[str] = None, user=PropertyViewer):
     return data.documents(mongo, _pid(pid), placement=placement, source_type=source_type, q=q)
 
 
 @app.get("/properties/{pid}/comms")
 @swr.cached("comms", fresh=30, keep=900)
-def get_comms(pid: str, q: Optional[str] = None, user=CurrentUser):
+def get_comms(pid: str, q: Optional[str] = None, user=PropertyViewer):
     return data.comms(mongo, _pid(pid), q=q)
 
 
@@ -264,7 +264,7 @@ def get_wes(pid: str, user=CurrentUser):
 
 @app.get("/properties/{pid}/files")
 @swr.cached("files", fresh=30, keep=900)
-def get_files(pid: str, user=CurrentUser):
+def get_files(pid: str, user=PropertyViewer):
     """The property's documents as a folder tree — the E-drive layout plus an
     'Email attachments' folder — each leaf opening the exact original."""
     _pid(pid)
@@ -353,7 +353,9 @@ async def upload_documents(pid: str, files: List[UploadFile] = File(...), note: 
 
 
 @app.get("/threads/{thread_key:path}")
-def get_thread(thread_key: str, user=CurrentUser):
+def get_thread(thread_key: str, user=CurrentViewer):
+    if not partner_may_open(mongo, user, thread_key=thread_key):
+        raise HTTPException(404, "conversation not found")
     return data.thread(mongo, thread_key)
 
 
@@ -383,9 +385,9 @@ def evidence_artifact(sha: str, user=CurrentUser):
 
 
 @app.get("/evidence/original/{sha}")
-def evidence_original(sha: str, user=CurrentUser):
+def evidence_original(sha: str, user=CurrentViewer):
     a = mongo.artifacts.find_one({"sha256": {"$regex": f"^{re.escape(sha)}"}}, {"sha256": 1, "filename": 1, "content_type": 1, "source_type": 1})
-    if not a:
+    if not a or not partner_may_open(mongo, user, shas=[a["sha256"]]):
         raise HTTPException(404, "artifact not found")
     raw = mongo.get_original(a["sha256"])
     if raw is None:
@@ -1218,7 +1220,10 @@ def export_briefing(user=CurrentUser):
 
 @app.get("/people")
 @swr.cached("people", fresh=30, keep=900)
-def list_people(q: Optional[str] = None, property_id: Optional[str] = None, user=CurrentUser):
+def list_people(q: Optional[str] = None, property_id: Optional[str] = None, user=CurrentViewer):
+    # Wes's and Kelly's login: the people of one of their properties (the property page's People tab), nothing wider.
+    if is_contractor(user) and (not property_id or property_id == "_general" or not may_see(user, property_id)):
+        raise HTTPException(403, "the people list is for RKB staff")
     return data.people(mongo, q=q, property_id=property_id)
 
 
