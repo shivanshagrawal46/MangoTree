@@ -45,7 +45,6 @@ const NAV = [
   { href: "/weekly", label: "Weekly update", icon: HardHat },
   { href: "/calls", label: "Calls", icon: Phone },
   { href: "/brokers", label: "Brokers", icon: Handshake },
-  { href: "/ask", label: "Ask", icon: MessageSquare },
   { href: "/questions", label: "Ask ROI", icon: Messages },
   { href: "/arv", label: "ARV & underwriting", icon: Calculator },
   { href: "/underwriting", label: "Underwriting", icon: FileCheck },
@@ -66,7 +65,6 @@ const TEAM_NAV = [
   { href: "/bills", label: "Bills", icon: Receipt },
   { href: "/weekly", label: "Weekly update", icon: HardHat },
   { href: "/calls", label: "Calls", icon: Phone },
-  { href: "/ask", label: "Ask", icon: MessageSquare },
   { href: "/questions", label: "Ask ROI", icon: Messages },
 ];
 /** Who has Ask ROI / Ask RKB (2026-12-16): Rakesh Sir, Shivansh, Manjunath Sir, Wes and Kelly. Not JP Sir. */
@@ -85,7 +83,6 @@ function partnerNav(user: Who) {
   return [
     { href: "/today", label: "Today", icon: LayoutGrid },
     { href: "/weekly", label: "Weekly update", icon: HardHat },
-    { href: "/ask", label: "Ask", icon: MessageSquare },
     { href: "/questions", label: "Ask RKB", icon: Messages },
     ...(tools.includes("arv") ? [{ href: "/arv", label: "ARV & underwriting", icon: Calculator }] : []),
     ...(tools.includes("underwriting") ? [{ href: "/underwriting", label: "Underwriting", icon: FileCheck }] : []),
