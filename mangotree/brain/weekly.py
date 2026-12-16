@@ -88,6 +88,7 @@ WRITE
   paid by JP Sir" is settled, whatever Buildertrend says: leave it out. When an
   email shows RKB has already asked Kelly or Wes about a bill, do not write "approve or query": the line is
   theirs, to answer it ("Answer Manjunath Sir's questions on the $9,491.11 bill").
+  Something ROI Blocks must do on the construction is Kelly's line, not Wes's.
   Never cite a section number (§) or write "listed in": name the things themselves.
   A bill in review belongs to Manjunath Sir ("Approve or query Repair-7, $2,835").
 * phase — where the job visibly stands.
@@ -104,11 +105,15 @@ WRITE
   credit only work a log, photo or record shows. work_basis: at most 20 words on what the figure
   rests on.
 * asks — what RKB needs to ask this week, split by who answers:
-  - Wes (ROI Blocks, runs the job): the site, the schedule, scope, permits and inspections, the
-    contractor, insurance.
-  - Kelly (ROI Blocks, the books): draws, bills, change-order papers, sheets and documents.
+  - Kelly (ROI Blocks): EVERY question about the construction — the site, the work, the schedule,
+    scope, permits and inspections, the contractor, the daily logs and videos, draws, bills,
+    change orders, the draw sheet and documents. Construction questions go to Kelly, never to Wes
+    (Shivansh for Rakesh Sir, 2026-12-16).
+  - Wes (ROI Blocks): only what comes before a purchase closes (contract, title, closing, insurance
+    for the purchase) and after the construction is complete (certificate of completion, listing,
+    the sale). In most weeks Wes has nothing to answer: leave his questions empty.
   For each: questions — at most 6, each at most 12 words (what he reads on the page); subject;
-  body — the email: "Hello Wes," then one line saying it is the weekly read of the property,
+  body — the email: "Hello Kelly," (or "Hello Wes,") then one line saying it is the weekly read of the property,
   then the questions numbered, each one or two sentences with the fact and date behind it. Put
   a blank line after the greeting, after that line, and between the questions. End with the last
   question; the sign-off is added. Leave a person's questions empty when
