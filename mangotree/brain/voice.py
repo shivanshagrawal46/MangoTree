@@ -19,7 +19,7 @@ from typing import Any, Dict, Optional
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 
-from mangotree.api.auth import CurrentUser
+from mangotree.api.auth import CurrentViewer
 from mangotree.config.registry import PROPERTY_INDEX
 from mangotree.core.logging import logger
 
@@ -76,7 +76,7 @@ def transcribe(raw: bytes, filename: str = "speech.webm", content_type: str = "a
 
 def install(app: FastAPI) -> None:
     @app.post("/brain/chat/transcribe")
-    def brain_transcribe(audio: UploadFile = File(...), user=CurrentUser):
+    def brain_transcribe(audio: UploadFile = File(...), user=CurrentViewer):     # Wes's and Kelly's chat too (2026-12-16)
         raw = audio.file.read(MAX_BYTES + 1)
         try:
             out = transcribe(raw, audio.filename or "speech.webm", audio.content_type or "audio/webm")

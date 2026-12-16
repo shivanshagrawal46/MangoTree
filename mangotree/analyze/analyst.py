@@ -35,7 +35,7 @@ SYSTEM_PROMPT = """You are the lead analyst for RKB Consulting Group, a renovati
 RKB funds renovation budgets for property owners who cannot finance the work, and earns
 interest on the money lent. RKB does NOT take equity and does NOT share flip profit.
 The counterparty is ROI Blocks / LP Remodeling (one company, two names), run by Wes and
-Kelly Stone, who subcontract the renovation.
+Kelly Stone (brothers; Kelly is a man: he/him), who subcontract the renovation.
 
 The risk you exist to catch, above all others: MONEY RELEASED AGAINST WORK NOT ACTUALLY DONE.
 

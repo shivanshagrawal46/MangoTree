@@ -257,22 +257,31 @@ class BrainStore:
                                {"$set": {"sha": sha, "property_id": pid, "status": status, "at": now(), **(detail or {})}}, upsert=True)
 
     # ---------------------------------------------------------------- chat
-    def create_thread(self, *, pid: Optional[str], by: str, title: str = "") -> Dict[str, Any]:
+    def create_thread(self, *, pid: Optional[str], by: str, title: str = "", partner: bool = False) -> Dict[str, Any]:
         t = {"thread_id": _id("t"), "property_id": pid, "title": title or "", "created_by": by, "created_at": now(),
              "updated_at": now(), "n_messages": 0, "source_chunk_ids": [], "archived": False}
+        if partner:
+            t["partner"] = True
         self.threads.insert_one(dict(t))
         return t
 
     def get_thread(self, thread_id: str) -> Optional[Dict[str, Any]]:
         return self.threads.find_one({"thread_id": thread_id}, {"_id": 0})
 
-    def list_threads(self, pid: Optional[str], *, limit: int = 30) -> List[Dict[str, Any]]:
-        return list(self.threads.find({"property_id": pid, "archived": {"$ne": True}, "n_messages": {"$gt": 0}},
+    @staticmethod
+    def _whose(partner_by: Optional[str]) -> Dict[str, Any]:
+        """RKB's chats, or (2026-12-16) only the chats Wes or Kelly started themselves. The two never mix:
+        RKB's chat on a property does not open on a thread of theirs, and they never see one of RKB's."""
+        return {"partner": True, "created_by": partner_by} if partner_by else {"partner": {"$ne": True}}
+
+    def list_threads(self, pid: Optional[str], *, limit: int = 30, partner_by: Optional[str] = None) -> List[Dict[str, Any]]:
+        return list(self.threads.find({"property_id": pid, "archived": {"$ne": True}, "n_messages": {"$gt": 0}, **self._whose(partner_by)},
                                       {"_id": 0, "source_chunk_ids": 0}).sort("updated_at", -1).limit(limit))
 
-    def latest_thread(self, pid: Optional[str], by: str) -> Dict[str, Any]:
-        t = self.threads.find_one({"property_id": pid, "archived": {"$ne": True}}, {"_id": 0}, sort=[("updated_at", -1)])
-        return t or self.create_thread(pid=pid, by=by)
+    def latest_thread(self, pid: Optional[str], by: str, *, partner: bool = False) -> Dict[str, Any]:
+        t = self.threads.find_one({"property_id": pid, "archived": {"$ne": True}, **self._whose(by if partner else None)}, {"_id": 0},
+                                  sort=[("updated_at", -1)])
+        return t or self.create_thread(pid=pid, by=by, partner=partner)
 
     def add_message(self, thread_id: str, msg: Dict[str, Any]) -> Dict[str, Any]:
         t = self.threads.find_one_and_update({"thread_id": thread_id}, {"$inc": {"n_messages": 1}, "$set": {"updated_at": now()}},

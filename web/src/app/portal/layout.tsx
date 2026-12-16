@@ -9,7 +9,7 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { Calculator, ClipboardList, FileCheck, LogOut, Receipt } from "lucide-react";
+import { Calculator, ClipboardList, FileCheck, Home, LogOut, Receipt } from "lucide-react";
 import { api } from "@/lib/api";
 import { useUser } from "@/components/providers";
 
@@ -46,12 +46,16 @@ export default function PortalLayout({ children }: { children: React.ReactNode }
           {/* What the contractor enters itself (2026-11-22): bills, daily logs, change orders. The page says so when no job is open to the account. */}
           {enters && <Link href="/portal/work" className={`h-8 px-3 rounded-lg text-xs flex items-center gap-1.5 hover:bg-sunken ${wide ? "bg-sunken text-fg font-medium" : "text-muted"}`} title={can.includes("bills") ? "Bills, daily logs and change orders" : "Daily logs"}><Receipt size={14} /> <span className="hidden sm:inline">{can.includes("bills") ? "Bills and logs" : "Daily logs"}</span></Link>}
           {wide && steps && <Link href="/portal" className="h-8 px-3 rounded-lg text-xs text-muted hover:bg-sunken flex items-center gap-1.5" title="Next steps"><ClipboardList size={14} /> <span className="hidden sm:inline">Next steps</span></Link>}
+          {/* Wes's and Kelly's login (2026-12-16): back to the RKB frame, where ARV and underwriting also are. */}
+          {(user.tools || []).includes("workspace") && (
+            <Link href="/weekly" className="h-8 px-3 rounded-lg text-xs text-muted hover:bg-sunken flex items-center gap-1.5" title="Weekly update, chat, money sheets"><Home size={14} /> <span className="hidden sm:inline">Back to MangoTree</span></Link>
+          )}
           {/* An RKB system opened to this account (admin directive 2026-10-27: ARV for Wes). Rendered only when granted. */}
-          {(user.tools || []).includes("arv") && (
+          {(user.tools || []).includes("arv") && !(user.tools || []).includes("workspace") && (
             <Link href="/arv" className="h-8 px-3 rounded-lg text-xs text-muted hover:bg-sunken flex items-center gap-1.5" title="ARV & underwriting"><Calculator size={14} /> <span className="hidden sm:inline">ARV & underwriting</span></Link>
           )}
           {/* Underwriting, opened to Wes on 2026-11-20. Rendered only when granted. */}
-          {(user.tools || []).includes("underwriting") && (
+          {(user.tools || []).includes("underwriting") && !(user.tools || []).includes("workspace") && (
             <Link href="/underwriting" className="h-8 px-3 rounded-lg text-xs text-muted hover:bg-sunken flex items-center gap-1.5" title="Underwriting"><FileCheck size={14} /> <span className="hidden sm:inline">Underwriting</span></Link>
           )}
           <button onClick={async () => { await api.post("/auth/logout").catch(() => {}); qc.clear(); window.location.assign("/login"); }} className="h-8 px-2.5 rounded-lg text-xs text-muted hover:bg-sunken flex items-center gap-1.5" title="Sign out">

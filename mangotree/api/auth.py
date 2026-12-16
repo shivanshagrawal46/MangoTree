@@ -116,7 +116,7 @@ def public_user(doc: Dict[str, Any]) -> Dict[str, Any]:
     side = doc.get("side") or "rkb"
     out = {"user_id": doc["user_id"], "login": doc.get("login") or doc["user_id"], "name": doc.get("name"), "full_name": doc.get("full_name"),
            "role": doc.get("role"), "side": side,
-           "home": "portal" if side == "contractor" else ROLE_HOME.get(doc.get("role"), "decisions")}
+           "home": ("weekly" if "workspace" in (doc.get("tools") or []) else "portal") if side == "contractor" else ROLE_HOME.get(doc.get("role"), "decisions")}
     if side == "contractor":
         # The contractor portal needs the organisation and the person behind the
         # login, and the properties the organisation may see — nothing else.
@@ -131,7 +131,11 @@ def public_user(doc: Dict[str, Any]) -> Dict[str, Any]:
 
 #: Systems a contractor account may be granted, one by one. Nothing else is
 #: ever reachable from a contractor session, whatever the browser asks for.
-CONTRACTOR_TOOLS = ("arv", "underwriting")
+CONTRACTOR_TOOLS = ("arv", "underwriting", "workspace")
+# "workspace" (2026-12-16, for Wes and Kelly): the RKB screens, limited — the chat on their own properties
+# and General (their own chats only, nothing remembered from what they say), the money sheets read-only,
+# the weekly update with their questions to answer. Each route that admits it takes CurrentViewer and
+# narrows what it returns; every other RKB route still refuses a contractor session.
 
 #: The parts of the portal. An account with no list of its own has all of them — the
 #: builder's own office (Wes, Kelly). An account made for a person on site is given
@@ -262,6 +266,28 @@ def current_uw_user(request: Request) -> Dict[str, Any]:
     return user
 
 
+def is_partner(user: Dict[str, Any]) -> bool:
+    """Wes's or Kelly's login on the RKB screens ("workspace" tool, 2026-12-16)."""
+    return is_contractor(user) and "workspace" in (user.get("tools") or [])
+
+
+def current_viewer(request: Request) -> Dict[str, Any]:
+    """An RKB user, or a contractor account with the workspace tool. A route that
+    takes this must narrow what it gives a partner (see ``may_see``)."""
+    user = current_session(request)
+    if is_contractor(user) and not is_partner(user):
+        raise HTTPException(403, "this area is for RKB staff; contractor accounts use the portal")
+    return user
+
+
+def may_see(user: Dict[str, Any], pid: Any) -> bool:
+    """Whether this session may see a property: RKB sees all; a partner sees its own
+    properties and General & portfolio ("_general")."""
+    if not is_contractor(user):
+        return True
+    return pid == "_general" or pid in (user.get("property_ids") or [])
+
+
 def change_password(mongo: Mongo, user_id: str, old: str, new: str) -> None:
     doc = mongo.db["users"].find_one({"user_id": user_id})
     if not doc or not verify_password(old, doc.get("password_hash", "")):
@@ -277,3 +303,4 @@ AnySession = Depends(current_session)
 CurrentContractor = Depends(current_contractor)
 CurrentArvUser = Depends(current_arv_user)
 CurrentUwUser = Depends(current_uw_user)
+CurrentViewer = Depends(current_viewer)

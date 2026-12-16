@@ -24,13 +24,14 @@ from fastapi import Body, FastAPI, File, HTTPException, Response, UploadFile
 from pydantic import BaseModel
 
 from mangotree.api import data, swr
-from mangotree.api.auth import CurrentUser
+from mangotree.api.auth import CurrentUser, CurrentViewer, is_partner, may_see
 from mangotree.config.registry import PROPERTY_INDEX
 from mangotree.core.logging import logger
 from mangotree.storage.mongo import Mongo
 
 from . import attach
 from . import config as bc
+from .answers import FOLLOWUP_OWNER, Answers, attach_weekly, for_partner
 from .chat import ChatEngine
 from .context import Records, money_lines
 from .drafts import DraftWriter
@@ -147,6 +148,12 @@ class ThreadBody(BaseModel):
     property_id: Optional[str] = None
 
 
+class AnswerBody(BaseModel):
+    text: str = ""
+    index: Optional[int] = None      # a weekly question, by its place in the list
+    key: Optional[str] = None        # a follow-up, by its key
+
+
 class AskBody(BaseModel):
     text: str
     file_ids: List[str] = []
@@ -162,6 +169,13 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
 
     def _file_id(pid: str) -> str:
         if pid != bc.GENERAL_ID and pid not in PROPERTY_INDEX:
+            raise HTTPException(404, f"unknown property {pid}")
+        return pid
+
+    def _seen_by(user: Dict[str, Any], pid: str) -> str:
+        """A property this session may see (Wes's and Kelly's login: their own and General only)."""
+        pid = _file_id(pid)
+        if not may_see(user, pid):
             raise HTTPException(404, f"unknown property {pid}")
         return pid
 
@@ -254,11 +268,15 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
 
     @app.get("/brain/counts")
     @swr.cached("counts", fresh=30, keep=300)
-    def brain_counts(user=CurrentUser):
+    def brain_counts(user=CurrentViewer):
         """For the sidebar: how many replies are waiting, and which files exist."""
         rows = list(store.files.find({}, {"_id": 0, "property_id": 1, "open_items.status": 1, "open_items.owner": 1,
                                           "stage.stage": 1, "stage.recovery": 1, "stage.listed_date": 1}))
         staged = [r for r in rows if r.get("stage")]
+        if is_partner(user):
+            # Wes's and Kelly's login: only which list each of their properties is in.
+            return {"drafts": 0, "bills": 0, "followups": None, "followups_high": None, "open": {},
+                    "groups": {r["property_id"]: snapshot.group_of(r["stage"]) for r in staged if may_see(user, r["property_id"])}}
         mine = ROLE_OWNER.get(user.get("role") or "")
         try:
             known = _follow_items(wait=False)
@@ -302,10 +320,10 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
         return latest
 
     @app.get("/brain/recent")
-    def brain_recent(user=CurrentUser):
+    def brain_recent(user=CurrentViewer):
         """For the side panel: the properties something happened on in the last two days (newest first),
         and which of them this person has not opened since."""
-        latest = _latest_by_property(now() - timedelta(days=RECENT_DAYS))
+        latest = {p: at for p, at in _latest_by_property(now() - timedelta(days=RECENT_DAYS)).items() if may_see(user, p)}
         seen = {s["property_id"]: s["at"].replace(tzinfo=s["at"].tzinfo or timezone.utc)
                 for s in mongo.db["property_seen"].find({"user_id": user["user_id"], "property_id": {"$in": list(latest)}}, {"_id": 0, "property_id": 1, "at": 1})}
         # This person's own questions in a property's chat (2026-12-01): a property with a question still being answered
@@ -325,9 +343,9 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
                            "asking": asking, "answered": answered})
 
     @app.post("/brain/properties/{pid}/seen")
-    def brain_property_seen(pid: str, user=CurrentUser):
+    def brain_property_seen(pid: str, user=CurrentViewer):
         """This person has the property open now: its green mark in the side panel goes."""
-        pid = _file_id(pid)
+        pid = _seen_by(user, pid)
         mongo.db["property_seen"].update_one({"user_id": user["user_id"], "property_id": pid}, {"$set": {"at": now()}}, upsert=True)
         return {"ok": True}
 
@@ -460,6 +478,11 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
     # ------------------------------------------------ the weekly update (2026-12-01)
     from .weekly import Weekly
     weekly = Weekly(mongo, store)
+    answers = Answers(mongo)
+    try:
+        answers.ensure_indexes()
+    except Exception:
+        logger.exception("partner_answers index not made")
     try:
         weekly.ensure_indexes()
     except Exception:
@@ -474,11 +497,54 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
             raise HTTPException(400, "week must be YYYY-MM-DD")
 
     @app.get("/brain/weekly")
-    def brain_weekly(week: Optional[str] = None, user=CurrentUser):
+    def brain_weekly(week: Optional[str] = None, user=CurrentViewer):
         out = weekly.page(_week(week))
+        if out.get("week"):
+            attach_weekly(out["properties"], answers.weekly_for(out["week"]))
+        partner = is_partner(user)
+        if partner:
+            out["properties"] = for_partner(out["properties"], user)
         out["can_write"] = user.get("role") == "ceo"
         out["writing"] = bool(jobs.active_of_kind("weekly"))
+        # Who answers here: Wes's or Kelly's login answers the questions written to them (and ROI's follow-ups).
+        out["answers_as"] = user["user_id"] if partner else None
+        out["followups"] = _roi_followups(user)
         return data.clean(out)
+
+    def _roi_followups(user: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """ROI's open follow-ups (worked out from the records), with what Wes or Kelly answered.
+        Their login sees all of theirs; RKB sees the ones that have been answered."""
+        try:
+            items = _follow_items(wait=is_partner(user)) or []
+        except Exception:
+            logger.exception("follow-ups for the weekly update failed")
+            return []
+        mine = [i for i in items if i.get("owner") == FOLLOWUP_OWNER and not i.get("mark") and may_see(user, i.get("property_id"))]
+        got = answers.followups_for([i["key"] for i in mine])
+        rows = [{**{k: i.get(k) for k in ("key", "property_id", "property", "title", "detail", "days", "level")}, "answer": got.get(i["key"])} for i in mine]
+        return rows if is_partner(user) else [r for r in rows if r["answer"]]
+
+    @app.post("/brain/weekly/{week}/{pid}/answer/{to}")
+    def brain_weekly_answer(week: str, pid: str, to: str, body: AnswerBody, user=CurrentViewer):
+        """Wes or Kelly answers one of the questions written to them (empty text takes the answer back)."""
+        if not is_partner(user) or to != user["user_id"]:
+            raise HTTPException(403, "only the person the questions are written to answers them here")
+        w, pid = _week(week), _seen_by(user, pid)
+        row = weekly.coll.find_one({"week": w, "property_id": pid}, {"_id": 0, "asks": 1})
+        qs = (((row or {}).get("asks") or {}).get(to) or {}).get("questions") or []
+        if body.index is None or not 0 <= body.index < len(qs):
+            raise HTTPException(404, "no such question in that week's update")
+        return data.clean({"answer": answers.answer_weekly(w, pid, to, body.index, qs[body.index], body.text, user)})
+
+    @app.post("/brain/followups/answer")
+    def brain_followup_answer(body: AnswerBody, user=CurrentViewer):
+        """Wes or Kelly answers one of ROI's follow-ups."""
+        if not is_partner(user):
+            raise HTTPException(403, "follow-ups are answered here by ROI's logins")
+        item = next((i for i in _follow_items() or [] if i.get("key") == body.key and i.get("owner") == FOLLOWUP_OWNER), None)
+        if not item or not may_see(user, item.get("property_id")):
+            raise HTTPException(404, "no such follow-up")
+        return data.clean({"answer": answers.answer_followup(item["key"], item.get("title") or "", item.get("property_id"), body.text, user)})
 
     @app.post("/brain/weekly/write")
     def brain_weekly_write(user=CurrentUser):
@@ -499,7 +565,13 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
         return {"draft_id": draft_id}
 
     @app.get("/brain/site/photo/{file_id}")
-    def brain_site_photo(file_id: int, user=CurrentUser):
+    def brain_site_photo(file_id: int, user=CurrentViewer):
+        if is_partner(user):
+            # Wes's and Kelly's login (the photos on the weekly update): a site photo of one of their properties only.
+            p = bt.photos.find_one({"file_id": int(file_id)}, {"_id": 0, "job_id": 1})
+            job = bt.jobs.find_one({"job_id": p.get("job_id")}, {"_id": 0, "property_id": 1}) if p and p.get("job_id") is not None else None
+            if not job or not may_see(user, job.get("property_id")):
+                raise HTTPException(404, "That photo has not been brought over from Buildertrend.")
         url = bt.photo_url(file_id)
         if url:
             # On the server's storage: send the browser there. The image does not pass through, or rest on, this machine.
@@ -539,14 +611,15 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
     sheet = MoneySheet(mongo, store)
 
     @app.get("/brain/properties/{pid}/sheet")
-    def brain_sheet(pid: str, user=CurrentUser):
-        """The proposal line by line with what is billed, paid and held back, and the deal's figures."""
-        return data.clean({**sheet.build(_file_id(pid)), "can": {"figures": user.get("role") in ("ceo", "accountant"),
-                                                              "lines": user.get("role") in ("ceo", "accountant", "operations", "team")}})
+    def brain_sheet(pid: str, user=CurrentViewer):
+        """The proposal line by line with what is billed, paid and held back, and the deal's figures.
+        Wes's and Kelly's login reads it and changes nothing (role "contractor": both are false)."""
+        return data.clean({**sheet.build(_seen_by(user, pid)), "can": {"figures": user.get("role") in ("ceo", "accountant"),
+                                                                    "lines": user.get("role") in ("ceo", "accountant", "operations", "team")}})
 
     @app.get("/brain/properties/{pid}/sheet.xlsx")
-    def brain_sheet_xlsx(pid: str, user=CurrentUser):
-        pid = _file_id(pid)
+    def brain_sheet_xlsx(pid: str, user=CurrentViewer):
+        pid = _seen_by(user, pid)
         return Response(sheet.xlsx(pid), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Content-Disposition": f'attachment; filename="money-sheet-{pid}.xlsx"'})
 
@@ -1102,9 +1175,14 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
         return {"ok": True}
 
     # ----------------------------------------------------------------- chat
-    def _thread_pid(pid: Optional[str]) -> Optional[str]:
+    def _thread_pid(pid: Optional[str], user: Optional[Dict[str, Any]] = None) -> Optional[str]:
         if pid in (None, "", "portfolio"):
             return None
+        if user is not None and is_partner(user):
+            # Wes's and Kelly's login: their own properties and General & portfolio; never an underwriting file's chat.
+            if pid.startswith("uw:") or not may_see(user, pid):
+                raise HTTPException(404, "no such chat")
+            return _file_id(pid)
         if pid.startswith("uw:"):
             # The chat of an underwriting file ("uw:<file id>"): the file must exist. These routes are RKB's own,
             # so a contractor login never reaches this chat and the internal emails it reads.
@@ -1133,38 +1211,47 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
                              if j.kind == "brain_chat" and j.status in ("queued", "running") and (j.meta or {}).get("thread_id") == t["thread_id"]]
         return out
 
+    def _partner_by(user: Dict[str, Any]) -> Optional[str]:
+        return user["user_id"] if is_partner(user) else None
+
+    def _thread_for(user: Dict[str, Any], thread_id: str) -> Dict[str, Any]:
+        """A thread this session may open. Wes's and Kelly's login: only a chat they started themselves."""
+        t = store.get_thread(thread_id)
+        if not t or (is_partner(user) and not (t.get("partner") and t.get("created_by") == user["user_id"])):
+            raise HTTPException(404, "thread not found")
+        return t
+
     @app.get("/brain/chat/threads")
-    def brain_threads(property_id: Optional[str] = None, user=CurrentUser):
-        return data.clean([_thread_view(t, with_messages=False) for t in store.list_threads(_thread_pid(property_id))])
+    def brain_threads(property_id: Optional[str] = None, user=CurrentViewer):
+        return data.clean([_thread_view(t, with_messages=False)
+                           for t in store.list_threads(_thread_pid(property_id, user), partner_by=_partner_by(user))])
 
     @app.post("/brain/chat/threads")
-    def brain_new_thread(body: ThreadBody, user=CurrentUser):
-        return data.clean(_thread_view(store.create_thread(pid=_thread_pid(body.property_id), by=user["user_id"]), with_messages=True))
+    def brain_new_thread(body: ThreadBody, user=CurrentViewer):
+        return data.clean(_thread_view(store.create_thread(pid=_thread_pid(body.property_id, user), by=user["user_id"], partner=is_partner(user)),
+                                       with_messages=True))
 
     @app.get("/brain/chat/current")
-    def brain_current_thread(property_id: Optional[str] = None, user=CurrentUser):
+    def brain_current_thread(property_id: Optional[str] = None, user=CurrentViewer):
         """The thread to show when a chat opens: the latest one for this scope, or a new one."""
-        return data.clean(_thread_view(store.latest_thread(_thread_pid(property_id), user["user_id"]), with_messages=True))
+        return data.clean(_thread_view(store.latest_thread(_thread_pid(property_id, user), user["user_id"], partner=is_partner(user)),
+                                       with_messages=True))
 
     @app.get("/brain/chat/threads/{thread_id}")
-    def brain_thread(thread_id: str, user=CurrentUser):
-        t = store.get_thread(thread_id)
-        if not t:
-            raise HTTPException(404, "thread not found")
-        return data.clean(_thread_view(t, with_messages=True))
+    def brain_thread(thread_id: str, user=CurrentViewer):
+        return data.clean(_thread_view(_thread_for(user, thread_id), with_messages=True))
 
     @app.delete("/brain/chat/threads/{thread_id}")
-    def brain_archive_thread(thread_id: str, user=CurrentUser):
+    def brain_archive_thread(thread_id: str, user=CurrentViewer):
+        _thread_for(user, thread_id)
         store.threads.update_one({"thread_id": thread_id}, {"$set": {"archived": True, "archived_by": user["user_id"], "archived_at": now()}})
         return {"ok": True}
 
     @app.post("/brain/chat/threads/{thread_id}/files")
-    async def brain_attach(thread_id: str, files: List[UploadFile] = File(...), user=CurrentUser):
+    async def brain_attach(thread_id: str, files: List[UploadFile] = File(...), user=CurrentViewer):
         from .files import describe
         from .store import _id
-        t = store.get_thread(thread_id)
-        if not t:
-            raise HTTPException(404, "thread not found")
+        t = _thread_for(user, thread_id)
         out, to_file = [], []
         for f in files:
             raw = await f.read()
@@ -1177,7 +1264,8 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
             store.chat_files.insert_one(dict(doc))
             out.append({k: doc[k] for k in ("file_id", "name", "kind", "size")} | {"readable": bool(info["text"]) or info["kind"] in ("pdf", "image")})
             pid = t.get("property_id")
-            if pid and pid in PROPERTY_INDEX:
+            # A file Wes or Kelly adds in their chat stays in that chat; it is not filed into the property's record.
+            if pid and pid in PROPERTY_INDEX and not is_partner(user):
                 to_file.append((raw, info["name"], f.content_type, pid))
         # Also file it under the property, so it is part of the record from now on.
         if to_file:
@@ -1197,10 +1285,8 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
         return data.clean(out)
 
     @app.post("/brain/chat/threads/{thread_id}/ask")
-    def brain_ask(thread_id: str, body: AskBody, user=CurrentUser):
-        t = store.get_thread(thread_id)
-        if not t:
-            raise HTTPException(404, "thread not found")
+    def brain_ask(thread_id: str, body: AskBody, user=CurrentViewer):
+        t = _thread_for(user, thread_id)
         text = body.text.strip()
         if not text:
             raise HTTPException(400, "empty message")
@@ -1215,7 +1301,11 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
         return {"job_id": job.job_id, "thread_id": thread_id}
 
     @app.post("/brain/chat/jobs/{job_id}/stop")
-    def brain_stop(job_id: str, user=CurrentUser):
+    def brain_stop(job_id: str, user=CurrentViewer):
+        if is_partner(user):
+            j = jobs.get(job_id)
+            if not j or j.kind != "brain_chat" or (j.meta or {}).get("by") != user["user_id"]:
+                raise HTTPException(404, "job not found")
         return {"stopped": jobs.cancel(job_id)}
 
     # ------------------------------------------------------------- upkeep

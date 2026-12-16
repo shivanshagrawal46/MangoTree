@@ -38,7 +38,18 @@ _ROLE = {"ceo": "Rakesh Sir (CEO)", "accountant": "JP Sir (accountant)", "operat
 PDF_INLINE_MAX = 18 * 1024 * 1024
 
 
+#: Wes's and Kelly's login on the RKB screens (2026-12-16): who is asking, for the model.
+_PARTNER = {"wes": "Wes Stone (ROI Blocks / LP Remodeling — the contractor, not RKB)",
+            "kelly": "Kelly Stone (ROI Blocks / LP Remodeling — the contractor, not RKB; Kelly is a man: he/him)"}
+
+
+def partner_asking(user: Dict[str, Any]) -> bool:
+    return user.get("side") == "contractor" and "workspace" in (user.get("tools") or [])
+
+
 def speaker(user: Dict[str, Any]) -> str:
+    if partner_asking(user):
+        return _PARTNER.get(user.get("user_id"), f"{user.get('name') or user.get('user_id')} (contractor, not RKB)")
     return _ROLE.get(user.get("role"), user.get("name") or user.get("user_id") or "team member")
 
 
@@ -178,16 +189,19 @@ class ChatEngine:
         context = self._context(scope)
         # In a property chat the record itself is in view — every email and every file of the last 14 days.
         shared = [prompts.CORE] + ([records.record_block(pid)] if pid else []) + [context]
-        learned = Lessons(self.mongo, self.store).block(sender=user.get("user_id") or bc.DEFAULT_SENDER, recipients=[], pids=[pid] if pid else [])
-        system = system_blocks(*shared, prompts.CHAT + ("\n\n" + learned if learned else ""))
+        partner = partner_asking(user)
+        learned = Lessons(self.mongo, self.store).block(sender=bc.DEFAULT_SENDER if partner else (user.get("user_id") or bc.DEFAULT_SENDER),
+                                                        recipients=[], pids=[pid] if pid else [])
+        system = system_blocks(*shared, prompts.CHAT + ("\n\n" + prompts.PARTNER_CHAT if partner else "") + ("\n\n" + learned if learned else ""))
         fresh = records.freshness(pid) if pid else records.freshness(None)
         messages = self._history(prior + [user_msg])
         turn_start = len(messages) - 1
         earlier = list(thread.get("source_chunk_ids") or [])
         conversation = [{"role": m["role"], "content": m["content"] if isinstance(m["content"], str)
                          else " ".join(b.get("text") or "" for b in m["content"] if b.get("type") == "text")} for m in messages[:-1]]
+        # Wes and Kelly only ask: no draft, no to-do, nothing noted on the file or remembered from what they say.
         kit = Toolkit(self.mongo, self.store, pid=pid, user=user, base_index=len(earlier), conversation=conversation, thread_id=thread_id,
-                      user_text=text.strip())
+                      user_text=text.strip(), allow_actions=not partner)
 
         # 1 ---- the document search, for every question
         step("Searching every record on file for your question…", running=True)

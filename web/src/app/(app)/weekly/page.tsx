@@ -20,7 +20,10 @@ import { errText } from "@/lib/brain";
 import { NextPlan, PlanCheck, SheetFacts, usd, type Draw, type Plan } from "@/components/brain/drawreport";
 
 type Who = { person: string; other_name?: string; what: string; mark: "none" | "late" | "today" | "can_close"; item_id?: string };
-type Ask = { questions: string[]; subject: string; body: string; draft_id?: string | null };
+/** What Wes or Kelly wrote under a question, from their own login (2026-12-16). */
+type Answer = { text: string; by: string; by_name?: string; at: string };
+type Ask = { questions: string[]; subject?: string; body?: string; draft_id?: string | null; answers?: Record<string, Answer> };
+type FollowUp = { key: string; property_id?: string | null; property?: string; title: string; detail?: string; days?: number | null; level?: string; answer?: Answer | null };
 type Week = {
   property_id: string; name: string; at: string; status: string; where: string; finish: string; finish_note: string;
   site: { logs: number; photos: number; last_log?: string | null }; figures: { label: string; value: string }[];
@@ -33,7 +36,8 @@ type ByLine = { key?: string; title: string; price: number; percent?: number | n
 type Work = { percent: number; lines: number; entered: number; basis?: string; last_percent?: number | null; by_line?: ByLine[] };
 /** Paid against the proposal and the approved change orders (held back and waiting apart); not comparable where most bills are not tied to a line. */
 type Money = { budget: number; paid: number; held: number; waiting: number; other_paid: number; other_bills: number; comparable: boolean; percent: number };
-type Page = { week?: string | null; week_end?: string | null; weeks: string[]; written_at?: string | null; properties: Week[]; can_write: boolean; writing: boolean };
+type Page = { week?: string | null; week_end?: string | null; weeks: string[]; written_at?: string | null; properties: Week[]; can_write: boolean; writing: boolean;
+  /** Wes's or Kelly's login: whose questions are answered on this page (null for RKB). */ answers_as?: string | null; followups?: FollowUp[] };
 
 const STATUS: Record<string, { label: string; tone: string }> = {
   behind: { label: "Behind", tone: "text-critical" }, concerns: { label: "Concerns", tone: "text-high" }, at_risk: { label: "At risk", tone: "text-high" },
@@ -109,7 +113,8 @@ export default function WeeklyPage() {
                 </div>
               </div>
               <Summary ps={d.properties} go={go} />
-              {d.properties.map((p, i) => <Sheet key={p.property_id} p={p} n={i + 1} of={d.properties.length} week={d.week || ""} />)}
+              {(d.followups?.length ?? 0) > 0 && <FollowUps items={d.followups || []} me={d.answers_as || null} />}
+              {d.properties.map((p, i) => <Sheet key={p.property_id} p={p} n={i + 1} of={d.properties.length} week={d.week || ""} me={d.answers_as || null} />)}
             </>
           )}
       </PageBody>
@@ -117,7 +122,7 @@ export default function WeeklyPage() {
   );
 }
 
-function Sheet({ p, n, of, week }: { p: Week; n: number; of: number; week: string }) {
+function Sheet({ p, n, of, week, me }: { p: Week; n: number; of: number; week: string; me: string | null }) {
   const s = STATUS[p.status] || STATUS.steady;
   const site = p.site.logs ? `The contractor posted ${p.site.logs} daily log${p.site.logs > 1 ? "s" : ""}${p.site.photos ? ` with ${p.site.photos} photo${p.site.photos > 1 ? "s" : ""}` : " and no photos"} this week.`
     : p.site.last_log ? `There has been no daily log since ${day(p.site.last_log)}.` : "There is no daily log yet.";
@@ -176,8 +181,8 @@ function Sheet({ p, n, of, week }: { p: Week; n: number; of: number; week: strin
           </div>
         </div>
       </Part>
-      <Part n={5} title="Questions ready to send">
-        {asks.length ? <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-6">{asks.map(([to, a]) => <AskCard key={to} to={to} a={a} pid={p.property_id} week={week} />)}</div>
+      <Part n={5} title={me ? "Questions from RKB" : "Questions ready to send"}>
+        {asks.length ? <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-6">{asks.map(([to, a]) => <AskCard key={to} to={to} a={a} pid={p.property_id} week={week} me={me} />)}</div>
           : <div className="text-faint">No questions this week.</div>}
       </Part>
 
@@ -320,8 +325,9 @@ function Notes({ p }: { p: Week }) {
   );
 }
 
-function AskCard({ to, a, pid, week }: { to: string; a: Ask; pid: string; week: string }) {
+function AskCard({ to, a, pid, week, me }: { to: string; a: Ask; pid: string; week: string; me: string | null }) {
   const router = useRouter();
+  const qc = useQueryClient();
   const [busy, setBusy] = React.useState(false);
   const open = () => {
     setBusy(true);
@@ -329,11 +335,93 @@ function AskCard({ to, a, pid, week }: { to: string; a: Ask; pid: string; week: 
       .then(({ draft_id }) => router.push(`/replies/${draft_id}`))
       .catch((e) => { toast.error(errText(e)); setBusy(false); });
   };
+  // Wes or Kelly answers the questions written to them; the other one's questions are shown with their answers.
+  const mine = me === to;
+  const save = (index: number, text: string) => api.post(`/brain/weekly/${week.slice(0, 10)}/${pid}/answer/${to}`, { index, text })
+    .then(() => { qc.invalidateQueries({ queryKey: ["brain", "weekly"] }); toast.success(text.trim() ? "Answer saved. RKB sees it on this page." : "Answer taken back."); });
+  const answered = Object.keys(a.answers || {}).length;
   return (
-    <div className="border border-line rounded-md px-3 py-2.5 mb-2.5">
-      <div className="flex items-center gap-2"><span className="font-medium">To {PERSON[to] || to}</span><span className="text-[12px] text-muted">{a.questions.length} question{a.questions.length > 1 ? "s" : ""}</span></div>
-      <ol className="list-decimal pl-[18px] my-1.5 space-y-0.5">{a.questions.map((x, i) => <li key={i}>{x}</li>)}</ol>
-      <Btn size="sm" variant="accent" onClick={open} disabled={busy}>{busy ? "Opening…" : a.draft_id ? "Open the email" : "Review and send"}</Btn>
+    <div className={cn("border rounded-md px-3 py-2.5 mb-2.5", mine ? "border-accent/50" : "border-line")}>
+      <div className="flex items-center gap-2">
+        <span className="font-medium">{mine ? "To you" : `To ${PERSON[to] || to}`}</span>
+        <span className="text-[12px] text-muted">{a.questions.length} question{a.questions.length > 1 ? "s" : ""}{answered > 0 && ` · ${answered} answered`}</span>
+      </div>
+      <ol className="list-decimal pl-[18px] my-1.5 space-y-2">
+        {a.questions.map((x, i) => (
+          <li key={i}>
+            {x}
+            {mine ? <AnswerBox answer={a.answers?.[String(i)]} onSave={(t) => save(i, t)} />
+              : a.answers?.[String(i)] && <Said a={a.answers[String(i)]} />}
+          </li>
+        ))}
+      </ol>
+      {!me && <Btn size="sm" variant="accent" onClick={open} disabled={busy}>{busy ? "Opening…" : a.draft_id ? "Open the email" : "Review and send"}</Btn>}
     </div>
+  );
+}
+
+/** An answer as RKB (or the other partner) reads it: the words, who wrote them and when (Eastern time). */
+function Said({ a }: { a: Answer }) {
+  const when = new Date(a.at).toLocaleString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return (
+    <div className="mt-1 border-l-2 border-accent/60 pl-2.5 text-[13px]">
+      <div className="whitespace-pre-wrap text-fg">{a.text}</div>
+      <div className="text-[11.5px] text-faint">{a.by_name || PERSON[a.by] || a.by} answered · {when} ET</div>
+    </div>
+  );
+}
+
+/** Wes's or Kelly's answer to one question: written here, saved when they press Save. Emptied and saved, it is taken back. */
+function AnswerBox({ answer, onSave }: { answer?: Answer; onSave: (text: string) => Promise<unknown> }) {
+  const [text, setText] = React.useState(answer?.text || "");
+  const [editing, setEditing] = React.useState(!answer);
+  const [busy, setBusy] = React.useState(false);
+  if (answer && !editing) {
+    return (
+      <div className="mt-1">
+        <Said a={answer} />
+        <button type="button" onClick={() => { setText(answer.text); setEditing(true); }} className="mt-0.5 ml-2.5 text-[12px] text-accent hover:underline">Change the answer</button>
+      </div>
+    );
+  }
+  const go = () => {
+    setBusy(true);
+    onSave(text).then(() => setEditing(!text.trim())).catch((e) => toast.error(errText(e))).finally(() => setBusy(false));
+  };
+  return (
+    <div className="mt-1.5 flex flex-col gap-1.5">
+      <textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} placeholder="Your answer"
+        className="w-full rounded-md border border-line bg-elev px-2.5 py-1.5 text-[13px] leading-snug focus:outline-none focus:border-accent resize-y" />
+      <div className="flex gap-2">
+        <Btn size="sm" variant="accent" onClick={go} disabled={busy || (!text.trim() && !answer)}>{busy ? "Saving…" : "Save the answer"}</Btn>
+        {answer && <Btn size="sm" onClick={() => setEditing(false)} disabled={busy}>Cancel</Btn>}
+      </div>
+    </div>
+  );
+}
+
+/** ROI's open follow-ups (worked out from the records). Wes's and Kelly's login answers them here; RKB sees the answered ones. */
+function FollowUps({ items, me }: { items: FollowUp[]; me: string | null }) {
+  const qc = useQueryClient();
+  const save = (key: string, text: string) => api.post("/brain/followups/answer", { key, text })
+    .then(() => { qc.invalidateQueries({ queryKey: ["brain", "weekly"] }); toast.success(text.trim() ? "Answer saved. RKB sees it on this page." : "Answer taken back."); });
+  return (
+    <section className="max-w-[1180px] mx-auto px-4 sm:px-8 pt-6 pb-6 border-b-8 border-line-soft">
+      <h2 className="text-[16px] font-semibold">{me ? "Follow-ups for ROI Blocks" : "ROI's answers to its follow-ups"}</h2>
+      <div className="mt-0.5 text-[12px] text-muted">{me ? "What RKB is waiting on from ROI. Answer each one here; RKB reads the answers on this page." : "What Wes or Kelly wrote against an open follow-up."}</div>
+      <ol className="mt-3 divide-y divide-line-soft">
+        {items.map((f) => (
+          <li key={f.key} className="py-2.5">
+            <div className="flex items-baseline gap-2 flex-wrap">
+              <span className="font-medium">{f.title}</span>
+              {f.property && <span className="text-[12px] text-muted">{f.property}</span>}
+              {f.days != null && f.days > 0 && <span className={cn("text-[12px]", f.level === "high" ? "text-critical" : "text-faint")}>{f.days} day{f.days === 1 ? "" : "s"}</span>}
+            </div>
+            {f.detail && <div className="text-[12.5px] text-muted">{f.detail}</div>}
+            {me ? <AnswerBox answer={f.answer || undefined} onSave={(t) => save(f.key, t)} /> : f.answer && <Said a={f.answer} />}
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }

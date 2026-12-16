@@ -71,6 +71,25 @@ const TEAM_OLDER_NAV = [
   { href: "/tasks", label: "My tasks", icon: CheckSquare },
 ];
 
+/** Wes's and Kelly's login (2026-12-16): the same frame as RKB's, with what is theirs. The chat on their
+ *  properties and General & portfolio (their own chats only), the money sheets to read, the weekly update
+ *  with their questions to answer, their ARV files; the portal (next steps, bills and logs) as before. */
+type Who = { side?: string; tools?: string[] } | null | undefined;
+const isPartner = (user: Who) => !!user && user.side === "contractor" && (user.tools || []).includes("workspace");
+function partnerNav(user: Who) {
+  const tools = user?.tools || [];
+  return [
+    { href: "/weekly", label: "Weekly update", icon: HardHat },
+    { href: "/ask", label: "Ask", icon: MessageSquare },
+    ...(tools.includes("arv") ? [{ href: "/arv", label: "ARV & underwriting", icon: Calculator }] : []),
+    ...(tools.includes("underwriting") ? [{ href: "/underwriting", label: "Underwriting", icon: FileCheck }] : []),
+    { href: "/portal", label: "Next steps, bills and logs", icon: ClipboardList },
+  ];
+}
+function partnerMayOpen(user: Who, path: string): boolean {
+  return ["/property/", "/weekly", "/ask"].some((p) => path.startsWith(p)) || contractorMayOpen(user, path);
+}
+
 /** The tools a contractor account may be let into, and the one path each opens.
  *  A contractor session anywhere else under the RKB shell is sent to /portal. */
 const CONTRACTOR_TOOL_PATHS: Record<string, string> = { arv: "/arv", underwriting: "/underwriting" };
@@ -171,18 +190,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const qc = useQueryClient();
   const [palette, setPalette] = React.useState(false);
   const rkb = !!user && user.side !== "contractor";
-  const contractorHere = contractorMayOpen(user, path);
-  const props = useQuery({ queryKey: ["properties"], queryFn: () => api.get<PropertySummary[]>("/properties"), enabled: rkb, staleTime: 5 * 60_000 });
+  const partner = isPartner(user);
+  const inside = rkb || partner;           // the RKB frame: RKB, or Wes's and Kelly's login
+  const contractorHere = !partner && contractorMayOpen(user, path);
+  const props = useQuery({ queryKey: ["properties"], queryFn: () => api.get<PropertySummary[]>("/properties"), enabled: inside, staleTime: 5 * 60_000 });
   // What happened lately: puts those properties first in their list, with a green mark until this person opens them.
   // And this person's own questions in a property's chat: running (a spinner), or answered and not yet opened (bold).
-  const recent = useQuery({ queryKey: ["brain", "recent"], queryFn: () => api.get<{ recent: Record<string, string>; unseen: string[]; asking?: string[]; answered?: string[] }>("/brain/recent"), enabled: rkb, staleTime: 3_000,
+  const recent = useQuery({ queryKey: ["brain", "recent"], queryFn: () => api.get<{ recent: Record<string, string>; unseen: string[]; asking?: string[]; answered?: string[] }>("/brain/recent"), enabled: inside, staleTime: 3_000,
     refetchInterval: (query) => ((query.state.data?.asking?.length ?? 0) > 0 ? 4_000 : 60_000) });
   const panel = usePanelWidth();
   // The frame only needs the review badge and the degrade banner — a 200-byte call, not the whole dashboard.
   const dash = useQuery({ queryKey: ["shell"], queryFn: () => api.get<{ unplaced: number; degrades: string[]; answering?: { property_id: string | null; question: string; job_id: string }[] }>("/shell"), enabled: rkb, staleTime: 5 * 60_000,
     // Poll while any answer is running so the sidebar spinner clears on its own.
     refetchInterval: (query) => ((query.state.data?.answering?.length ?? 0) > 0 ? 15_000 : false) });
-  const counts = useQuery({ queryKey: ["brain", "counts"], queryFn: () => api.get<{ drafts: number; bills?: number; open: Record<string, number>; groups?: Record<string, string>; market_days?: Record<string, number | null>; followups?: number | null; followups_high?: number | null }>("/brain/counts"), enabled: rkb, staleTime: 60_000, refetchInterval: 120_000 });
+  const counts = useQuery({ queryKey: ["brain", "counts"], queryFn: () => api.get<{ drafts: number; bills?: number; open: Record<string, number>; groups?: Record<string, string>; market_days?: Record<string, number | null>; followups?: number | null; followups_high?: number | null }>("/brain/counts"), enabled: inside, staleTime: 60_000, refetchInterval: 120_000 });
   const [older, setOlder] = React.useState(false);
   const colourOf = usePropertyColours();
 
@@ -190,7 +211,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // A contractor session has nothing here (the server refuses every RKB route
   // anyway) — except a system it has been granted (ARV for Wes, 2026-10-27),
   // which it gets inside its own frame. Everything else sends it home.
-  React.useEffect(() => { if (user?.side === "contractor" && !contractorMayOpen(user, path)) router.replace("/portal"); }, [user, path, router]);
+  React.useEffect(() => {
+    if (user?.side !== "contractor") return;
+    if (isPartner(user)) { if (!partnerMayOpen(user, path)) router.replace("/weekly"); }       // Wes and Kelly: their screens; home is the weekly update
+    else if (!contractorMayOpen(user, path)) router.replace("/portal");
+  }, [user, path, router]);
   React.useEffect(() => {
     if (!rkb) return;
     const onKey = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setPalette((v) => !v); } };
@@ -199,11 +224,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [rkb]);
 
   if (!loading && user && contractorHere) return <ContractorFrame path={path}>{children}</ContractorFrame>;
-  if (loading || !user || !rkb) return <div className="min-h-screen grid place-items-center text-muted text-sm">Loading…</div>;
+  if (loading || !user || !inside || (partner && !partnerMayOpen(user, path))) return <div className="min-h-screen grid place-items-center text-muted text-sm">Loading…</div>;
   const unplaced = dash.data?.unplaced || 0;
   const ceo = user.role === "ceo";
-  const nav = ceo ? NAV : TEAM_NAV;
-  const olderNav = ceo ? OLDER_NAV : TEAM_OLDER_NAV;
+  const nav = partner ? partnerNav(user) : ceo ? NAV : TEAM_NAV;
+  const olderNav = partner ? [] : ceo ? OLDER_NAV : TEAM_OLDER_NAV;
   const olderActive = olderNav.some((n) => path.startsWith(n.href));
   const toggleTheme = () => { const d = !document.documentElement.classList.contains("dark"); document.documentElement.classList.toggle("dark", d); localStorage.setItem("mt-theme", d ? "dark" : "light"); };
 
@@ -216,16 +241,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="h-12 shrink-0 px-3 flex items-center gap-2">
           <div className="h-5 w-5 rounded bg-accent text-white grid place-items-center text-[11px] font-semibold">M</div>
           <span className="text-[14px] font-semibold">MangoTree</span>
-          <span className="ml-auto text-[11px] text-faint">RKB</span>
+          <span className="ml-auto text-[11px] text-faint">{partner ? "ROI Blocks" : "RKB"}</span>
         </div>
         {/* One scrolling body for the menu and the property lists (2026-10-27): with eighteen
             properties a fixed menu left the lists a few rows tall. The name on top and the
             person at the bottom stay in place; everything between scrolls together. */}
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-2 pb-2">
           <nav className="flex flex-col gap-0.5">
-            <button type="button" onClick={() => setPalette(true)} className={cn(ROW, "w-full text-fg hover:bg-fg/[0.04]")}>
-              <Search size={16} strokeWidth={1.6} /> <span>Jump to</span> <span className="ml-auto text-[11px] font-normal text-faint/80">Ctrl K</span>
-            </button>
+            {rkb && (
+              <button type="button" onClick={() => setPalette(true)} className={cn(ROW, "w-full text-fg hover:bg-fg/[0.04]")}>
+                <Search size={16} strokeWidth={1.6} /> <span>Jump to</span> <span className="ml-auto text-[11px] font-normal text-faint/80">Ctrl K</span>
+              </button>
+            )}
             {nav.map(({ href, label, icon: Icon }) => {
               const active = href === "/" ? path === "/" : path.startsWith(href);
               const n = href === "/replies" ? counts.data?.drafts : href === "/chase" ? counts.data?.followups : href === "/bills" ? counts.data?.bills : 0;
@@ -241,7 +268,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               on the market (with the days since it was listed), and in foreclosure — the ones
               RKB is collecting through lawyers or the courts. The sorting comes from the same
               reading that draws the progress bar on the property's page. */}
-          {rkb && propertyGroups(props.data || [], counts.data?.groups).map((g) => (
+          {inside && propertyGroups(props.data || [], counts.data?.groups).map((g) => (
             <React.Fragment key={g.key}>
               <div className={cn("mt-3 h-8 px-2 flex items-center gap-1.5 text-[13px] font-medium", HEADING[g.key] || "text-faint")}>
                 <g.icon size={16} strokeWidth={1.6} style={HEADING[g.key] ? undefined : tint(g.key)} /> <span>{g.label}</span> <span className={cn(COUNT, "text-[12px]")}>{g.rows.length}</span>
@@ -268,9 +295,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </nav>
             </React.Fragment>
           ))}
-          <button type="button" onClick={() => setOlder((v) => !v)} className="mt-3 h-7 w-full px-2 flex items-center gap-1.5 text-[11px] font-semibold text-faint hover:text-muted">
-            <ChevronDown size={14} strokeWidth={1.6} className={cn("transition", !(older || olderActive) && "-rotate-90")} /> Older screens
-          </button>
+          {olderNav.length > 0 && (
+            <button type="button" onClick={() => setOlder((v) => !v)} className="mt-3 h-7 w-full px-2 flex items-center gap-1.5 text-[11px] font-semibold text-faint hover:text-muted">
+              <ChevronDown size={14} strokeWidth={1.6} className={cn("transition", !(older || olderActive) && "-rotate-90")} /> Older screens
+            </button>
+          )}
           {(older || olderActive) && (
             <nav className="flex flex-col gap-0.5">
               {olderNav.map(({ href, label, icon: Icon }) => (
@@ -299,7 +328,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div key={path} className="page-area min-h-full">{children}</div>
         </div>
       </main>
-      <Palette open={palette} onOpenChange={setPalette} properties={props.data || []} nav={nav} />
+      {rkb && <Palette open={palette} onOpenChange={setPalette} properties={props.data || []} nav={nav} />}
     </div>
   );
 }

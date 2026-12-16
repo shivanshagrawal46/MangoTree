@@ -346,7 +346,8 @@ def _put(doc: Dict[str, Any], path: Tuple[Any, ...], text: str) -> None:
 
 
 BRIEF = """You edit RKB's weekly report on one construction property. A colleague left short notes. You turn each note
-into plain English that the owner of the firm, or an outsider, reads once and understands.
+into plain English that the owner of the firm, or an outsider, reads once and understands. (Kelly Stone of ROI Blocks
+is a man: he, him, his — never she or her.)
 
 FOR EVERY NOTE
 * Write full, natural sentences: a subject, a verb, a full stop. No telegraph style, no semicolon lists, no

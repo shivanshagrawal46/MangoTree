@@ -29,7 +29,8 @@ from mangotree.storage.mongo import get_mongo
 from mangotree.tasks.store import OWNERS, TaskStore
 
 from . import data
-from .auth import AnySession, CurrentArvUser, CurrentUser, change_password, ensure_users, is_contractor, login, logout
+from .auth import (AnySession, CurrentArvUser, CurrentUser, CurrentViewer, change_password, current_session, ensure_users, is_contractor,
+                   is_partner, login, logout, may_see)
 from .jobs import JobRunner, _jsonable
 from . import swr
 
@@ -217,8 +218,10 @@ def auth_password(body: PasswordBody, user=AnySession):
 # =============================================================================
 
 @app.get("/properties")
-def list_properties(user=CurrentUser):
-    return data.active_portfolio(mongo)
+def list_properties(user=CurrentViewer):
+    rows = data.active_portfolio(mongo)
+    # Wes's and Kelly's login (2026-12-16): their own properties only.
+    return [r for r in rows if may_see(user, r.get("property_id"))] if is_contractor(user) else rows
 
 
 @app.get("/properties/{pid}")
@@ -627,11 +630,26 @@ def _job_visible(job_meta: dict, kind: str, user: dict) -> bool:
     an RKB session may follow any job. Everything else stays as it was."""
     if not is_contractor(user):
         return True
-    return kind in ("arv", "arv_chat", "arv_docs") and (job_meta or {}).get("by") == user["user_id"]
+    mine = (job_meta or {}).get("by") == user["user_id"]
+    if kind in ("arv", "arv_chat", "arv_docs"):
+        return mine and "arv" in (user.get("tools") or [])
+    # Wes's and Kelly's login (2026-12-16): the answers to their own chat questions.
+    return kind == "brain_chat" and mine and is_partner(user)
+
+
+def _job_user(request: Request) -> dict:
+    """Following a job: RKB, or a contractor with the ARV tool or the workspace (its own jobs only, see above)."""
+    user = current_session(request)
+    if is_contractor(user) and not ("arv" in (user.get("tools") or []) or is_partner(user)):
+        raise HTTPException(403, "this area is for RKB staff; contractor accounts use the portal")
+    return user
+
+
+CurrentJobUser = Depends(_job_user)
 
 
 @app.get("/jobs/{job_id}/stream")
-def job_stream(job_id: str, request: Request, user=CurrentArvUser):
+def job_stream(job_id: str, request: Request, user=CurrentJobUser):
     job = jobs.get(job_id)
     if not job:
         doc = mongo.db["jobs"].find_one({"job_id": job_id}, {"_id": 0})
@@ -645,7 +663,7 @@ def job_stream(job_id: str, request: Request, user=CurrentArvUser):
 
 
 @app.get("/jobs/{job_id}")
-def job_status(job_id: str, user=CurrentArvUser):
+def job_status(job_id: str, user=CurrentJobUser):
     job = jobs.get(job_id)
     if job:
         if not _job_visible(job.meta, job.kind, user):

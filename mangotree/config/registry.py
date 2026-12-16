@@ -120,8 +120,8 @@ PEOPLE: List[Person] = [
         display_name="Kelly Stone",
         side=Side.EXTERNAL,
         org=Org.LP_REMODEL,
-        role="Construction (Wes's brother)",
-        addresses=("kelly@lpremodel.com", "kelly@roiblocks.com"),      # she writes from roiblocks.com since Oct 2026; nine of her emails were left out in Nov for want of it
+        role="Construction (Wes's brother; Kelly is a man: he/him)",
+        addresses=("kelly@lpremodel.com", "kelly@roiblocks.com"),      # he writes from roiblocks.com since Oct 2026; nine of his emails were left out in Nov for want of it
     ),
     Person(
         person_id="panos",
