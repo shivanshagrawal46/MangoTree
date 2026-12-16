@@ -171,7 +171,7 @@ export type CallNote = {
 };
 
 export const KIND_LABEL: Record<string, string> = {
-  email_in: "Email in", email_out: "Email sent", call: "Call", document: "Document", said_in_chat: "Said in chat",
+  email_in: "Email in", email_out: "Email sent", message: "Message in MangoTree", call: "Call", document: "Document", said_in_chat: "Said in chat",
   todo_closed: "To-do closed", note: "Note", sweep: "List read over", task_given: "Task given", reply_sent: "Reply sent", correction: "Correction",
 };
 

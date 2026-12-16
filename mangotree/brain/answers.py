@@ -4,17 +4,22 @@ Their login on the RKB screens shows the weekly update with the questions writte
 follow-ups; they answer each one there, in a box under it. The answers are shown to RKB on the same
 page, under the question, with who wrote them and when.
 
-What they write is their account, not RKB's word: an answer is kept here and shown, and nothing else
-reads it. It is not a standing instruction, not a note on the property file, not a fact the chat or the
-weekly writer builds on (his words: "the sayings of wes and kelly should not be used in remember or
-something in chat as we are using the Rakesh sir words").
+Each answer is also filed as a record, the way their email is (``messages.py``; his words, 2026-12-16:
+"they are not giving in the email just directly into our platform but they are used just as we get the
+emails from them"): the reading takes it into the property file, and the chat, the next weekly update
+and the follow-ups see it. It stays their account, never RKB's rule: nothing they write becomes a
+standing instruction or is remembered as one ("we are using the Rakesh sir words").
 """
 from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from mangotree.core.logging import logger
 from mangotree.storage.mongo import Mongo
+
+from . import messages
+from .store import name_of
 
 #: Who may answer which questions: a person answers the questions written to them.
 #: ROI's follow-ups are kept under "wes" (followlist.OWNERS) and either of them may answer.
@@ -28,6 +33,7 @@ def now() -> datetime:
 
 class Answers:
     def __init__(self, mongo: Mongo):
+        self.mongo = mongo
         self.coll = mongo.db["partner_answers"]
 
     def ensure_indexes(self) -> None:
@@ -46,13 +52,36 @@ class Answers:
         self.coll.update_one({"kind": kind, "key": key}, {"$set": doc}, upsert=True)
         return doc
 
+    def _file(self, kind: str, key: str, doc: Optional[Dict[str, Any]], *, pid: Optional[str], subject: str, said: str, thread_key: str) -> None:
+        """The answer as a record the reading takes in like an email; taken back, the unread record goes."""
+        mkey = f"answer|{kind}|{key}"
+        try:
+            if not doc:
+                messages.unfile(self.mongo, mkey)
+                return
+            who = doc.get("by") or ""
+            name = messages.PEOPLE.get(who, {}).get("name") or doc.get("by_name") or who
+            messages.file_message(self.mongo, key=mkey, channel=kind, by=who, to=["rakesh", "manjunath"], pid=pid,
+                                  subject=subject, text=f"{said}\n\n{name}'s answer: {doc['text']}", thread_key=thread_key, at=doc.get("at"))
+        except Exception:
+            # The answer itself is saved and shown; only its reading is missed. Logged to be put right.
+            logger.exception("answer %s not filed as a record", key)
+
     def answer_weekly(self, week: datetime, pid: str, to: str, index: int, question: str, text: str, user: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """Save (or, with empty text, take back) one answer to one weekly question."""
-        return self._save("weekly", self.weekly_key(week, pid, to, index), text, user,
-                          {"week": week, "property_id": pid, "to": to, "index": index, "question": question})
+        key = self.weekly_key(week, pid, to, index)
+        doc = self._save("weekly", key, text, user, {"week": week, "property_id": pid, "to": to, "index": index, "question": question})
+        asked = messages.PEOPLE.get(to, {}).get("name") or to
+        self._file("weekly", key, doc, pid=pid, thread_key=f"weekly:{week:%Y-%m-%d}:{pid}",
+                   subject=f"{name_of(pid)} — weekly update of the week of {week:%d %b %Y}: answers",
+                   said=f"RKB's question {index + 1} to {asked} on the weekly update of the week of {week:%d %b %Y}: {question}")
+        return doc
 
     def answer_followup(self, key: str, title: str, pid: Optional[str], text: str, user: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        return self._save("followup", key, text, user, {"property_id": pid, "title": title})
+        doc = self._save("followup", key, text, user, {"property_id": pid, "title": title})
+        self._file("followup", key, doc, pid=pid, thread_key=f"followup:{key}", subject=f"Follow-up: {title}"[:200],
+                   said=f"RKB's follow-up: {title}")
+        return doc
 
     @staticmethod
     def _view(d: Dict[str, Any]) -> Dict[str, Any]:

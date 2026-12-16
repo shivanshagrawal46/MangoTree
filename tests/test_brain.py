@@ -1624,7 +1624,7 @@ def test_a_new_record_is_read_with_the_emails_in_full_and_the_documents_as_a_lis
     docs = r.documents_block("lodestone", as_of=as_of)
     line = {ln.split("]")[0][5:]: ln for ln in docs.splitlines() if ln.startswith("[sha=")}
     assert list(line) == ["f" * 12, "d" * 12, "e" * 12]                                             # every document, oldest first; the logo is left off
-    assert "first page: Draw sheet for Lodestone Dr" in line["d" * 12] and "came from kelly@roiblocks.com with “Lodestone Dr - Draw update”" in line["d" * 12]
+    assert "first page: Draw sheet for Lodestone Dr" in line["d" * 12] and "came from Kelly Stone with “Lodestone Dr - Draw update”" in line["d" * 12]
     assert line["f" * 12].endswith("Deed of Trust.pdf · deed of trust")                             # older than 90 days: its name, date and kind only
     assert "DRAW ONE" not in docs and "THIS DEED OF TRUST" not in docs and "1 picture, video or archive" in docs
 
@@ -1633,7 +1633,7 @@ def test_a_new_record_is_read_with_the_emails_in_full_and_the_documents_as_a_lis
     text = r.render_record(new, direction="received")
     assert "THIS CONVERSATION SO FAR (1 message(s), oldest first):" in text and "Here is the Cornerstone draw spreadsheet." in text   # the chain, unbroken
     assert "(starts the conversation)\nHere is the Cornerstone" in text                              # each message says where it stands in the chain …
-    assert "(replying to the message of 2026-11-10 10:29 EST from kelly@roiblocks.com [sha=aaaaaaaaaaaa])" in text   # … and which message it answers
+    assert "(replying to the message of 2026-11-10 10:29 EST from Kelly Stone [sha=aaaaaaaaaaaa])" in text   # … and which message it answers
     assert "(replying to a message that is not on file)" in r.render_message({**new, "in_reply_to": ["<gone@x>"]}, direction="received", earlier=[])
     assert "Lodestone Draws.xlsx [sha=dddddddddddd]" in text and "DRAW ONE LINE BY LINE" not in text   # an earlier message's file is named, not pasted
     assert "(no words of their own in this email" in text and "(678) 778-7915" not in text          # a signature is not words

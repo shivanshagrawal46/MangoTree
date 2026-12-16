@@ -9,7 +9,7 @@ import { Command } from "cmdk";
 import { IconGavel as Gavel, IconTag as Tag, IconHome as LayoutGrid, IconBuildingSkyscraper as Building2, IconCheckbox as CheckSquare, IconInbox as Inbox, IconUsers as Users,
   IconMessageCircle as MessageSquare, IconSearch as Search, IconLogout as LogOut, IconMoon as Moon, IconSun as Sun, IconAlertTriangle as AlertTriangle, IconChevronRight as ChevronRight,
   IconHammer as HardHat, IconListCheck as ClipboardList, IconCertificate as FileBadge, IconCalculator as Calculator, IconArchive as Archive, IconChevronDown as ChevronDown,
-  IconMail as Reply, IconReceipt as Receipt, IconHeartHandshake as Handshake, IconPhone as Phone, IconFileCheck as FileCheck, IconLoader2 as Spinner } from "@tabler/icons-react";
+  IconMail as Reply, IconReceipt as Receipt, IconHeartHandshake as Handshake, IconPhone as Phone, IconFileCheck as FileCheck, IconLoader2 as Spinner, IconMessages as Messages } from "@tabler/icons-react";
 import { api } from "@/lib/api";
 import { useUser } from "@/components/providers";
 import { Kbd } from "@/components/ui";
@@ -29,7 +29,7 @@ import type { PropertySummary } from "@/lib/types";
    The colours are Twenty's own (the --t-color-* of its theme), the ones its menu uses. */
 const TINT: Record<string, string> = {
   "/": "var(--t-color-blue)", "/replies": "var(--t-color-red)", "/team": "var(--t-color-purple)", "/bills": "var(--t-color-green)", "/weekly": "var(--t-color-amber)", "/chase": "var(--t-color-orange)",
-  "/calls": "var(--t-color-turquoise)", "/brokers": "var(--t-color-pink)", "/ask": "var(--t-color-iris)", "/arv": "var(--t-color-cyan)", "/underwriting": "var(--t-color-violet)",
+  "/calls": "var(--t-color-turquoise)", "/brokers": "var(--t-color-pink)", "/ask": "var(--t-color-iris)", "/questions": "var(--t-color-blue)", "/arv": "var(--t-color-cyan)", "/underwriting": "var(--t-color-violet)",
   "/sold": "var(--t-color-bronze)", construction: "var(--t-color-orange)", market: "var(--t-color-green)", nonperforming: "var(--t-color-red)",
 };
 const tint = (key: string) => (TINT[key] ? { color: TINT[key] } : undefined);
@@ -46,6 +46,7 @@ const NAV = [
   { href: "/calls", label: "Calls", icon: Phone },
   { href: "/brokers", label: "Brokers", icon: Handshake },
   { href: "/ask", label: "Ask", icon: MessageSquare },
+  { href: "/questions", label: "Ask ROI", icon: Messages },
   { href: "/arv", label: "ARV & underwriting", icon: Calculator },
   { href: "/underwriting", label: "Underwriting", icon: FileCheck },
   { href: "/sold", label: "Sold deals", icon: Archive },
@@ -66,7 +67,10 @@ const TEAM_NAV = [
   { href: "/weekly", label: "Weekly update", icon: HardHat },
   { href: "/calls", label: "Calls", icon: Phone },
   { href: "/ask", label: "Ask", icon: MessageSquare },
+  { href: "/questions", label: "Ask ROI", icon: Messages },
 ];
+/** Who has Ask ROI / Ask RKB (2026-12-16): Rakesh Sir, Shivansh, Manjunath Sir, Wes and Kelly. Not JP Sir. */
+const ASKERS = ["rakesh", "shivansh", "manjunath", "wes", "kelly"];
 const TEAM_OLDER_NAV = [
   { href: "/tasks", label: "My tasks", icon: CheckSquare },
 ];
@@ -81,13 +85,14 @@ function partnerNav(user: Who) {
   return [
     { href: "/weekly", label: "Weekly update", icon: HardHat },
     { href: "/ask", label: "Ask", icon: MessageSquare },
+    { href: "/questions", label: "Ask RKB", icon: Messages },
     ...(tools.includes("arv") ? [{ href: "/arv", label: "ARV & underwriting", icon: Calculator }] : []),
     ...(tools.includes("underwriting") ? [{ href: "/underwriting", label: "Underwriting", icon: FileCheck }] : []),
     { href: "/portal", label: "Next steps, bills and logs", icon: ClipboardList },
   ];
 }
 function partnerMayOpen(user: Who, path: string): boolean {
-  return ["/property/", "/weekly", "/ask"].some((p) => path.startsWith(p)) || contractorMayOpen(user, path);
+  return ["/property/", "/weekly", "/ask", "/questions"].some((p) => path.startsWith(p)) || contractorMayOpen(user, path);
 }
 
 /** The tools a contractor account may be let into, and the one path each opens.
@@ -204,6 +209,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     // Poll while any answer is running so the sidebar spinner clears on its own.
     refetchInterval: (query) => ((query.state.data?.answering?.length ?? 0) > 0 ? 15_000 : false) });
   const counts = useQuery({ queryKey: ["brain", "counts"], queryFn: () => api.get<{ drafts: number; bills?: number; open: Record<string, number>; groups?: Record<string, string>; market_days?: Record<string, number | null>; followups?: number | null; followups_high?: number | null }>("/brain/counts"), enabled: inside, staleTime: 60_000, refetchInterval: 120_000 });
+  const askUnread = useQuery({ queryKey: ["brain", "ask-unread"], queryFn: () => api.get<{ unread: number }>("/brain/ask/unread"), enabled: inside && ASKERS.includes(user?.user_id || ""), staleTime: 30_000, refetchInterval: 60_000 });
   const [older, setOlder] = React.useState(false);
   const colourOf = usePropertyColours();
 
@@ -227,7 +233,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   if (loading || !user || !inside || (partner && !partnerMayOpen(user, path))) return <div className="min-h-screen grid place-items-center text-muted text-sm">Loading…</div>;
   const unplaced = dash.data?.unplaced || 0;
   const ceo = user.role === "ceo";
-  const nav = partner ? partnerNav(user) : ceo ? NAV : TEAM_NAV;
+  const nav = (partner ? partnerNav(user) : ceo ? NAV : TEAM_NAV).filter((n) => n.href !== "/questions" || ASKERS.includes(user.user_id));
   const olderNav = partner ? [] : ceo ? OLDER_NAV : TEAM_OLDER_NAV;
   const olderActive = olderNav.some((n) => path.startsWith(n.href));
   const toggleTheme = () => { const d = !document.documentElement.classList.contains("dark"); document.documentElement.classList.toggle("dark", d); localStorage.setItem("mt-theme", d ? "dark" : "light"); };
@@ -255,7 +261,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             )}
             {nav.map(({ href, label, icon: Icon }) => {
               const active = href === "/" ? path === "/" : path.startsWith(href);
-              const n = href === "/replies" ? counts.data?.drafts : href === "/chase" ? counts.data?.followups : href === "/bills" ? counts.data?.bills : 0;
+              const n = href === "/replies" ? counts.data?.drafts : href === "/chase" ? counts.data?.followups : href === "/bills" ? counts.data?.bills : href === "/questions" ? askUnread.data?.unread : 0;
               return (
                 <Link key={href} href={href} className={cn(ROW, "text-fg", active ? ACTIVE : "hover:bg-fg/[0.04]")}>
                   <Icon size={18} strokeWidth={1.6} style={tint(href)} /> <span className="truncate">{label}</span>

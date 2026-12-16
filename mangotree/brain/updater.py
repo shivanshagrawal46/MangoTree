@@ -22,7 +22,7 @@ from mangotree.core.logging import logger
 from mangotree.storage.mongo import Mongo
 
 from . import config as bc
-from . import eventcheck
+from . import eventcheck, messages
 from . import prompts
 from .agent import run_loop
 from .context import DOC_FIELDS, EMAIL_FIELDS, Records, clip, day, money_lines, property_block, says_nothing, standing_instructions
@@ -168,9 +168,17 @@ class Updater:
 
     @staticmethod
     def is_email(art: dict) -> bool:
+        """A real email: the only record a reply is drafted for, and the only one that can answer a draft."""
         return art.get("source_type") == "email"
 
+    @staticmethod
+    def is_mail(art: dict) -> bool:
+        """An email, or a message written in MangoTree (``messages.py``): read as one conversation either way."""
+        return art.get("source_type") in ("email", messages.SOURCE)
+
     def kind_of(self, art: dict, direction: Optional[str]) -> str:
+        if art.get("source_type") == messages.SOURCE:
+            return "message"
         if self.is_email(art):
             return "email_out" if direction == "sent" else "email_in"
         if art.get("doc_class") == "meeting_transcript" or art.get("meeting"):
@@ -178,7 +186,7 @@ class Updater:
         return "document"
 
     def who_of(self, art: dict, direction: Optional[str]) -> str:
-        if self.is_email(art):
+        if self.is_mail(art):
             frm = ((art.get("participants") or {}).get("from") or [""])[0]
             if direction == "sent":
                 to = ((art.get("participants") or {}).get("to") or [""])[:2]
@@ -263,7 +271,7 @@ class Updater:
         Parts 1 and 2 are kept for an hour on a busy file and five minutes on a
         quiet one: an hour costs twice the input price to store, and is only
         worth it when another record is likely to come within it."""
-        mail = self.records.mail_view(pid, new=art if self.is_email(art) else None, as_of=as_of)
+        mail = self.records.mail_view(pid, new=art if self.is_mail(art) else None, as_of=as_of)
         docs = self.records.documents_block(pid, as_of=as_of)
         site = self.records.site_text(pid)
         page = page if page is not None else property_block(self.mongo, self.store, pid)
@@ -284,7 +292,7 @@ class Updater:
         """Read one record with the emails in full, the documents as a list, and up
         to ``EVENT_LOOKUPS`` look-ups of the model's own choosing."""
         ctx = self.lean_system(pid, art, as_of=as_of, page=page)
-        if self.is_email(art):
+        if self.is_mail(art):
             record = self.records.render_record(art, direction=direction)
         else:
             record = self.records.render_document(art, pid=pid)
@@ -345,7 +353,7 @@ class Updater:
         # record is cached once and reused by the update, the draft and the check.
         system = system_blocks(prompts.CORE, self.records.record_block(pid), property_block(self.mongo, self.store, pid),
                                prompts.EVENT + (prompts.general_note() if pid == bc.GENERAL_ID else ""))
-        record = self.records.render_thread(art, direction=direction) if self.is_email(art) else self.records.render_document(art, pid=pid)
+        record = self.records.render_thread(art, direction=direction) if self.is_mail(art) else self.records.render_document(art, pid=pid)
         user = (f"TODAY: {eastern.to_et(datetime.now(timezone.utc)):%A %d %B %Y}\n\n"
                 f"THE NEW RECORD for {name_of(pid)}:\n\n{record}")
         return structured(system=system, user=user, schema=EVENT_SCHEMA, effort=bc.EFFORT_EVENT, max_tokens=20_000,
@@ -354,7 +362,7 @@ class Updater:
     def process(self, art: dict, *, write_drafts: bool = True, emit: Optional[Emit] = None) -> Dict[str, Any]:
         """Read one record for every property it concerns; then, if a reply is owed, write it."""
         sha = art["sha256"]
-        direction = self.records.direction(sha) if self.is_email(art) else None
+        direction = self.records.direction(sha) if self.is_mail(art) else None
         out: Dict[str, Any] = {"sha": sha, "properties": {}, "direction": direction}
         wants: List[Dict[str, Any]] = []
         for pid in self.targets(art):
@@ -442,7 +450,7 @@ class Updater:
         if not built:
             return []
         earliest = min(built.values())
-        q = {"source_type": {"$in": ["email", "upload", "disk_file"]}, "is_inline_image": {"$ne": True},
+        q = {"source_type": {"$in": ["email", messages.SOURCE, "upload", "disk_file"]}, "is_inline_image": {"$ne": True},
              "created_at": {"$gt": earliest}, "placement": {"$exists": True}}
         rows = list(self.mongo.artifacts.find(q, {"sha256": 1, "source_type": 1, "property_ids": 1, "created_at": 1, "date": 1,
                                                   "indexing.indexed_at": 1, "doc_class": 1, "meeting": 1}).sort("created_at", -1).limit(max(limit * 3, SCAN)))

@@ -112,7 +112,7 @@ class Owed:
 
     def mails(self, pid: str, item: Dict[str, Any]) -> List[dict]:
         """The emails received on the file in the last weeks, newest first — and the one that raised the to-do, however old."""
-        rows = self.records.recent_mail(pid, days=MAIL_DAYS, limit=40, direction="received")
+        rows = self.records.recent_mail(pid, days=MAIL_DAYS, limit=40, direction="received", emails_only=True)
         sha = str(item.get("source_sha") or "")
         if sha and not sha.startswith("granola-") and sha not in {r["sha256"] for r in rows}:
             a = self.mongo.artifacts.find_one({"sha256": sha, "source_type": "email"}, EMAIL_FIELDS)

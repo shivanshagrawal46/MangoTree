@@ -1284,6 +1284,11 @@ notes_routes.install(app, mongo)
 from mangotree.brain import routes as brain_routes  # noqa: E402
 brain_routes.install(app, mongo, jobs)
 
+# Ask ROI / Ask RKB (2026-12-16): questions between RKB and ROI Blocks inside the system, each tied
+# to a property, each message read into the file like an email. Own collections (ask_threads, ask_messages).
+from mangotree.brain import asks as brain_asks  # noqa: E402
+brain_asks.install(app, mongo)
+
 # Speaking instead of typing in the chat (2026-11-25): a recording in, its text out.
 from mangotree.brain import voice as brain_voice  # noqa: E402
 brain_voice.install(app)

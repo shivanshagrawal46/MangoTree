@@ -17,7 +17,7 @@ import { DraftCard } from "@/components/brain/draft";
 import { ago, cn, fmtDate, fmtDay } from "@/lib/utils";
 import { KIND_LABEL, OWNER_LABEL, errText, type Activity, type OpenItem, type PropertyFile } from "@/lib/brain";
 
-const KIND_ICON: Record<string, LucideIcon> = { email_in: ArrowDownLeft, email_out: ArrowUpRight, call: Phone, document: FileText, said_in_chat: MessageSquareText, sweep: CheckCheck, task_given: UserRoundCheck };
+const KIND_ICON: Record<string, LucideIcon> = { email_in: ArrowDownLeft, email_out: ArrowUpRight, message: MessageSquareText, call: Phone, document: FileText, said_in_chat: MessageSquareText, sweep: CheckCheck, task_given: UserRoundCheck };
 
 function Section({ title, right, children, className }: { title: string; right?: React.ReactNode; children: React.ReactNode; className?: string }) {
   return (

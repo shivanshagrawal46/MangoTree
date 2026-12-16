@@ -119,6 +119,10 @@ WRITE
   question; the sign-off is added. Leave a person's questions empty when
   there is nothing to ask them. Do not ask what RKB already asked this week and is waiting on,
   unless it is overdue — then say it is a reminder. Do not ask who someone is when the record says it.
+  ROI'S ANSWERS TO THE EARLIER WEEKLY QUESTIONS are read like their email: do not ask again what
+  they have answered; when an answer leaves part open, or the records contradict it, ask that part
+  and quote their answer with its date. A question with no answer on the page and still open is
+  asked again as a reminder.
   You cannot see a log's videos. Such a log is never empty or without detail: say its videos were not
   viewed, and ask for what is missing beside them (a written list, by trade). Do not ask Wes or Kelly about RKB's own
   payments.
@@ -312,6 +316,24 @@ class Weekly:
             out.append(f"- {eastern.to_et(a['date']):%d %b, %H:%M} ET · from {a.get('author_person_id') or 'someone else'} · “{a.get('subject') or ''}”: {body[:900]}")
         return out[:8]
 
+    def _answers(self, pid: str, start: datetime) -> List[str]:
+        """The questions of the last three updates before this one, each with what Wes or Kelly answered on the page."""
+        rows = list(self.coll.find({"property_id": pid, "week": {"$lt": start}}, {"_id": 0, "week": 1, "asks": 1}).sort("week", -1).limit(3))
+        if not rows:
+            return []
+        got: Dict[str, Dict[str, Any]] = {}
+        for a in self.mongo.db["partner_answers"].find({"kind": "weekly", "property_id": pid, "week": {"$in": [r["week"] for r in rows]}}, {"_id": 0}):
+            got[f"{a['week']:%Y-%m-%d}|{a['to']}|{a['index']}"] = a
+        out: List[str] = []
+        for r in rows:
+            for to, a in (r.get("asks") or {}).items():
+                for i, q in enumerate(a.get("questions") or []):
+                    ans = got.get(f"{r['week']:%Y-%m-%d}|{to}|{i}")
+                    said = (f"{ans.get('by_name') or ans.get('by')} answered {eastern.to_et(ans['at']):%d %b}: “{' '.join(str(ans.get('text') or '').split())[:700]}”"
+                            if ans else "no answer on the page")
+                    out.append(f"- week of {_d(r['week'])} · to {to.title()} · {q} → {said}")
+        return out
+
     def _record(self, pid: str, start: datetime, logs, reading, lines) -> str:
         f = self.store.get_file(pid) or {}
         st = f.get("stage") or {}
@@ -368,6 +390,8 @@ class Weekly:
         acts = self.store.recent_activity(pid, days=DAYS + 1, limit=40)
         out += ["", "WHAT HAPPENED IN EMAIL, CALLS AND CHAT THIS WEEK (newest first):"]
         out += [f"- {_d(a.get('at'))} · {a.get('kind')} · {a.get('who') or ''} · {a.get('title')}: {(a.get('summary') or '')[:300]}" for a in acts] or ["(nothing)"]
+        out += ["", "ROI'S ANSWERS TO THE EARLIER WEEKLY QUESTIONS (typed by Wes or Kelly on the weekly update; their account, read like their email):"]
+        out += self._answers(pid, start) or ["(no questions in the last three weekly updates)"]
         mails = self._last_emails(pid)
         if mails:
             out += ["", "EMAILS SINCE THE FILE WAS LAST READ (newest first; what they ask or settle is already asked or settled):"] + mails

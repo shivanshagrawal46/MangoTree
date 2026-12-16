@@ -13,7 +13,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 from mangotree.config.registry import PROPERTY_INDEX
 from mangotree.storage.mongo import Mongo
 
-from . import cleanmail
+from . import cleanmail, messages
 from . import config as bc
 from mangotree.core import eastern
 
@@ -22,7 +22,10 @@ from .store import BrainStore, active_property_ids, name_of
 
 EMAIL_FIELDS = {"sha256": 1, "subject": 1, "date": 1, "participants": 1, "body_clean": 1, "body_quoted": 1, "thread_key": 1,
                 "in_reply_to": 1, "internet_message_id": 1, "attachment_names": 1, "attachment_count": 1, "property_ids": 1,
-                "placement": 1, "source_type": 1, "provider": 1, "created_at": 1, "placed_at": 1, "person_ids": 1}
+                "placement": 1, "source_type": 1, "provider": 1, "created_at": 1, "placed_at": 1, "person_ids": 1,
+                "channel": 1, "direction": 1}
+#: What counts as mail in THE MAIL: emails, and the messages written inside MangoTree (``messages.py``).
+MAIL_TYPES = ["email", "message"]
 DOC_FIELDS = {"sha256": 1, "filename": 1, "subject": 1, "date": 1, "text": 1, "doc_class": 1, "source_type": 1, "source_types": 1,
               "property_ids": 1, "chunk_sections": 1, "meeting": 1, "created_at": 1, "placed_at": 1, "kind": 1, "placement": 1,
               "parent_email_shas": 1, "uploads": 1}
@@ -117,7 +120,7 @@ class Records:
         a = str(address or "").lower()
         p = self.people_by_address().get(a)
         if not p:
-            return a
+            return f"{messages.NAMES[a]} <{a}>" if a in messages.NAMES else a
         label = f"{p.get('display_name') or a} <{a}>"
         if with_role and (p.get("org") or p.get("role")):
             label += f" ({', '.join(x for x in (p.get('org'), str(p.get('role') or '')[:60]) if x)})"
@@ -125,7 +128,7 @@ class Records:
 
     def name(self, address: str) -> str:
         p = self.people_by_address().get(str(address or "").lower())
-        return (p or {}).get("display_name") or str(address or "")
+        return (p or {}).get("display_name") or messages.NAMES.get(str(address or "").lower()) or str(address or "")
 
     def rkb_addresses(self) -> List[str]:
         return [a for a, p in self.people_by_address().items() if p.get("side") in ("rkb", "internal")]
@@ -137,6 +140,10 @@ class Records:
             # Sent wins: a message that sits in Sent Items was sent by us, even if a copy also reached an inbox.
             if o.get("direction") == "sent" or o["artifact_sha"] not in out:
                 out[o["artifact_sha"]] = o.get("direction") or "received"
+        missing = [s for s in shas if s not in out]
+        if missing:     # a message written in MangoTree carries its own direction: from RKB "sent", from ROI "received"
+            for a in self.art.find({"sha256": {"$in": missing}, "source_type": messages.SOURCE}, {"sha256": 1, "direction": 1}):
+                out[a["sha256"]] = a.get("direction") or "received"
         return out
 
     def direction(self, sha: str) -> str:
@@ -156,7 +163,7 @@ class Records:
         frm = ", ".join(self.who(x, with_role=True) for x in (p.get("from") or [])[:2])
         to = ", ".join(self.who(x) for x in (p.get("to") or [])[:8])
         cc = ", ".join(self.who(x) for x in (p.get("cc") or [])[:8])
-        kind = "EMAIL SENT BY RKB" if direction == "sent" else "EMAIL RECEIVED"
+        kind = messages.header_kind(a) if a.get("source_type") == messages.SOURCE else "EMAIL SENT BY RKB" if direction == "sent" else "EMAIL RECEIVED"
         line = f"[sha={a['sha256'][:12]}] {kind} {et(a.get('date'))} | from: {frm} | to: {to}"
         if cc:
             line += f" | cc: {cc}"
@@ -190,7 +197,7 @@ class Records:
     def thread_before(self, a: dict, *, limit: int = bc.THREAD_MESSAGES) -> List[dict]:
         if not a.get("thread_key"):
             return []
-        q = {"thread_key": a["thread_key"], "source_type": "email", "sha256": {"$ne": a["sha256"]}}
+        q = {"thread_key": a["thread_key"], "source_type": {"$in": MAIL_TYPES}, "sha256": {"$ne": a["sha256"]}}
         if a.get("date"):
             q["date"] = {"$lte": a["date"]}
         rows = list(self.art.find(q, EMAIL_FIELDS).sort("date", -1).limit(limit))
@@ -199,7 +206,7 @@ class Records:
     def thread_after(self, a: dict) -> List[dict]:
         if not a.get("thread_key") or not a.get("date"):
             return []
-        return list(self.art.find({"thread_key": a["thread_key"], "source_type": "email", "sha256": {"$ne": a["sha256"]},
+        return list(self.art.find({"thread_key": a["thread_key"], "source_type": {"$in": MAIL_TYPES}, "sha256": {"$ne": a["sha256"]},
                                    "date": {"$gt": a["date"]}}, EMAIL_FIELDS).sort("date", 1).limit(20))
 
     def render_thread(self, a: dict, *, direction: Optional[str] = None, earlier_chars: int = bc.EMAIL_BODY_CHARS) -> str:
@@ -217,8 +224,9 @@ class Records:
         return "\n\n".join(out)
 
     def recent_mail(self, pid: str, *, days: int, limit: int = 60, from_contains: str = "", direction: str = "",
-                    since: Optional[datetime] = None) -> List[dict]:
-        q: Dict[str, Any] = {"source_type": "email", "date": {"$gte": since or (datetime.now(timezone.utc) - timedelta(days=days))}}
+                    since: Optional[datetime] = None, emails_only: bool = False) -> List[dict]:
+        """The mail of the window, newest first: emails and the messages written in MangoTree, unless ``emails_only``."""
+        q: Dict[str, Any] = {"source_type": "email" if emails_only else {"$in": MAIL_TYPES}, "date": {"$gte": since or (datetime.now(timezone.utc) - timedelta(days=days))}}
         if pid == bc.GENERAL_ID:
             # Everything that belongs to no ACTIVE property: unplaced, portfolio, other business, sold deals.
             q["property_ids"] = {"$nin": active_property_ids()}
@@ -435,7 +443,7 @@ class Records:
         keys = [k for k in dict.fromkeys(keys) if k]
         if not keys:
             return out
-        q: Dict[str, Any] = {"source_type": "email", "thread_key": {"$in": keys}}
+        q: Dict[str, Any] = {"source_type": {"$in": MAIL_TYPES}, "thread_key": {"$in": keys}}
         if as_of:
             q["date"] = {"$lte": as_of}
         for r in self.art.find(q, EMAIL_FIELDS).sort("date", 1):
