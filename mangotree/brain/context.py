@@ -629,7 +629,7 @@ class Records:
         call notes, of any age — one line each. The line says what the document
         is, never what it says; the model opens the ones it needs by their tag."""
         at = as_of or datetime.now(timezone.utc)
-        q: Dict[str, Any] = {"source_type": {"$ne": "email"}, "is_inline_image": {"$ne": True}}
+        q: Dict[str, Any] = {"source_type": {"$nin": MAIL_TYPES}, "is_inline_image": {"$ne": True}}   # a message is mail, not a document
         q["property_ids"] = {"$nin": active_property_ids()} if pid == bc.GENERAL_ID else pid
         if as_of:
             q["created_at"] = {"$lte": as_of}

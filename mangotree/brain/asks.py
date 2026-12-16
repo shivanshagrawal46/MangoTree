@@ -19,7 +19,7 @@ Collections: ``ask_threads`` (one per conversation), ``ask_messages`` (one per m
 from __future__ import annotations
 
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException
@@ -176,6 +176,10 @@ class Asks:
         if not text:
             raise ValueError("write the answer")
         uid, at = user["user_id"], now()
+        last = t.get("updated_at")
+        if last and last.tzinfo and at < last + timedelta(milliseconds=1):
+            # The database keeps milliseconds: a message is always after the one before, so the conversation reads in order.
+            at = last + timedelta(milliseconds=1)
         msg = {"msg_id": _id("m"), "thread_id": thread_id, "by": uid, "at": at, "text": text}
         self.msgs.insert_one(dict(msg))
         people = t["people"] if uid in t["people"] else [*t["people"], uid]

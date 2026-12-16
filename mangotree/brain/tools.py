@@ -33,7 +33,8 @@ from mangotree.retrieve.scope import Scope
 from mangotree.storage.mongo import Mongo
 
 from . import config as bc
-from .context import Records, day, property_block
+from . import messages
+from .context import EMAIL_FIELDS, Records, day, property_block
 from .lessons import Lessons
 from .store import BrainStore, active_property_ids, name_of, now
 
@@ -329,11 +330,28 @@ class Toolkit:
                 out.append(tag + self.records.email_header(r, d))
         return "\n".join(out), label
 
+    def _message(self, ref: str) -> Optional[str]:
+        """A message written in MangoTree, by its sha tag: its conversation so far and the message itself.
+        (The document search does not hold them; they are mail.)"""
+        tag = re.sub(r"[^0-9a-f]", "", str(ref or "").lower())
+        if len(tag) < 8:
+            return None
+        a = self.records.art.find_one({"source_type": messages.SOURCE, "sha256": {"$regex": f"^{tag}"}}, EMAIL_FIELDS)
+        if not a or (self.pid and self.pid != bc.GENERAL_ID and self.pid not in (a.get("property_ids") or [])):
+            return None
+        return self.records.render_record(a)
+
     def open_document(self, *, ref: str) -> Tuple[str, str]:
+        msg = self._message(ref)
+        if msg:
+            return msg, "Opened a message in MangoTree"
         r = self.box.tool_fetch_full_document(ref=str(ref), max_tokens=60_000)
         return r.content, f"Opened: {r.summary.split(':', 1)[-1].split('—')[0].strip()[:80]}"
 
     def email_thread(self, *, ref: str) -> Tuple[str, str]:
+        msg = self._message(ref)
+        if msg:
+            return msg, "Read the conversation in MangoTree"
         r = self.box.tool_thread_context(ref=str(ref))
         return r.content, "Read the email conversation"
 
