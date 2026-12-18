@@ -45,7 +45,7 @@ DOC_TYPES: Dict[str, str] = {
 }
 
 #: Facts a document may state about the subject; the wizard offers each as a prefill.
-FACT_KEYS = ("property_type", "beds", "baths", "sqft", "lot_sqft", "year_built", "stories", "garage_spaces", "basement", "pool", "condition_current",
+FACT_KEYS = ("property_type", "beds", "baths", "baths_full", "baths_half", "sqft", "sqft_below", "sqft_below_total", "lot_sqft", "year_built", "stories", "garage_spaces", "basement", "pool", "condition_current",
              "roof_age_years", "heating", "cooling", "foundation", "exterior", "occupancy", "hoa_monthly", "property_taxes_annual", "zoning", "waterfront")
 
 _REHAB_CATEGORIES = ["general_conditions", "demolition", "structural_concrete", "concrete_flatwork", "kitchen", "siding", "decking_patios", "roofing",
@@ -63,7 +63,10 @@ DOC_SCHEMA: Dict[str, Any] = {
         "subject_address": {"type": "string", "description": "The property address as written in the document."},
         "subject_facts": {"type": "object", "description": "Only facts the document states. Omit anything not stated.", "properties": {
             "property_type": {"type": "string", "enum": ["single_family", "townhouse", "condo", "multi_2_4", "manufactured"]},
-            "beds": {"type": "number"}, "baths": {"type": "number"}, "sqft": {"type": "number", "description": "Gross living area, finished above grade."},
+            "beds": {"type": "number"}, "baths": {"type": "number", "description": "All baths, a half bath counted as 0.5 (2 full and 1 half = 2.5)."},
+            "baths_full": {"type": "number", "description": "Full baths only."}, "baths_half": {"type": "number", "description": "Half baths only."},
+            "sqft": {"type": "number", "description": "Gross living area, finished above grade. Never a total that includes a basement."},
+            "sqft_below": {"type": "number", "description": "FINISHED area below grade (basement), if stated."}, "sqft_below_total": {"type": "number", "description": "All area below grade, finished and unfinished, if stated."},
             "lot_sqft": {"type": "number"}, "year_built": {"type": "number"}, "stories": {"type": "number"}, "garage_spaces": {"type": "number"},
             "basement": {"type": "string", "enum": ["none", "unfinished", "finished"]}, "pool": {"type": "boolean"},
             "condition_current": {"type": "string", "enum": ["C1", "C2", "C3", "C4", "C5", "C6"], "description": "UAD condition as the document describes the house today."},

@@ -27,7 +27,7 @@ import { ArrowLeft, ArrowRight, Building2, Check, CheckCircle2, ClipboardList, D
 import { toast } from "sonner";
 import { Badge, Button, Card, Input, Textarea } from "@/components/arv/ui";
 import { cn, money } from "@/lib/utils";
-import { arvApi, ACQUISITION, COOLING, EXIT, EXTERIOR, FACT_LABEL, FOUNDATION, HEATING, KNOWN_ISSUES, OCCUPANCY, PARKING, PLANNED_WORK, PROPERTY_TYPE_LABEL, fmtFact,
+import { arvApi, ACQUISITION, COOLING, EXIT, EXTERIOR, FACT_LABEL, FOUNDATION, HEATING, KNOWN_ISSUES, OCCUPANCY, PARKING, PLANNED_WORK, PROPERTY_TYPE_LABEL, fmtFact, splitBaths,
   type ArvDocument, type ArvStatus, type Geocode, type PropertyType } from "@/lib/arv";
 import { CONDITION_OPTIONS, Chip, Field, NumField, Seg, SelectField } from "./bits";
 import { DocCard, DropZone, NoDocs, rehabLinesFrom, useDocUploader } from "./documents-drop";
@@ -39,11 +39,11 @@ type Form = {
   mode: "" | "arv" | "as_is";
   address: string; property_type: PropertyType; property_id: string; label: string; acquisition_type: string;
   docs: ArvDocument[]; fact_sources: Record<string, string>;
-  beds: number | null; baths: number | null; sqft: number | null; lot_sqft: number | null; stories: number | null; year_built: number | null; garage_spaces: number | null; parking: string;
+  beds: number | null; baths_full: number | null; baths_half: number | null; sqft: number | null; sqft_below: number | null; sqft_below_total: number | null; lot_sqft: number | null; stories: number | null; year_built: number | null; garage_spaces: number | null; parking: string;
   basement: string; pool: string; waterfront: string; foundation: string; exterior: string; roof_age_years: number | null; heating: string; cooling: string;
   condition_current: string; occupancy: string; hoa_monthly: number | null; zoning: string; view: string; known_issues: string[]; notes: string;
   planned_work: string[]; scope: string; level: string; budget_mode: "tier" | "doc" | "lump"; budget_doc_id: string; budget_touched: boolean; lump_sum: number | null;
-  beds_after: number | null; baths_after: number | null; sqft_after: number | null; condition_after: string;
+  beds_after: number | null; baths_full_after: number | null; baths_half_after: number | null; sqft_after: number | null; sqft_below_after: number | null; condition_after: string;
   list_price: number | null; purchase_price: number | null; exit_strategy: string; months_held: number | null; rule_pct: number | null; profit_target_pct: number | null;
   finance: boolean; ltc_pct: number | null; ltarv_pct: number | null; rate_pct: number | null; points_pct: number | null;
   property_taxes_annual: number | null; insurance_annual: number | null; commission_pct: number | null;
@@ -52,9 +52,9 @@ type Form = {
 
 const INITIAL: Form = {
   mode: "", address: "", property_type: "single_family", property_id: "", label: "", acquisition_type: "mls", docs: [], fact_sources: {},
-  beds: null, baths: null, sqft: null, lot_sqft: null, stories: null, year_built: null, garage_spaces: null, parking: "", basement: "unknown", pool: "unknown", waterfront: "unknown",
+  beds: null, baths_full: null, baths_half: null, sqft: null, sqft_below: null, sqft_below_total: null, lot_sqft: null, stories: null, year_built: null, garage_spaces: null, parking: "", basement: "unknown", pool: "unknown", waterfront: "unknown",
   foundation: "", exterior: "", roof_age_years: null, heating: "", cooling: "", condition_current: "", occupancy: "", hoa_monthly: null, zoning: "", view: "", known_issues: [], notes: "",
-  planned_work: [], scope: "moderate", level: "mid", budget_mode: "tier", budget_doc_id: "", budget_touched: false, lump_sum: null, beds_after: null, baths_after: null, sqft_after: null, condition_after: "C2",
+  planned_work: [], scope: "moderate", level: "mid", budget_mode: "tier", budget_doc_id: "", budget_touched: false, lump_sum: null, beds_after: null, baths_full_after: null, baths_half_after: null, sqft_after: null, sqft_below_after: null, condition_after: "C2",
   list_price: null, purchase_price: null, exit_strategy: "flip", months_held: 8, rule_pct: 70, profit_target_pct: 15, finance: true, ltc_pct: 85, ltarv_pct: 70, rate_pct: 10.5, points_pct: 2,
   property_taxes_annual: null, insurance_annual: null, commission_pct: 5,
   use_web_search: true, use_rentcast: true, use_reapi: true, use_housecanary: true, radius_mi: 1.0, months: 12, web_searches: 10,
@@ -73,7 +73,7 @@ const ALL_STEPS = [
 type StepKey = (typeof ALL_STEPS)[number]["key"];
 
 /* Map a document fact onto the form. */
-const FACT_TO_FORM: Record<string, keyof Form> = { property_type: "property_type", beds: "beds", baths: "baths", sqft: "sqft", lot_sqft: "lot_sqft", year_built: "year_built", stories: "stories", garage_spaces: "garage_spaces",
+const FACT_TO_FORM: Record<string, keyof Form> = { property_type: "property_type", beds: "beds", baths_full: "baths_full", baths_half: "baths_half", sqft: "sqft", sqft_below: "sqft_below", sqft_below_total: "sqft_below_total", lot_sqft: "lot_sqft", year_built: "year_built", stories: "stories", garage_spaces: "garage_spaces",
   basement: "basement", pool: "pool", condition_current: "condition_current", roof_age_years: "roof_age_years", heating: "heating", cooling: "cooling", foundation: "foundation", exterior: "exterior",
   occupancy: "occupancy", hoa_monthly: "hoa_monthly", property_taxes_annual: "property_taxes_annual", zoning: "zoning", waterfront: "waterfront" };
 
@@ -117,6 +117,11 @@ export function Wizard({ status, initialAddress, initialPropertyId }: { status?:
     setF((s) => {
       const next: any = { ...s, fact_sources: { ...s.fact_sources } };
       for (const k of keys) {
+        if (k === "baths" && k in facts) {   // a document that gives one total: 2.5 is 2 full and 1 half
+          [next.baths_full, next.baths_half] = splitBaths(Number(facts[k]));
+          next.fact_sources.baths = next.fact_sources.baths_full = next.fact_sources.baths_half = d.filename;
+          continue;
+        }
         if (!(k in facts) || !(k in FACT_TO_FORM)) continue;
         let v: any = facts[k];
         if (k === "pool" || k === "waterfront") v = v ? "yes" : "no";
@@ -147,11 +152,12 @@ export function Wizard({ status, initialAddress, initialPropertyId }: { status?:
         : { mode: "tier" as const, scope: f.scope, level: f.level as any };
       return arvApi.create({
         subject: {
-          address: f.address, property_type: f.property_type, beds: f.beds, baths: f.baths, sqft: f.sqft, lot_sqft: f.lot_sqft, stories: f.stories, year_built: f.year_built, garage_spaces: f.garage_spaces,
+          address: f.address, property_type: f.property_type, beds: f.beds, baths_full: f.baths_full, baths_half: f.baths_half, sqft: f.sqft, sqft_below: f.basement === "none" ? null : f.sqft_below, sqft_below_total: f.basement === "none" ? null : f.sqft_below_total, lot_sqft: f.lot_sqft, stories: f.stories, year_built: f.year_built, garage_spaces: f.garage_spaces,
           parking: f.parking || null, basement: f.basement as any, pool: yn(f.pool), waterfront: yn(f.waterfront), foundation: f.foundation || null, exterior: f.exterior || null, roof_age_years: f.roof_age_years,
           heating: f.heating || null, cooling: f.cooling || null, condition_current: (f.condition_current || null) as any, condition_after: f.condition_after as any, occupancy: (f.occupancy || null) as any,
           hoa_monthly: f.hoa_monthly, zoning: f.zoning || null, view: f.view || null, known_issues: f.known_issues, planned_work: asIs ? [] : f.planned_work, notes: f.notes || null,
-          beds_after: asIs ? null : f.beds_after, baths_after: asIs ? null : f.baths_after, sqft_after: asIs ? null : f.sqft_after, fact_sources: f.fact_sources,
+          beds_after: asIs ? null : f.beds_after, baths_full_after: asIs ? null : f.baths_full_after, baths_half_after: asIs ? null : f.baths_half_after,
+          sqft_after: asIs ? null : f.sqft_after, sqft_below_after: asIs ? null : f.sqft_below_after, fact_sources: f.fact_sources,
         },
         mode: asIs ? "as_is" : "arv",
         rehab: (asIs ? {} : rehab) as any,
@@ -200,7 +206,7 @@ export function Wizard({ status, initialAddress, initialPropertyId }: { status?:
                   prefix={<MapPin size={16} className="text-faint" />}
                   suffix={checking ? <Loader2 size={18} className="animate-spin text-faint" /> : geo ? <CheckCircle2 size={18} className="text-good" /> : geoErr ? <XCircle size={18} className="text-critical" /> : <span />} />
                 <div className="mt-1.5 min-h-[18px] text-[12px]">
-                  {geo && <span className="text-good">Found · {geo.formatted}{geo.county ? ` · ${geo.county}` : ""}{geo.tract ? ` · tract ${geo.tract}` : ""} <span className="text-faint">({geo.provider})</span></span>}
+                  {geo && <span className="text-good">Found · {geo.formatted}{geo.county ? ` · ${geo.county}` : ""}{geo.tract ? ` · tract ${geo.tract}` : ""} <span className="text-faint">({geo.provider})</span>{geo.school_district ? <span className="block text-muted mt-0.5">School district · {geo.school_district.name}</span> : null}</span>}
                   {geoErr && <span className="text-critical">{geoErr}</span>}
                   {!geo && !geoErr && addr.length < 8 && <span className="text-faint">House number, street, city and state. Non-US addresses are refused.</span>}
                 </div>
@@ -276,10 +282,13 @@ export function Wizard({ status, initialAddress, initialPropertyId }: { status?:
                 <Section title="Size and rooms" sub={asIs ? "As the house is today." : "As the house is today. The plan step records what changes."} />
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-3">
                   <Field label="Bedrooms" source={f.fact_sources.beds}><NumField value={f.beds} onCommit={(v) => set("beds", v)} placeholder="3" /></Field>
-                  <Field label="Bathrooms" source={f.fact_sources.baths}><NumField value={f.baths} onCommit={(v) => set("baths", v)} step={0.5} placeholder="1.5" /></Field>
-                  <Field label="Living area" source={f.fact_sources.sqft} hint="Finished, above grade"><NumField value={f.sqft} onCommit={(v) => set("sqft", v)} suffix="sqft" placeholder="1,800" /></Field>
-                  <Field label="Lot" source={f.fact_sources.lot_sqft}><NumField value={f.lot_sqft} onCommit={(v) => set("lot_sqft", v)} suffix="sqft" placeholder="3,000" /></Field>
+                  <Field label="Full baths" source={f.fact_sources.baths_full} hint="Sink, toilet and a tub or shower"><NumField value={f.baths_full} onCommit={(v) => set("baths_full", whole(v))} min={0} placeholder="1" /></Field>
+                  <Field label="Half baths" source={f.fact_sources.baths_half} hint="Sink and toilet only"><NumField value={f.baths_half} onCommit={(v) => set("baths_half", whole(v))} min={0} placeholder="0" /></Field>
                   <Field label="Stories" source={f.fact_sources.stories}><NumField value={f.stories} onCommit={(v) => set("stories", v)} placeholder="2" /></Field>
+                  <Field label="Above grade" source={f.fact_sources.sqft} hint="Finished area, no basement"><NumField value={f.sqft} onCommit={(v) => set("sqft", v)} suffix="sqft" placeholder="1,800" /></Field>
+                  <Field label="Below grade, finished" source={f.fact_sources.sqft_below} hint={f.basement === "none" ? "No basement" : "Finished basement area"}><NumField value={f.basement === "none" ? null : f.sqft_below} onCommit={(v) => set("sqft_below", v)} suffix="sqft" placeholder="0" /></Field>
+                  <Field label="Below grade, total" source={f.fact_sources.sqft_below_total} hint={f.basement === "none" ? "No basement" : "Finished and unfinished"}><NumField value={f.basement === "none" ? null : f.sqft_below_total} onCommit={(v) => set("sqft_below_total", v)} suffix="sqft" placeholder="0" /></Field>
+                  <Field label="Lot" source={f.fact_sources.lot_sqft}><NumField value={f.lot_sqft} onCommit={(v) => set("lot_sqft", v)} suffix="sqft" placeholder="3,000" /></Field>
                   <Field label="Year built" source={f.fact_sources.year_built}><NumField value={f.year_built} onCommit={(v) => set("year_built", v)} placeholder="1925" /></Field>
                   <Field label="Garage" source={f.fact_sources.garage_spaces}><NumField value={f.garage_spaces} onCommit={(v) => set("garage_spaces", v)} suffix="cars" placeholder="0" /></Field>
                   <SelectField label="Parking" value={f.parking} onChange={(v) => set("parking", v)} options={PARKING} />
@@ -378,8 +387,10 @@ export function Wizard({ status, initialAddress, initialPropertyId }: { status?:
                 <Section title="The house after the work" sub="Leave a field blank if the plan does not change it." />
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-3">
                   <Field label="Bedrooms after" hint={f.beds != null ? `today ${f.beds}` : undefined}><NumField value={f.beds_after} onCommit={(v) => set("beds_after", v)} placeholder={f.beds != null ? String(f.beds) : "same"} /></Field>
-                  <Field label="Bathrooms after" hint={f.baths != null ? `today ${f.baths}` : undefined}><NumField value={f.baths_after} onCommit={(v) => set("baths_after", v)} step={0.5} placeholder={f.baths != null ? String(f.baths) : "same"} /></Field>
-                  <Field label="Living area after" hint={f.sqft ? `today ${f.sqft.toLocaleString()}` : undefined}><NumField value={f.sqft_after} onCommit={(v) => set("sqft_after", v)} suffix="sqft" placeholder={f.sqft ? f.sqft.toLocaleString() : "same"} /></Field>
+                  <Field label="Full baths after" hint={f.baths_full != null ? `today ${f.baths_full}` : undefined}><NumField value={f.baths_full_after} onCommit={(v) => set("baths_full_after", whole(v))} min={0} placeholder={f.baths_full != null ? String(f.baths_full) : "same"} /></Field>
+                  <Field label="Half baths after" hint={f.baths_half != null ? `today ${f.baths_half}` : undefined}><NumField value={f.baths_half_after} onCommit={(v) => set("baths_half_after", whole(v))} min={0} placeholder={f.baths_half != null ? String(f.baths_half) : "same"} /></Field>
+                  <Field label="Above grade after" hint={f.sqft ? `today ${f.sqft.toLocaleString()}` : undefined}><NumField value={f.sqft_after} onCommit={(v) => set("sqft_after", v)} suffix="sqft" placeholder={f.sqft ? f.sqft.toLocaleString() : "same"} /></Field>
+                  <Field label="Below grade, finished after" hint={`today ${(f.sqft_below || 0).toLocaleString()}`}><NumField value={f.sqft_below_after} onCommit={(v) => set("sqft_below_after", v)} suffix="sqft" placeholder={f.sqft_below ? f.sqft_below.toLocaleString() : "same"} /></Field>
                   <SelectField label="Condition after" value={f.condition_after} onChange={(v) => set("condition_after", v)} options={CONDITION_OPTIONS.slice(0, 4)} />
                 </div>
               </Card>
@@ -426,11 +437,12 @@ export function Wizard({ status, initialAddress, initialPropertyId }: { status?:
               <Card className="p-6">
                 <Section title="The file" sub="Everything the engine and the analyst will see. Click a block to change it." />
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 mt-3">
-                  <ReviewBlock title="Address" onEdit={() => setStep("address")} rows={[["Address", geo?.formatted || f.address], ["Type", PROPERTY_TYPE_LABEL[f.property_type]], ["Source", ACQUISITION.find(([k]) => k === f.acquisition_type)?.[1] || "—"], ["County · tract", `${geo?.county || "—"} · ${geo?.tract || "—"}`]]} />
+                  <ReviewBlock title="Address" onEdit={() => setStep("address")} rows={[["Address", geo?.formatted || f.address], ["Type", PROPERTY_TYPE_LABEL[f.property_type]], ["Schools", geo?.school_district?.name || "district not known"], ["County · tract", `${geo?.county || "—"} · ${geo?.tract || "—"}`]]} />
                   <ReviewBlock title={`Documents · ${f.docs.filter((d) => d.status === "done").length}`} onEdit={() => setStep("documents")} rows={f.docs.length ? f.docs.slice(0, 4).map((d) => [d.extracted?.doc_type_label || "reading…", d.extracted?.title || d.filename] as [string, string]) : [["None", "An inspection or bid would strengthen the file"]]} />
-                  <ReviewBlock title="The house" onEdit={() => setStep("house")} rows={[["Rooms", `${f.beds ?? "?"} bd · ${f.baths ?? "?"} ba · ${f.sqft ? f.sqft.toLocaleString() + " sqft" : "? sqft"}`], ["Built · lot", `${f.year_built ?? "?"} · ${f.lot_sqft ? f.lot_sqft.toLocaleString() + " sqft" : "?"}`], ["Condition", f.condition_current || "not set"], ["Issues", f.known_issues.length ? f.known_issues.map((k) => KNOWN_ISSUES.find(([kk]) => kk === k)?.[1].split(" /")[0]).join(", ") : "none ticked"]]} />
+                  <ReviewBlock title="The house" onEdit={() => setStep("house")} rows={[["Rooms", `${f.beds ?? "?"} bd · ${bathsLabel(f.baths_full, f.baths_half)}`], ["Area", `${f.sqft ? f.sqft.toLocaleString() : "?"} above · ${(f.basement === "none" ? 0 : f.sqft_below || 0).toLocaleString()} below`], ["Built · lot", `${f.year_built ?? "?"} · ${f.lot_sqft ? f.lot_sqft.toLocaleString() + " sqft" : "?"}`], ["Condition", f.condition_current || "not set"], ["Issues", f.known_issues.length ? f.known_issues.map((k) => KNOWN_ISSUES.find(([kk]) => kk === k)?.[1].split(" /")[0]).join(", ") : "none ticked"]]} />
                   <ReviewBlock title="What you need" onEdit={() => setStep("goal")} rows={asIs ? [["File", "As-is value only"], ["Valued at", `condition today${f.condition_current ? ` · ${f.condition_current}` : " · not picked yet"}`], ["Not run", "ARV, rehab budget, deal"]] : [["File", "ARV (after repair value)"], ["Includes", "rehab budget, max offer, deal"], ["Also", "the as-is value"]]} />
-                  {!asIs && <ReviewBlock title="The plan" onEdit={() => setStep("plan")} rows={[["Work", f.planned_work.length ? f.planned_work.map((k) => PLANNED_WORK.find(([kk]) => kk === k)?.[1]).join(", ") : "not ticked"], ["Budget", `${f.budget_mode === "doc" ? "bid" : f.budget_mode === "lump" ? "own number" : `${scopes[f.scope]?.label || f.scope} · ${f.level}`} · ${money(budgetFigure, true)}`], ["After", `${f.beds_after ?? f.beds ?? "?"} bd · ${f.baths_after ?? f.baths ?? "?"} ba · ${(f.sqft_after || f.sqft)?.toLocaleString() || "?"} sqft · ${f.condition_after}`]]} />}
+                  {!asIs && <ReviewBlock title="The plan" onEdit={() => setStep("plan")} rows={[["Work", f.planned_work.length ? f.planned_work.map((k) => PLANNED_WORK.find(([kk]) => kk === k)?.[1]).join(", ") : "not ticked"], ["Budget", `${f.budget_mode === "doc" ? "bid" : f.budget_mode === "lump" ? "own number" : `${scopes[f.scope]?.label || f.scope} · ${f.level}`} · ${money(budgetFigure, true)}`], ["After", `${f.beds_after ?? f.beds ?? "?"} bd · ${bathsLabel(f.baths_full_after ?? f.baths_full, f.baths_half_after ?? f.baths_half)} · ${f.condition_after}`],
+                    ["Area after", `${(f.sqft_after || f.sqft)?.toLocaleString() || "?"} above · ${(f.sqft_below_after ?? f.sqft_below ?? 0).toLocaleString()} below`]]} />}
                   {!asIs && <ReviewBlock title="The deal" onEdit={() => setStep("deal")} rows={[["Price", f.purchase_price ? money(f.purchase_price) : `at the MAO${f.list_price ? ` · asking ${money(f.list_price, true)}` : ""}`], ["Exit · months", `${EXIT.find(([k]) => k === f.exit_strategy)?.[1].split(" (")[0]} · ${f.months_held}`], ["Rules", `${f.rule_pct}% · ${f.profit_target_pct}% profit`], ["Money", f.finance ? `${f.ltc_pct}% LTC / ${f.ltarv_pct}% LTARV · ${f.rate_pct}% + ${f.points_pct} pts` : "all cash"]]} />}
                   <div className="rounded-xl border border-line p-3.5 bg-sunken/40">
                     <div className="text-[10.5px] uppercase tracking-wide text-muted font-medium mb-2 flex items-center gap-1"><Search size={11} /> Comparable search</div>
@@ -453,6 +465,7 @@ export function Wizard({ status, initialAddress, initialPropertyId }: { status?:
                   <div className="text-[15px] font-semibold tracking-tight">{asIs ? "Get the as-is value" : "Run the analysis"}</div>
                   <div className="text-xs text-muted mt-0.5 max-w-xl">{asIs ? "Locate · public records · market context · nearby sales in similar condition · score, adjust, reconcile · AI review of the as-is value. No ARV, rehab budget or deal is calculated." : "Locate · public records · market context · comparable sales · score, adjust, reconcile · MAO calculator · AI review."} About {f.use_web_search ? "4–7" : "1–2"} minutes.</div>
                   {asIs && !f.condition_current && <div className="text-xs text-high mt-1">Pick the condition today on <button type="button" className="underline" onClick={() => setStep("house")}>the house step</button>. The as-is value is set from it.</div>}
+                  {needsPhotos(f) && <div className="text-xs text-high mt-1 max-w-xl">This is a large or old house, and few like it sell. Add 10 to 15 inside photos (kitchen, baths, basement, roof, heating) on <button type="button" className="underline" onClick={() => setStep("documents")}>the documents step</button> so the AI can judge the condition instead of assuming it. You can still run without them.</div>}
                   {readingDocs && <div className="text-xs text-high mt-1 flex items-center gap-1.5"><Loader2 size={12} className="animate-spin" /> {uploader.busy && readingCount === 0 ? "Uploading documents…" : `Reading ${readingCount} of ${f.docs.length} document${f.docs.length === 1 ? "" : "s"}…`} The run starts once every document has been read, so the AI review sees all of them.</div>}
                 </div>
                 <Button variant="primary" size="lg" disabled={!geo || create.isPending || readingDocs || (asIs && !f.condition_current)} onClick={() => create.mutate()} className="min-w-[200px]">
@@ -476,7 +489,7 @@ export function Wizard({ status, initialAddress, initialPropertyId }: { status?:
               : <div className="h-[180px] grid place-items-center text-[12px] text-faint bg-sunken/50 border-b border-line">The map appears when the address is found</div>}
             <div className="p-4">
               <div className="text-[13px] font-semibold truncate">{geo?.formatted || addr || "No address yet"}</div>
-              <div className="text-[11px] text-muted mt-0.5">{[PROPERTY_TYPE_LABEL[f.property_type], f.beds != null ? `${f.beds} bd` : null, f.baths != null ? `${f.baths} ba` : null, f.sqft ? `${f.sqft.toLocaleString()} sqft` : null, f.year_built ? `built ${f.year_built}` : null].filter(Boolean).join(" · ")}</div>
+              <div className="text-[11px] text-muted mt-0.5">{[PROPERTY_TYPE_LABEL[f.property_type], f.beds != null ? `${f.beds} bd` : null, f.baths_full != null || f.baths_half != null ? bathsLabel(f.baths_full, f.baths_half) : null, f.sqft ? `${f.sqft.toLocaleString()} sqft` : null, f.sqft_below && f.basement !== "none" ? `+ ${f.sqft_below.toLocaleString()} below grade` : null, f.year_built ? `built ${f.year_built}` : null].filter(Boolean).join(" · ")}</div>
               <div className="mt-3">
                 <div className="flex items-center justify-between text-[11px] mb-1"><span className="text-muted">File completeness</span><span className={cn("font-semibold tnum", complete.score >= 0.75 ? "text-good" : complete.score >= 0.45 ? "text-high" : "text-muted")}>{Math.round(complete.score * 100)}%</span></div>
                 <Progress percent={Math.round(complete.score * 100)} showInfo={false} size={["100%", 6]} strokeColor={complete.score >= 0.75 ? "var(--good)" : complete.score >= 0.45 ? "var(--high)" : "var(--accent)"} />
@@ -487,9 +500,10 @@ export function Wizard({ status, initialAddress, initialPropertyId }: { status?:
           <Card className="p-4">
             <div className="text-[10.5px] uppercase tracking-wide text-muted font-medium mb-2">On file so far</div>
             <ul className="space-y-1.5 text-[12px]">
+              <RailRow ok={!!geo?.school_district} label="School district" sub={geo?.school_district?.name || (geo ? "not found for this address" : "found with the address")} />
               <RailRow ok={!!geo} label="Address located" sub={geo ? `${geo.provider} · ${geo.precision || "rooftop"}` : "type it above"} />
               <RailRow ok={f.docs.some((d) => d.status === "done")} label={`${f.docs.filter((d) => d.status === "done").length} document${f.docs.filter((d) => d.status === "done").length === 1 ? "" : "s"} read`} sub={Object.keys(f.fact_sources).length ? `${Object.keys(f.fact_sources).length} facts taken from them` : f.docs.length ? "reading…" : "none"} />
-              <RailRow ok={f.beds != null && f.baths != null && !!f.sqft} label="Rooms and area" sub={f.sqft ? `${f.beds ?? "?"} bd · ${f.baths ?? "?"} ba · ${f.sqft.toLocaleString()} sqft` : "needed for every adjustment"} />
+              <RailRow ok={f.beds != null && f.baths_full != null && !!f.sqft} label="Rooms and area" sub={f.sqft ? `${f.beds ?? "?"} bd · ${bathsLabel(f.baths_full, f.baths_half)} · ${f.sqft.toLocaleString()} sqft` : "needed for every adjustment"} />
               <RailRow ok={!!f.condition_current} label="Condition today" sub={f.condition_current || (asIs ? "the as-is value is set from here" : "the comps are adjusted from here")} />
               {!asIs && <RailRow ok={f.planned_work.length > 0 || f.budget_mode !== "tier"} label="Plan and budget" sub={budgetFigure ? money(budgetFigure) : "tier estimate until a bid lands"} />}
               {!asIs && <RailRow ok={!!(f.purchase_price || f.list_price)} label="Price" sub={f.purchase_price ? money(f.purchase_price) : f.list_price ? `asking ${money(f.list_price)}` : "underwriting at the MAO"} />}
@@ -503,6 +517,10 @@ export function Wizard({ status, initialAddress, initialPropertyId }: { status?:
 }
 
 /* --------------------------------------------------------------- pieces */
+/** A house few others are like: the condition has to be seen, not assumed. */
+const needsPhotos = (f: Form) => ((f.sqft || 0) >= 4500 || (!!f.year_built && f.year_built < 1940 && (f.sqft || 0) >= 3000)) && !f.docs.some((d) => ["photos", "inspection", "appraisal"].includes(d.extracted?.doc_type || ""));
+const whole = (v: number | null) => (v == null ? null : Math.max(0, Math.round(v)));
+const bathsLabel = (full: number | null, half: number | null) => (full == null && half == null ? "? baths" : `${full ?? "?"} full${half ? ` + ${half} half` : ""} ba`);
 function toggle(list: string[], k: string) { return list.includes(k) ? list.filter((x) => x !== k) : [...list, k]; }
 
 function Section({ title, sub, right }: { title: string; sub?: string; right?: React.ReactNode }) {
@@ -570,7 +588,7 @@ function FactsFound({ docs, applied, onApply }: { docs: ArvDocument[]; applied: 
 function completeness(f: Form, located: boolean): { score: number; missing: string[] } {
   const planAndDeal = ["planned work", "a real budget (bid or your number)", "a price"];   // not part of an as-is file
   const checks = ([
-    [located, "address", 2], [f.beds != null, "bedrooms", 1], [f.baths != null, "bathrooms", 1], [!!f.sqft, "living area", 2], [!!f.year_built, "year built", 1], [!!f.lot_sqft, "lot size", 0.5],
+    [located, "address", 2], [f.beds != null, "bedrooms", 1], [f.baths_full != null, "full baths", 1], [!!f.sqft, "area above grade", 2], [!!f.year_built, "year built", 1], [!!f.lot_sqft, "lot size", 0.5],
     [!!f.condition_current, "condition today", 1.5], [f.basement !== "unknown", "basement", 0.5], [!!f.foundation || !!f.exterior, "structure", 0.5], [!!f.heating || !!f.cooling, "systems", 0.5],
     [f.planned_work.length > 0, "planned work", 1], [f.budget_mode !== "tier" || !!f.lump_sum, "a real budget (bid or your number)", 1], [!!(f.purchase_price || f.list_price), "a price", 1],
     [f.docs.some((d) => d.status === "done"), "a document", 1.5], [f.known_issues.length > 0 || f.notes.trim().length > 20, "known issues or notes", 0.5],

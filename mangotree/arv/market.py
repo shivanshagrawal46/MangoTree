@@ -136,8 +136,59 @@ def zhvi_for_zip(zip5: Optional[str]) -> Optional[Dict[str, Any]]:
             "change_3m_pct": round((v / v3 - 1) * 100, 2) if v3 else None,
             "change_36m_pct": round((v / v36 - 1) * 100, 2) if v36 else None,
             "monthly_rate_pct": round(((v / v12) ** (1 / 12) - 1) * 100, 3) if v12 else None,
-            "history": [{"date": a, "value": round(b)} for a, b in series[-36:]],
+            "history": [{"date": a, "value": round(b)} for a, b in series[-36:]], "history_long": [{"date": a, "value": round(b)} for a, b in series[-144:]],
             "source": "Zillow ZHVI (ZIP, all homes, smoothed, seasonally adjusted)"}
+
+
+_TIER_URL = "https://files.zillowstatic.com/research/public_csvs/zhvi/Zip_zhvi_uc_sfrcondo_tier_%s_sm_sa_month.csv"
+_TIERS = {"top": "0.67_1.0", "bottom": "0.0_0.33"}
+
+
+def zhvi_tier(zip5: Optional[str], typical: Optional[float], price: Optional[float]) -> Optional[Dict[str, Any]]:
+    """The index of the third of the ZIP's homes this house belongs to. The ZIP's
+    typical home says little about one worth three times as much: Baltimore
+    21205 fell 3.7% in a year in the middle and 7.0% at the top. None when the
+    house is a typical one for the ZIP, or the file cannot be had."""
+    if not (zip5 and typical and price):
+        return None
+    tier = "top" if price > typical * 1.4 else "bottom" if price < typical * 0.7 else None
+    if tier is None:
+        return None
+
+    def fetch():
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        p = CACHE_DIR / ("zhvi_zip_%s.csv" % tier)
+        if not p.exists() or time.time() - p.stat().st_mtime > 7 * 24 * 3600:      # a monthly series: a week-old copy is the same file
+            with requests.get(_TIER_URL % _TIERS[tier], headers=_H, timeout=(10, 180), stream=True) as r:
+                r.raise_for_status()
+                tmp = p.with_suffix(".part")
+                with open(tmp, "wb") as f:
+                    for chunk in r.iter_content(1 << 20):
+                        f.write(chunk)
+                tmp.replace(p)
+        want = str(zip5).zfill(5)
+        with open(p, newline="", encoding="utf-8") as f:
+            reader = csv.reader(f)
+            header = next(reader)
+            first = next(i for i, h in enumerate(header) if len(h) == 10 and h[4] == "-")
+            zi = header.index("RegionName")
+            for row in reader:
+                if row[zi].zfill(5) == want:
+                    return [(d, float(v)) for d, v in zip(header[first:], row[first:]) if v not in ("", None)]
+        return None
+    try:
+        series = _memo("zhvi:%s:%s" % (tier, zip5), 24 * 3600, fetch)
+    except Exception as exc:
+        logger.info("ZHVI %s tier unavailable: %s", tier, exc)
+        return None
+    if not series or len(series) < 14:
+        return None
+    v, v3, v12 = series[-1][1], series[-4][1], series[-13][1]
+    v36 = series[-37][1] if len(series) > 36 else None
+    return {"zip": str(zip5).zfill(5), "tier": tier, "as_of": series[-1][0], "value": round(v), "change_12m_pct": round((v / v12 - 1) * 100, 2), "change_3m_pct": round((v / v3 - 1) * 100, 2),
+            "change_36m_pct": round((v / v36 - 1) * 100, 2) if v36 else None, "monthly_rate_pct": round(((v / v12) ** (1 / 12) - 1) * 100, 3),
+            "history": [{"date": a, "value": round(b)} for a, b in series[-36:]], "history_long": [{"date": a, "value": round(b)} for a, b in series[-144:]],
+            "source": "Zillow ZHVI (ZIP, the %s third of homes by value, smoothed, seasonally adjusted)" % tier}
 
 
 # ----------------------------------------------------------------- FEMA

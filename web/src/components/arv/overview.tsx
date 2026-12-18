@@ -10,7 +10,7 @@ import * as React from "react";
 import { AlertTriangle, Bot, ChevronRight, HelpCircle, Loader2 } from "lucide-react";
 import { Badge, Card } from "@/components/arv/ui";
 import { cn, money, fmtDate } from "@/lib/utils";
-import { PROPERTY_TYPE_LABEL, VERDICT_LABEL, VERDICT_TONE, fmtFact, isAsIs, noticesOf, num, type AnalysisDoc, type PropertyType } from "@/lib/arv";
+import { PROPERTY_TYPE_LABEL, VERDICT_LABEL, VERDICT_TONE, bathsText, confidenceWord, fmtFact, isAsIs, noticesOf, num, type AnalysisDoc, type PropertyType } from "@/lib/arv";
 import { CheckLine, Compare, Disclosure, MorePill, Pill, RangeBar, Tile } from "./bits";
 import { TYPE_TONE } from "./documents-drop";
 import { PropertyFile } from "./feeds-ui";
@@ -25,6 +25,7 @@ export function Overview({ doc, setTab }: { doc: AnalysisDoc; setTab: (t: string
   const uw = doc.underwriting;
   const running = doc.status === "running" || doc.status === "queued";
   const used = (doc.comps || []).filter((c) => c.selected).sort((a, b) => (b.weight || 0) - (a.weight || 0));
+  const soldUsed = used.filter((c) => c.price_basis === "closed").length;
   const docs = doc.documents || [];
   const points = an?.summary_points?.length ? an.summary_points : an?.summary ? sentences(an.summary).slice(0, 6) : [];
   const drivers = (an?.value_drivers || []).slice().sort((a, b) => Math.abs(b.impact_usd) - Math.abs(a.impact_usd));
@@ -49,10 +50,16 @@ export function Overview({ doc, setTab }: { doc: AnalysisDoc; setTab: (t: string
               <div className="flex flex-wrap items-center gap-2">
                 <span className="h-7 w-7 rounded-lg bg-accent-soft text-accent grid place-items-center"><Bot size={14} /></span>
                 {an.verdict && <Badge tone={VERDICT_TONE[an.verdict] || "neutral"} className="h-6 px-2.5 text-[12px]">{VERDICT_LABEL[an.verdict]}</Badge>}
-                <Badge tone={CONF_TONE[an.confidence] || "neutral"}>{an.confidence.replace("_", " ")} confidence</Badge>
+                <Badge tone={CONF_TONE[an.confidence] || "neutral"}>{confidenceWord(an.confidence)} confidence</Badge>
                 {diff !== null && <Badge tone={Math.abs(diff) > 5 ? "high" : "good"}>analyst {diff > 0 ? "+" : ""}{diff.toFixed(1)}% vs engine</Badge>}
               </div>
               <div className="text-[17px] font-semibold tracking-tight leading-snug mt-3">{an.headline}</div>
+              {(an.market_effect || an.school_district_note) && (
+                <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-[12.5px] leading-snug">
+                  {an.market_effect && <><dt className="text-muted">Market</dt><dd>{an.market_effect}</dd></>}
+                  {an.school_district_note && <><dt className="text-muted">Schools</dt><dd>{an.school_district_note}</dd></>}
+                </dl>
+              )}
               {an.verdict_reason && <div className="text-[12.5px] text-muted mt-2 leading-relaxed">{an.verdict_reason}</div>}
             </div>
             <div className="lg:w-[400px] shrink-0 border-t lg:border-t-0 lg:border-l border-line bg-sunken/30 p-5">
@@ -101,7 +108,7 @@ export function Overview({ doc, setTab }: { doc: AnalysisDoc; setTab: (t: string
 
       {/* ------------------------------------------------------- how the value */}
       <Card className="p-5">
-        <Head title="How the value was reached" right={<button onClick={() => setTab("comps")} className="text-[11.5px] text-accent hover:underline flex items-center gap-1">comps grid and map <ChevronRight size={11} /></button>} />
+        <Head title={an ? "The engine's own calculation, for reference" : "How the value was reached"} right={<button onClick={() => setTab("comps")} className="text-[11.5px] text-accent hover:underline flex items-center gap-1">comps grid and map <ChevronRight size={11} /></button>} />
         {v?.arv && rec ? (
           <>
             <div className="flex items-stretch gap-1.5 overflow-x-auto pb-1">
@@ -111,7 +118,7 @@ export function Overview({ doc, setTab }: { doc: AnalysisDoc; setTab: (t: string
               <Arrow /><Step label="Weighted mean" value={money(rec.weighted_mean, true)} sub={`median ${money(rec.weighted_median, true)}`} />
               <Arrow /><Step label="Sales comparison" value={money(rec.sales_comparison, true)} sub={`${money(rec.ppsf_used, true)}/sqft × ${num(asIs ? s.sqft : s.sqft_after || s.sqft)}`} />
               {rec.avm && rec.avm.value ? <><Arrow /><Step label={rec.avm.source.split(" ")[0] + " AVM"} value={money(rec.avm.value, true)} sub="blended 20%" /></> : null}
-              <Arrow /><Step label={what} value={money(v.arv, true)} sub={`${money(v.arv_low, true)} – ${money(v.arv_high, true)}`} strong />
+              <Arrow /><Step label={an ? "Engine" : what} value={money(v.arv, true)} sub={`${money(v.arv_low, true)} – ${money(v.arv_high, true)}`} strong />
             </div>
             <RangeBar low={v.arv_low} high={v.arv_high} value={v.arv} compLow={rec.comp_low} compHigh={rec.comp_high}
               marks={[{ label: "analyst", value: op.v, tone: "text-high" }, { label: doc.avm?.source?.split(" ")[0] || "AVM", value: doc.avm?.value, tone: "text-info" }]} className="mt-2" />
@@ -119,11 +126,11 @@ export function Overview({ doc, setTab }: { doc: AnalysisDoc; setTab: (t: string
               <CheckLine ok={!!rec.bracketing?.size}>Bracketed on size</CheckLine>
               <CheckLine ok={!!rec.bracketing?.value}>Bracketed on adjusted value</CheckLine>
               <CheckLine ok={rec.cv_pct != null ? rec.cv_pct <= 10 : null} detail={rec.cv_pct != null ? `${rec.cv_pct}% spread` : undefined}>Comps agree with each other</CheckLine>
-              <CheckLine ok={(rec.comps_used || 0) >= 3} detail={`${rec.comps_used} used`}>At least three closed sales</CheckLine>
+              <CheckLine ok={soldUsed >= 3} detail={`${soldUsed} of ${used.length} used`}>At least three sold homes</CheckLine>
             </ul>
             {v.selection.notes.length > 0 && <div className="mt-2 text-[12px] text-high flex items-start gap-1.5"><AlertTriangle size={13} className="mt-0.5 shrink-0" /> {v.selection.notes.join(" ")}</div>}
             <div className="grid gap-2 md:grid-cols-2 mt-4">
-              <Disclosure title={`Why grade ${v.confidence.grade} · ${v.confidence.score}/100`} preview={v.confidence.reasons[0]}>
+              <Disclosure title={`${an ? "The engine's grade" : "Why grade"} ${v.confidence.grade} · ${v.confidence.score}/100`} preview={v.confidence.reasons[0]}>
                 <ul className="space-y-1">{v.confidence.reasons.map((r, i) => <CheckLine key={i} ok={/not|only|wide|few|outside|missing|listing|estimated|web/i.test(r) ? false : true}>{r}</CheckLine>)}</ul>
                 <div className="text-[11px] text-muted mt-2">Time adjustment {v.rates.market_monthly_pct > 0 ? "+" : ""}{v.rates.market_monthly_pct}% a month ({v.rates.market_basis}). Living area ${num(v.rates.gla_per_sqft)}/sqft ({v.rates.gla_basis}).</div>
               </Disclosure>
@@ -196,13 +203,15 @@ export function Overview({ doc, setTab }: { doc: AnalysisDoc; setTab: (t: string
           )}
         </Disclosure>
 
-        <Disclosure title="Subject" preview={[PROPERTY_TYPE_LABEL[s.property_type as PropertyType], s.beds != null ? `${s.beds} bd` : null, s.baths != null ? `${s.baths} ba` : null, s.sqft ? `${num(s.sqft)} sqft` : null, s.year_built ? `built ${s.year_built}` : null, condText].filter(Boolean).join(" · ")}>
+        <Disclosure title="Subject" preview={[PROPERTY_TYPE_LABEL[s.property_type as PropertyType], s.beds != null ? `${s.beds} bd` : null, s.baths != null ? `${bathsText(s)} bath` : null, s.sqft ? `${num(s.sqft)} sqft` : null, s.year_built ? `built ${s.year_built}` : null, condText].filter(Boolean).join(" · ")}>
           <dl className="grid grid-cols-[auto_1fr] md:grid-cols-[auto_1fr_auto_1fr] gap-x-4 gap-y-1 text-[12.5px]">
             <KV k="Address" v={doc.geocode?.formatted || s.address} />
             <KV k="County · tract" v={`${doc.geocode?.county || "—"} · ${doc.geocode?.tract || "—"}`} />
             <KV k="Type" v={PROPERTY_TYPE_LABEL[s.property_type as PropertyType]} src={s.fact_sources?.property_type} />
-            <KV k="Rooms" v={`${s.beds ?? "—"} bd · ${s.baths ?? "—"} ba${s.beds_after || s.baths_after ? ` → ${s.beds_after ?? s.beds} bd · ${s.baths_after ?? s.baths} ba after` : ""}`} src={s.fact_sources?.beds || s.fact_sources?.baths} />
-            <KV k="Area · lot" v={`${num(s.sqft)}${s.sqft_after ? ` → ${num(s.sqft_after)}` : ""} · ${num(s.lot_sqft)} sqft`} src={s.fact_sources?.sqft} />
+            <KV k="Rooms" v={`${s.beds ?? "—"} bd · ${bathsText(s)} bath${s.beds_after || s.baths_after ? ` → ${s.beds_after ?? s.beds} bd · ${bathsText({ baths: s.baths_after ?? s.baths })} after` : ""}`} src={s.fact_sources?.beds || s.fact_sources?.baths} />
+            <KV k="Above grade · lot" v={`${num(s.sqft)}${s.sqft_after ? ` → ${num(s.sqft_after)}` : ""} · ${num(s.lot_sqft)} sqft`} src={s.fact_sources?.sqft} />
+            <KV k="Below grade" v={s.sqft_below == null && s.sqft_below_total == null && s.sqft_below_after == null ? (s.basement === "none" ? "none" : "—") : `${num(s.sqft_below || 0)} finished${s.sqft_below_after != null ? ` → ${num(s.sqft_below_after)}` : ""}${s.sqft_below_total ? ` · ${num(s.sqft_below_total)} in all` : ""} sqft`} src={s.fact_sources?.sqft_below} />
+            <KV k="School district" v={doc.geocode?.school_district?.name || "—"} />
             <KV k="Built · stories" v={`${s.year_built ?? "—"} · ${s.stories ?? "—"}`} src={s.fact_sources?.year_built} />
             <KV k="Garage · parking" v={`${s.garage_spaces ?? "—"} · ${(s.parking || "—").replace(/_/g, " ")}`} />
             <KV k="Basement · foundation" v={`${s.basement} · ${s.foundation || "—"}`} src={s.fact_sources?.basement} />

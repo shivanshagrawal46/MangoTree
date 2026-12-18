@@ -5,13 +5,19 @@ address, the TIGER coordinates, state/county FIPS and the census tract — the
 tract is what the ACS lookup needs). Fallback: OpenStreetMap Nominatim, which
 knows more building-level points but no FIPS. Both are rate-limited public
 services, so results are cached in memory for the life of the process.
+
+Since 2026-12-18 the same Census answer also carries the public school
+district the address lies in (``school_district``: name and the Census id), and
+``school_districts`` does the same for a list of points, so a comp in another
+district can be told apart from one in the subject's.
 """
 from __future__ import annotations
 
 import math
 import re
 import threading
-from typing import Any, Dict, Optional
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import requests
 
@@ -35,6 +41,11 @@ STATES = {
 _NAME_TO_ABBR = {v.lower(): k for k, v in STATES.items()}
 
 
+#: Asked for by name: the default answer leaves the school districts out.
+_LAYERS = "Census Tracts,Counties,Unified School Districts,Elementary School Districts,Secondary School Districts"
+_DISTRICTS: Dict[Tuple[float, float], Optional[Dict[str, Any]]] = {}
+
+
 class GeocodeError(ValueError):
     pass
 
@@ -54,9 +65,56 @@ def _headers() -> Dict[str, str]:
     return {"User-Agent": USER_AGENT, "Accept": "application/json"}
 
 
+def _district(geos: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The school district in one Census answer. Most places have one unified
+    district; a few (Illinois, parts of New York) have an elementary district
+    and a high-school district side by side, and both are named."""
+    def first(layer):
+        g = (geos.get(layer) or [None])[0]
+        return {"name": g.get("NAME"), "id": g.get("GEOID")} if g and g.get("GEOID") else None
+    unified = first("Unified School Districts")
+    if unified:
+        return dict(unified, kind="unified")
+    parts = [x for x in (first("Elementary School Districts"), first("Secondary School Districts")) if x]
+    if not parts:
+        return None
+    return {"name": " / ".join(x["name"] for x in parts), "id": "+".join(x["id"] for x in parts), "kind": "split"}
+
+
+def school_district(lat: Optional[float], lon: Optional[float]) -> Optional[Dict[str, Any]]:
+    """The public school district at a point (US Census, free). None when it is
+    not known; a lookup that failed is tried again next time."""
+    if lat is None or lon is None:
+        return None
+    key = (round(float(lat), 5), round(float(lon), 5))
+    with _LOCK:
+        if key in _DISTRICTS:
+            return _DISTRICTS[key]
+    for attempt in (1, 2):
+        try:
+            r = requests.get("https://geocoding.geo.census.gov/geocoder/geographies/coordinates",
+                             params={"x": key[1], "y": key[0], "benchmark": "Public_AR_Current", "vintage": "Current_Current", "layers": _LAYERS, "format": "json"},
+                             headers=_headers(), timeout=min(HTTP_TIMEOUT, 15))
+            r.raise_for_status()
+            out = _district(((r.json() or {}).get("result") or {}).get("geographies") or {})
+            with _LOCK:
+                _DISTRICTS[key] = out
+            return out
+        except Exception as exc:
+            logger.info("school district lookup failed (%d) at %s: %s", attempt, key, type(exc).__name__)
+    return None
+
+
+def school_districts(points: Sequence[Tuple[Optional[float], Optional[float]]]) -> List[Optional[Dict[str, Any]]]:
+    if not points:
+        return []
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        return list(ex.map(lambda p: school_district(p[0], p[1]), points))
+
+
 def _census(address: str) -> Optional[Dict[str, Any]]:
     url = "https://geocoding.geo.census.gov/geocoder/geographies/onelineaddress"
-    params = {"address": address, "benchmark": "Public_AR_Current", "vintage": "Current_Current", "format": "json"}
+    params = {"address": address, "benchmark": "Public_AR_Current", "vintage": "Current_Current", "layers": _LAYERS, "format": "json"}
     r = requests.get(url, params=params, headers=_headers(), timeout=HTTP_TIMEOUT)
     r.raise_for_status()
     matches = (((r.json() or {}).get("result") or {}).get("addressMatches")) or []
@@ -80,7 +138,7 @@ def _census(address: str) -> Optional[Dict[str, Any]]:
         "city": _pretty(comp.get("city") or "") or None, "state": comp.get("state"), "zip": comp.get("zip"),
         "county": county.get("BASENAME") or county.get("NAME"), "county_fips": county.get("GEOID"),
         "state_fips": tract.get("STATE") or county.get("STATE"), "tract_geoid": tract.get("GEOID"),
-        "tract": tract.get("TRACT"), "precision": "address_range",
+        "tract": tract.get("TRACT"), "precision": "address_range", "school_district": _district(geos),
     }
 
 
@@ -115,12 +173,13 @@ def _enrich_geographies(out: Dict[str, Any]) -> None:
     (the ACS lookup needs them). Best effort."""
     try:
         url = "https://geocoding.geo.census.gov/geocoder/geographies/coordinates"
-        params = {"x": out["lon"], "y": out["lat"], "benchmark": "Public_AR_Current", "vintage": "Current_Current", "format": "json"}
+        params = {"x": out["lon"], "y": out["lat"], "benchmark": "Public_AR_Current", "vintage": "Current_Current", "layers": _LAYERS, "format": "json"}
         r = requests.get(url, params=params, headers=_headers(), timeout=HTTP_TIMEOUT)
         r.raise_for_status()
         geos = ((r.json() or {}).get("result") or {}).get("geographies") or {}
         tract = (geos.get("Census Tracts") or [{}])[0]
         county = (geos.get("Counties") or [{}])[0]
+        out["school_district"] = _district(geos)
         if tract.get("GEOID"):
             out.update({"tract_geoid": tract.get("GEOID"), "tract": tract.get("TRACT"), "state_fips": tract.get("STATE"),
                         "county_fips": county.get("GEOID") or (tract.get("STATE", "") + tract.get("COUNTY", "")), "county": out.get("county") or county.get("BASENAME")})

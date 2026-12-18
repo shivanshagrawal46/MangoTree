@@ -14,7 +14,7 @@ import { toast } from "sonner";
 import { Alert, Dropdown, Popconfirm } from "antd";
 import { Badge, Button, Card, Skeleton, Dialog, DialogContent, Input, Textarea } from "@/components/arv/ui";
 import { cn, money, ago, fmtDate } from "@/lib/utils";
-import { arvApi, subscribeArvJob, isAsIs, PROPERTY_TYPE_LABEL, VERDICT_LABEL, VERDICT_TONE, num, type AnalysisDoc, type Phase, type PropertyType } from "@/lib/arv";
+import { arvApi, subscribeArvJob, isAsIs, PROPERTY_TYPE_LABEL, VERDICT_LABEL, VERDICT_TONE, analystGrade, bathParts, bathsText, confidenceWord, num, type AnalysisDoc, type Phase, type PropertyType } from "@/lib/arv";
 import { Gauge, GradeBadge, RangeBar, NumField, SelectField, CONDITION_OPTIONS, TabStrip, Mini } from "./bits";
 import { Overview } from "./overview";
 
@@ -119,17 +119,17 @@ export function Workspace({ id }: { id: string }) {
     ? { value: op.v, low: op.lo || op.v, high: op.hi || op.v, basis: "analyst" as const, engine: v?.arv ?? null, analyst: op.v, label: "AI analyst opinion" }
     : { value: v?.arv ?? null, low: v?.arv_low ?? null, high: v?.arv_high ?? null, basis: "engine" as const, engine: v?.arv ?? null, analyst: null, label: "sales comparison (engine)" });
   const aiArv = fa.basis === "analyst";
-  // The analyst states confidence as high / medium / low; the gauge wants a score and grade.
-  const ANALYST_CONF: Record<string, { score: number; grade: string }> = { high: { score: 85, grade: "A" }, medium: { score: 60, grade: "C" }, low: { score: 30, grade: "D" } };
   const aiBand = aiArv && fa.value && fa.low != null && fa.high != null && fa.high > fa.low ? Math.round(((fa.high - fa.low) / 2 / fa.value) * 100) : null;
   const conf = aiArv && an?.confidence
-    ? { ...(ANALYST_CONF[an.confidence.toLowerCase()] || { score: 50, grade: "C" }), band_pct: aiBand, reasons: an.confidence_reason ? [an.confidence_reason] : [], label: `${an.confidence} confidence · AI analyst` }
+    ? { ...(analystGrade(an.confidence) || { score: 50, grade: "C" }), band_pct: aiBand, reasons: an.confidence_reason ? [an.confidence_reason] : [], label: `${confidenceWord(an.confidence)} confidence · AI analyst` }
     : v?.confidence;
   const title = doc.geocode?.formatted || s.address;
   const facts = [PROPERTY_TYPE_LABEL[s.property_type as PropertyType], s.beds != null ? `${s.beds}${s.beds_after && s.beds_after !== s.beds ? `→${s.beds_after}` : ""} bd` : null,
-    s.baths != null ? `${s.baths}${s.baths_after && s.baths_after !== s.baths ? `→${s.baths_after}` : ""} ba` : null, s.sqft ? `${num(s.sqft)}${s.sqft_after && s.sqft_after !== s.sqft ? `→${num(s.sqft_after)}` : ""} sqft` : null,
+    s.baths != null ? `${bathsText(s, true)}${s.baths_after && s.baths_after !== s.baths ? `→${bathsText(afterBaths(s), true)}` : ""} ba` : null, s.sqft ? `${num(s.sqft)}${s.sqft_after && s.sqft_after !== s.sqft ? `→${num(s.sqft_after)}` : ""} sqft above grade` : null,
+    s.sqft_below || s.sqft_below_after ? `${num(s.sqft_below || 0)}${s.sqft_below_after != null && s.sqft_below_after !== (s.sqft_below || 0) ? `→${num(s.sqft_below_after)}` : ""} below` : null,
     s.lot_sqft ? `${num(s.lot_sqft)} lot` : null, s.year_built ? `built ${s.year_built}` : null, asIs ? `condition ${s.condition_current || doc.as_is?.condition || "?"}` : `${s.condition_current || "?"} → ${s.condition_after}`].filter(Boolean);
   const nDocs = (doc.documents || []).length;
+  const district = doc.geocode?.school_district;
 
   return (
     <div className="min-h-screen">
@@ -149,6 +149,7 @@ export function Workspace({ id }: { id: string }) {
             </div>
             <div className="text-xs text-muted mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
               {facts.map((f, i) => <span key={i}>{i > 0 && <span className="text-faint mr-2">·</span>}{f}</span>)}
+              {district && <span title="The public school district the address lies in (US Census). The comps are taken from the same one."><span className="text-faint mr-2">·</span>{district.name}</span>}
               <button onClick={() => setEditing(true)} className="flex items-center gap-1 text-accent hover:underline ml-1"><Pencil size={11} /> edit subject</button>
               <span className="text-faint">· by {doc.created_by_name || doc.created_by} {ago(doc.created_at)}</span>
             </div>
@@ -174,11 +175,11 @@ export function Workspace({ id }: { id: string }) {
             <div className="p-5 min-w-0">
               <div className="flex items-center justify-between gap-2">
                 <div className="text-[11px] uppercase tracking-wide text-muted font-medium">{asIs ? "As-is value" : "After repair value"} <span className="normal-case tracking-normal text-faint font-normal">· {asIs ? "today, as it stands · " : ""}{aiArv ? "AI analyst" : "sales comparison"}</span></div>
-                {aiArv ? (an?.confidence && <Badge tone={an.confidence === "high" ? "good" : an.confidence === "low" ? "critical" : "high"}>{an.confidence} confidence</Badge>) : (conf && <GradeBadge conf={conf} />)}
+                {aiArv ? (an?.confidence && <Badge tone={["high", "good"].includes(an.confidence) ? "good" : ["low", "very_low"].includes(an.confidence) ? "critical" : "high"}>{confidenceWord(an.confidence)} confidence</Badge>) : (conf && <GradeBadge conf={conf} />)}
               </div>
               <div className="flex items-end gap-3 mt-1.5">
                 <div className="text-[38px] leading-none font-semibold tracking-tight tnum">{fa.value ? money(fa.value) : running ? <span className="text-faint text-xl">computing…</span> : "—"}</div>
-                {fa.value && <div className="text-[11.5px] text-muted pb-1 leading-snug">{money(fa.low, true)} – {money(fa.high, true)}<br />{aiArv ? <>engine {money(fa.engine, true)} · {v?.reconciliation?.comps_used} comps</> : <>${num(v?.reconciliation?.value_per_sqft, 0)}/sqft · {v?.reconciliation?.comps_used} comps</>}</div>}
+                {fa.value && <div className="text-[11.5px] text-muted pb-1 leading-snug">{money(fa.low, true)} – {money(fa.high, true)}<br />{aiArv ? <>engine {money(fa.engine, true)} · {an?.grid_check?.comps_used || v?.reconciliation?.comps_used} comps</> : <>${num(v?.reconciliation?.value_per_sqft, 0)}/sqft · {v?.reconciliation?.comps_used} comps</>}</div>}
               </div>
               <RangeBar low={fa.low} high={fa.high} value={fa.value} compLow={v?.reconciliation?.comp_low} compHigh={v?.reconciliation?.comp_high}
                 marks={[aiArv ? { label: "engine", value: fa.engine, tone: "text-muted" } : { label: "analyst", value: op.v, tone: "text-high" }, { label: doc.avm?.source?.split(" ")[0] || "AVM", value: doc.avm?.value, tone: "text-info" }]} className="mt-2" />
@@ -305,6 +306,12 @@ function AsIsSegments({ doc }: { doc: AnalysisDoc }) {
   );
 }
 
+/* The baths after the work: a part the plan does not change stays as it is today. */
+function afterBaths(s: AnalysisDoc["subject"]) {
+  const [full, half] = bathParts(s);
+  return s.baths_full_after == null && s.baths_half_after == null ? { baths: s.baths_after } : { baths_full: s.baths_full_after ?? full, baths_half: s.baths_half_after ?? half };
+}
+
 function LoadingFile({ slow, onRetry }: { slow: boolean; onRetry: () => void }) {
   return (
     <div className="p-6 space-y-3">
@@ -359,10 +366,16 @@ function EditSubject({ open, onOpenChange, doc, patch, onRerun }: { open: boolea
   const asIs = isAsIs(doc);   // no "after the work" fields on an as-is file
   // Remounted by the parent (key) each time it opens, so the draft starts empty.
   const [f, setF] = React.useState<Record<string, unknown>>({});
-  const val = (k: string) => (k in f ? f[k] : (s as unknown as Record<string, unknown>)[k]) as any;
+  // A file made before full and half baths were kept apart shows its one total split: 2.5 is 2 full and 1 half.
+  const [bFull, bHalf] = bathParts(s);
+  const was: Record<string, unknown> = { ...(s as unknown as Record<string, unknown>), baths_full: bFull, baths_half: bHalf };
+  const val = (k: string) => (k in f ? f[k] : was[k]) as any;
   const set = (k: string, v: unknown) => setF((x) => ({ ...x, [k]: v }));
   const save = async (rerun: boolean) => {
-    if (Object.keys(f).length) await patch({ subject: f });
+    const send = { ...f };
+    // The two parts are saved together, so the one left alone is not read as "none".
+    if ("baths_full" in f || "baths_half" in f) { send.baths_full = val("baths_full"); send.baths_half = val("baths_half"); }
+    if (Object.keys(send).length) await patch({ subject: send });
     onOpenChange(false);
     if (rerun) onRerun(["comps", "analyst"]);
   };
@@ -372,8 +385,11 @@ function EditSubject({ open, onOpenChange, doc, patch, onRerun }: { open: boolea
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           <SelectField label="Type" value={val("property_type")} onChange={(v) => set("property_type", v)} options={Object.entries(PROPERTY_TYPE_LABEL) as [string, string][]} className="col-span-2" />
           <NumField label="Bedrooms" value={val("beds")} onCommit={(v) => set("beds", v)} />
-          <NumField label="Bathrooms" value={val("baths")} onCommit={(v) => set("baths", v)} step={0.5} />
-          <NumField label="Living area" value={val("sqft")} onCommit={(v) => set("sqft", v)} suffix="sqft" />
+          <NumField label="Full baths" value={val("baths_full")} onCommit={(v) => set("baths_full", v)} />
+          <NumField label="Half baths" value={val("baths_half")} onCommit={(v) => set("baths_half", v)} />
+          <NumField label="Above grade" value={val("sqft")} onCommit={(v) => set("sqft", v)} suffix="sqft" />
+          <NumField label="Below grade, finished" value={val("sqft_below")} onCommit={(v) => set("sqft_below", v)} suffix="sqft" />
+          <NumField label="Below grade, total" value={val("sqft_below_total")} onCommit={(v) => set("sqft_below_total", v)} suffix="sqft" />
           <NumField label="Lot" value={val("lot_sqft")} onCommit={(v) => set("lot_sqft", v)} suffix="sqft" />
           <NumField label="Year built" value={val("year_built")} onCommit={(v) => set("year_built", v)} />
           <NumField label="Garage" value={val("garage_spaces")} onCommit={(v) => set("garage_spaces", v)} suffix="cars" />
@@ -382,8 +398,10 @@ function EditSubject({ open, onOpenChange, doc, patch, onRerun }: { open: boolea
           <SelectField label="Condition today" value={val("condition_current") || ""} onChange={(v) => set("condition_current", v || null)} options={[["", "Not sure"], ...CONDITION_OPTIONS]} />
           {!asIs && <><SelectField label="Condition after" value={val("condition_after")} onChange={(v) => set("condition_after", v)} options={CONDITION_OPTIONS.slice(0, 4)} />
           <NumField label="Bedrooms after" value={val("beds_after")} onCommit={(v) => set("beds_after", v)} placeholder="same" />
-          <NumField label="Bathrooms after" value={val("baths_after")} onCommit={(v) => set("baths_after", v)} step={0.5} placeholder="same" />
-          <NumField label="Living area after" value={val("sqft_after")} onCommit={(v) => set("sqft_after", v)} suffix="sqft" placeholder="same" /></>}
+          <NumField label="Full baths after" value={val("baths_full_after")} onCommit={(v) => set("baths_full_after", v)} placeholder="same" />
+          <NumField label="Half baths after" value={val("baths_half_after")} onCommit={(v) => set("baths_half_after", v)} placeholder="same" />
+          <NumField label="Above grade after" value={val("sqft_after")} onCommit={(v) => set("sqft_after", v)} suffix="sqft" placeholder="same" />
+          <NumField label="Below grade, finished after" value={val("sqft_below_after")} onCommit={(v) => set("sqft_below_after", v)} suffix="sqft" placeholder="same" /></>}
           <SelectField label="Occupancy" value={val("occupancy") || ""} onChange={(v) => set("occupancy", v || null)} options={[["", "Unknown"], ["vacant", "Vacant"], ["owner", "Owner occupied"], ["tenant", "Tenant in place"]]} />
           <NumField label="Roof age" value={val("roof_age_years")} onCommit={(v) => set("roof_age_years", v)} suffix="yrs" />
           <NumField label="HOA" value={val("hoa_monthly")} onCommit={(v) => set("hoa_monthly", v)} prefix="$" suffix="/mo" />

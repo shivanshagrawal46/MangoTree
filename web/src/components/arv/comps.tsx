@@ -13,7 +13,7 @@ import { AlertTriangle, ExternalLink, Plus, Trash2, Lock } from "lucide-react";
 import { toast } from "sonner";
 import { Button, Card, Dialog, DialogContent, Input } from "@/components/arv/ui";
 import { cn, money, fmtDate } from "@/lib/utils";
-import { arvApi, isAsIs, SOURCE_LABEL, num, pct, signed, type AnalysisDoc, type Comp } from "@/lib/arv";
+import { arvApi, bathsText, isAsIs, SOURCE_LABEL, num, pct, signed, type AnalysisDoc, type Comp } from "@/lib/arv";
 import { CONDITION_OPTIONS, H, NumField, Pill, SelectField } from "./bits";
 import { CompEvidence, CompFeedPills, ConditionSource, ShortlistPanel } from "./feeds-ui";
 
@@ -38,8 +38,11 @@ export function CompsTab({ doc, patch, setDoc, saving, running, onRerun }: TabPr
   const s = doc.settings || {};
   const notes = Object.fromEntries((doc.analysis?.comp_notes || []).map((n) => [n.comp_id, n])) as Record<string, Note>;
 
+  const mine = doc.geocode?.school_district?.id;
+  const otherDistrict = (c: Comp) => !!mine && !!c.school_district?.id && c.school_district.id !== mine;
+
   const columns: ColumnsType<Comp> = [
-    { key: "use", width: 56, render: (_, c) => (
+    { key: "use", width: 52, render: (_, c) => (
       <Tooltip title={c.selected ? "Exclude this sale" : "Include this sale (forces it in even if it fails a filter)"}>
         <span onClick={(e) => e.stopPropagation()}><Switch size="small" checked={!!c.selected} disabled={busy} onChange={() => toggle(c)} /></span>
       </Tooltip>
@@ -47,7 +50,7 @@ export function CompsTab({ doc, patch, setDoc, saving, running, onRerun }: TabPr
     { title: "Address", key: "address", render: (_, c) => {
       const a = c.adjustment; const n = notes[c.comp_id];
       return (
-        <div className="min-w-[220px]">
+        <div className="min-w-[190px]">
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="truncate font-medium">{c.address || "—"}</span>
             {c.url && <a href={c.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className="text-faint hover:text-accent shrink-0"><ExternalLink size={11} /></a>}
@@ -55,6 +58,8 @@ export function CompsTab({ doc, patch, setDoc, saving, running, onRerun }: TabPr
           <div className="flex flex-wrap items-center gap-1 mt-0.5">
             <Pill tone={c.source === "web" ? "high" : c.source === "manual" || c.source === "document" ? "info" : "neutral"}>{SOURCE_LABEL[c.source] || c.source}</Pill>
             {c.price_basis !== "closed" && <Pill tone="high">{c.price_basis} price</Pill>}
+            {otherDistrict(c) && <Pill tone="high" title={`The subject is in ${doc.geocode?.school_district?.name}`}>other school district: {c.school_district?.name}</Pill>}
+            {c.was_listing && <Pill tone="info" title={c.note || undefined}>was a listing, since sold</Pill>}
             <CompFeedPills c={c} />
             {c.forced && <Pill tone="critical"><Lock size={9} /> forced in</Pill>}
             {n && <Pill tone={n.verdict === "drop" ? "critical" : n.verdict === "caution" ? "high" : "good"}>analyst: {n.verdict}</Pill>}
@@ -63,13 +68,14 @@ export function CompsTab({ doc, patch, setDoc, saving, running, onRerun }: TabPr
         </div>
       );
     } },
-    { title: "Dist", key: "dist", align: "right", width: 64, sorter: (a, b) => (a.distance_mi ?? 99) - (b.distance_mi ?? 99), render: (_, c) => <span className="tnum">{c.distance_mi ?? "—"}</span> },
-    { title: "Sold", key: "sold", width: 76, sorter: (a, b) => String(a.sale_date || "").localeCompare(String(b.sale_date || "")), render: (_, c) => <span className="tnum whitespace-nowrap">{c.sale_date ? fmtDate(c.sale_date, "MMM yy") : "—"}</span> },
-    { title: "Price", key: "price", align: "right", width: 96, sorter: (a, b) => (a.sale_price || 0) - (b.sale_price || 0), render: (_, c) => <span className="tnum font-medium">{money(c.sale_price)}</span> },
-    { title: "Sqft", key: "sqft", align: "right", width: 70, sorter: (a, b) => (a.sqft || 0) - (b.sqft || 0), render: (_, c) => <span className="tnum">{num(c.sqft)}</span> },
-    { title: "$/sqft", key: "ppsf", align: "right", width: 70, render: (_, c) => <span className="tnum">{c.sqft && c.sale_price ? num(c.sale_price / c.sqft) : "—"}</span> },
-    { title: "Bd/Ba", key: "bdba", align: "right", width: 64, render: (_, c) => <span className="tnum">{c.beds ?? "—"}/{c.baths ?? "—"}</span> },
-    { title: "Built", key: "built", align: "right", width: 60, render: (_, c) => <span className="tnum">{c.year_built ?? "—"}</span> },
+    { title: "Dist", key: "dist", align: "right", width: 58, sorter: (a, b) => (a.distance_mi ?? 99) - (b.distance_mi ?? 99), render: (_, c) => <span className="tnum">{c.distance_mi ?? "—"}</span> },
+    { title: "Sold", key: "sold", width: 72, sorter: (a, b) => String(a.sale_date || "").localeCompare(String(b.sale_date || "")), render: (_, c) => <span className="tnum whitespace-nowrap">{c.sale_date ? fmtDate(c.sale_date, "MMM yy") : "—"}</span> },
+    { title: "Price", key: "price", align: "right", width: 92, sorter: (a, b) => (a.sale_price || 0) - (b.sale_price || 0), render: (_, c) => <span className="tnum font-medium">{money(c.sale_price)}</span> },
+    { title: <Tooltip title="Finished area above grade, in sqft">Above</Tooltip>, key: "sqft", align: "right", width: 66, sorter: (a, b) => (a.sqft || 0) - (b.sqft || 0), render: (_, c) => <span className="tnum">{num(c.sqft)}</span> },
+    { title: <Tooltip title="Finished area below grade (basement), in sqft">Below</Tooltip>, key: "below", align: "right", width: 58, render: (_, c) => <span className="tnum text-muted">{c.sqft_below != null ? num(c.sqft_below) : c.basement === "none" ? "0" : "—"}</span> },
+    { title: "$/sqft", key: "ppsf", align: "right", width: 62, render: (_, c) => <span className="tnum">{c.sqft && c.sale_price ? num(c.sale_price / c.sqft) : "—"}</span> },
+    { title: <Tooltip title="Bedrooms / full baths + half baths">Bd/Ba</Tooltip>, key: "bdba", align: "right", width: 62, render: (_, c) => <span className="tnum whitespace-nowrap">{c.beds ?? "—"}/{bathsText(c, true)}</span> },
+    { title: "Built", key: "built", align: "right", width: 54, render: (_, c) => <span className="tnum">{c.year_built ?? "—"}</span> },
     { title: "Cond.", key: "cond", width: 88, render: (_, c) => (
       <span onClick={(e) => e.stopPropagation()}>
         <Select size="small" value={c.condition || ""} disabled={busy} onChange={(val) => setCond(c, val)} popupMatchSelectWidth={false} className="!w-[72px]"
@@ -78,13 +84,13 @@ export function CompsTab({ doc, patch, setDoc, saving, running, onRerun }: TabPr
       </span>
     ) },
     { title: "Fit", key: "fit", align: "right", width: 54, sorter: (a, b) => (a.similarity || 0) - (b.similarity || 0), render: (_, c) => <span className="tnum">{c.similarity ?? "—"}</span> },
-    { title: "Net adj", key: "net", align: "right", width: 120, render: (_, c) => { const a = c.adjustment; return <span className={cn("tnum", a && Math.abs(a.net_pct) > 15 && "text-high")}>{a ? `${signed(a.net)} (${a.net_pct}%)` : "—"}</span>; } },
-    { title: "Adjusted", key: "adj", align: "right", width: 100, sorter: (a, b) => (a.adjustment?.adjusted_price || 0) - (b.adjustment?.adjusted_price || 0), render: (_, c) => <span className="tnum font-semibold">{c.adjustment ? money(c.adjustment.adjusted_price) : "—"}</span> },
-    { title: "Weight", key: "w", align: "right", width: 70, sorter: (a, b) => (a.weight || 0) - (b.weight || 0), render: (_, c) => <span className="tnum">{c.weight !== undefined && c.selected ? pct(c.weight, 0) : "—"}</span> },
+    { title: "Net adj", key: "net", align: "right", width: 100, render: (_, c) => { const a = c.adjustment; return <span className={cn("tnum", a && Math.abs(a.net_pct) > 15 && "text-high")}>{a ? `${signed(a.net)} (${a.net_pct}%)` : "—"}</span>; } },
+    { title: "Adjusted", key: "adj", align: "right", width: 94, sorter: (a, b) => (a.adjustment?.adjusted_price || 0) - (b.adjustment?.adjusted_price || 0), render: (_, c) => <span className="tnum font-semibold">{c.adjustment ? money(c.adjustment.adjusted_price) : "—"}</span> },
+    { title: "Weight", key: "w", align: "right", width: 72, sorter: (a, b) => (a.weight || 0) - (b.weight || 0), render: (_, c) => <span className="tnum">{c.weight !== undefined && c.selected ? pct(c.weight, 0) : "—"}</span> },
   ];
 
   const table = (rows: Comp[], dim?: boolean) => (
-    <Table<Comp> rowKey="comp_id" columns={columns} dataSource={rows} pagination={false} size="small" scroll={{ x: 1180 }}
+    <Table<Comp> rowKey="comp_id" columns={columns} dataSource={rows} pagination={false} size="small" scroll={{ x: 1150 }}
       expandable={{ expandedRowKeys: open, onExpandedRowsChange: (k) => setOpen(k as string[]), expandRowByClick: true, showExpandColumn: false,
         expandedRowRender: (c) => <CompDetail c={c} note={notes[c.comp_id]} onRemove={() => remove(c)} busy={busy} asIs={isAsIs(doc)} /> }}
       onRow={(c) => ({ onMouseEnter: () => setHover(c.comp_id), onMouseLeave: () => setHover(null), className: cn("cursor-pointer", hover === c.comp_id && "arv-row-hover", dim && "opacity-70") })} />
@@ -138,8 +144,44 @@ export function CompsTab({ doc, patch, setDoc, saving, running, onRerun }: TabPr
         )}
         {comps.length === 0 && <div className="px-4 pb-6 pt-2 text-sm text-muted">No comparable sales yet. {running ? "The search is still running." : "Add comps by hand or re-run the comps stage."}</div>}
       </Card>
+      <ForSale comps={comps} subjectDistrict={mine} />
       <AddComp open={adding} onOpenChange={setAdding} doc={doc} setDoc={setDoc} />
     </div>
+  );
+}
+
+/** Days since the first listing: a withdrawal and a new listing starts the feed's own count again. */
+function daysUnsold(c: Comp): number | null {
+  const from = c.raw?.mls_listing_date;
+  const active = String(c.raw?.mls_status || c.raw?.status || "").toLowerCase() === "active";
+  const since = active && from ? Math.round((Date.now() - new Date(from).getTime()) / 86400000) : null;
+  return since != null && since < 1500 ? Math.max(since, c.dom || 0) : c.dom ?? null;
+}
+
+/* Homes like this one that are for sale, under contract or came off the market unsold. The analyst reads them to see which prices buyers refuse. */
+function ForSale({ comps, subjectDistrict }: { comps: Comp[]; subjectDistrict?: string }) {
+  const rows = comps.filter((c) => c.in_review && c.price_basis === "listed").sort((a, b) => (b.dom || 0) - (a.dom || 0));
+  if (!rows.length) return null;
+  const status = (c: Comp) => String(c.raw?.mls_status || c.evidence?.mls_listing?.status || c.raw?.status || "—");
+  const cut = (c: Comp) => { const top = Math.max(0, ...(c.evidence?.mls_events || []).map((m) => m.price || 0)); return c.sale_price && top > c.sale_price * 1.01 && top < c.sale_price * 3 ? top : null; };
+  return (
+    <Card className="overflow-hidden">
+      <div className="px-4 pt-3 pb-2 flex items-center justify-between">
+        <div className="text-[13px] font-semibold tracking-tight">Homes for sale like this one · {rows.length}</div>
+        <div className="text-[11px] text-muted">asking prices, for the analyst&apos;s information. Not used as comps.</div>
+      </div>
+      <Table<Comp> rowKey="comp_id" size="small" pagination={false} dataSource={rows} scroll={{ x: 900 }} columns={[
+        { title: "Address", key: "a", render: (_, c) => <span className="font-medium">{c.address}{subjectDistrict && c.school_district?.id && c.school_district.id !== subjectDistrict ? <span className="ml-1.5"><Pill tone="high">{c.school_district.name}</Pill></span> : null}</span> },
+        { title: "Status", key: "s", width: 130, render: (_, c) => status(c) },
+        { title: "Days on market", key: "d", align: "right", width: 120, render: (_, c) => { const d = daysUnsold(c); return <span className={cn("tnum", (d || 0) >= 90 && "text-critical font-medium")}>{d ?? "—"}</span>; } },
+        { title: "Asking", key: "p", align: "right", width: 110, render: (_, c) => <span className="tnum font-medium">{money(c.sale_price)}</span> },
+        { title: "First asked", key: "f", align: "right", width: 110, render: (_, c) => <span className="tnum text-muted">{cut(c) ? money(cut(c)) : "—"}</span> },
+        { title: "Above", key: "q", align: "right", width: 70, render: (_, c) => <span className="tnum">{num(c.sqft)}</span> },
+        { title: "$/sqft", key: "r", align: "right", width: 70, render: (_, c) => <span className="tnum">{c.sqft && c.sale_price ? num(c.sale_price / c.sqft) : "—"}</span> },
+        { title: "Built", key: "y", align: "right", width: 60, render: (_, c) => <span className="tnum">{c.year_built ?? "—"}</span> },
+        { title: "Dist", key: "m", align: "right", width: 60, render: (_, c) => <span className="tnum">{c.distance_mi ?? "—"}</span> },
+      ]} />
+    </Card>
   );
 }
 
@@ -167,8 +209,9 @@ function CompDetail({ c, note, onRemove, busy, asIs }: { c: Comp; note?: Note; o
         <CompEvidence c={c} />
         {note && <div className="rounded-lg border border-line bg-elev p-2.5"><div className="text-[11px] uppercase tracking-wide text-muted font-medium mb-1">Analyst review</div><div>{note.note}</div>{note.suggested_adjustments?.length ? <ul className="mt-1 text-muted">{note.suggested_adjustments.map((sa, i) => <li key={i}>• {sa.label}: {signed(sa.amount)} — {sa.why}</li>)}</ul> : null}</div>}
         {c.note && <div className="text-muted">{c.note}</div>}
-        <div className="flex items-center gap-2 text-[11px] text-faint">
-          {c.lot_sqft ? <span>lot {num(c.lot_sqft)} sqft</span> : null}{c.garage_spaces !== null && c.garage_spaces !== undefined ? <span>· garage {c.garage_spaces}</span> : null}{c.basement && c.basement !== "unknown" ? <span>· basement {c.basement}</span> : null}{c.dom ? <span>· {c.dom} DOM</span> : null}
+        <div className="flex flex-wrap items-center gap-2 text-[11px] text-faint">
+          <span>{bathsText(c)} bath</span>{c.school_district ? <span>· {c.school_district.name}</span> : null}
+          {c.lot_sqft ? <span>· lot {num(c.lot_sqft)} sqft</span> : null}{c.garage_spaces !== null && c.garage_spaces !== undefined ? <span>· garage {c.garage_spaces}</span> : null}{c.basement && c.basement !== "unknown" ? <span>· basement {c.basement}</span> : null}{c.dom ? <span>· {c.dom} DOM</span> : null}
           {(c.source === "manual" || c.source === "document") && <button disabled={busy} onClick={onRemove} className="ml-auto flex items-center gap-1 text-critical hover:underline"><Trash2 size={11} /> remove</button>}
         </div>
       </div>
@@ -194,8 +237,10 @@ function AddComp({ open, onOpenChange, doc, setDoc }: { open: boolean; onOpenCha
           <NumField label="Sale price" value={f.sale_price ?? null} onCommit={(v) => set("sale_price", v)} prefix="$" />
           <label className="block"><span className="block text-[12.5px] font-medium text-fg/85 mb-1">Sale date</span><Input type="date" value={f.sale_date || ""} onChange={(e) => set("sale_date", e.target.value)} /></label>
           <NumField label="Beds" value={f.beds ?? null} onCommit={(v) => set("beds", v)} />
-          <NumField label="Baths" value={f.baths ?? null} onCommit={(v) => set("baths", v)} step={0.5} />
-          <NumField label="Living area" value={f.sqft ?? null} onCommit={(v) => set("sqft", v)} suffix="sqft" />
+          <NumField label="Above grade" value={f.sqft ?? null} onCommit={(v) => set("sqft", v)} suffix="sqft" />
+          <NumField label="Full baths" value={f.baths_full ?? null} onCommit={(v) => set("baths_full", v)} />
+          <NumField label="Half baths" value={f.baths_half ?? null} onCommit={(v) => set("baths_half", v)} />
+          <NumField label="Below grade, finished" value={f.sqft_below ?? null} onCommit={(v) => set("sqft_below", v)} suffix="sqft" />
           <NumField label="Lot" value={f.lot_sqft ?? null} onCommit={(v) => set("lot_sqft", v)} suffix="sqft" />
           <NumField label="Year built" value={f.year_built ?? null} onCommit={(v) => set("year_built", v)} />
           <SelectField label="Condition" value={f.condition || ""} onChange={(v) => set("condition", v || null)} options={[["", "Unknown (C3 assumed)"], ...CONDITION_OPTIONS]} />

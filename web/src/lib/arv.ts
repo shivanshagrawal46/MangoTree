@@ -15,6 +15,9 @@ export type Subject = {
   condition_current?: Condition | null; condition_after: Condition; quality?: string | null; notes?: string | null; lat?: number | null; lon?: number | null;
   // as repaired, when the plan changes the house itself
   beds_after?: number | null; baths_after?: number | null; sqft_after?: number | null;
+  // 2026-12-18: full and half baths apart (``baths`` is the total, 2.5 = 2 full + 1 half); ``sqft`` is above grade, ``sqft_below`` finished area below it
+  baths_full?: number | null; baths_half?: number | null; sqft_below?: number | null; sqft_below_total?: number | null;
+  baths_full_after?: number | null; baths_half_after?: number | null; sqft_below_after?: number | null;
   // structure, systems, site, situation
   roof_age_years?: number | null; heating?: string | null; cooling?: string | null; foundation?: string | null; exterior?: string | null; parking?: string | null;
   zoning?: string | null; view?: string | null; waterfront?: boolean | null; occupancy?: Occupancy | null; hoa_monthly?: number | null;
@@ -37,7 +40,8 @@ export type ArvDocument = {
   pages?: number; vision_pages?: number; chars?: number; extract_errors?: string[]; extracted?: DocExtract | null; cost_usd?: number; read_at?: string; text_excerpt?: string;
 };
 
-export type Geocode = { provider: string; formatted: string; matched_address?: string; lat: number; lon: number; line1?: string; city?: string; state?: string; state_name?: string;
+export type SchoolDistrict = { name: string; id: string; kind?: string };
+export type Geocode = { school_district?: SchoolDistrict | null; provider: string; formatted: string; matched_address?: string; lat: number; lon: number; line1?: string; city?: string; state?: string; state_name?: string;
   zip?: string; county?: string; tract?: string; tract_geoid?: string; precision?: string };
 
 export type AdjLine = { key: string; label: string; amount: number; why: string; rate?: number | null };
@@ -54,6 +58,11 @@ export type Comp = {
   ai_pick?: boolean | null; ai_rank?: number | null; ai_reason?: string | null;
   condition_source?: "housecanary" | "analyst" | "manual" | "document" | null; condition_hc?: Condition | null;
   arms_length?: boolean | null; price_verified?: string | null;
+  baths_full?: number | null; baths_half?: number | null; sqft_below?: number | null; sqft_below_total?: number | null; school_district?: SchoolDistrict | null;
+  /** A home for sale the analyst reviews (days on market, price cuts). Not a comp. */
+  in_review?: boolean; raw?: Record<string, any> | null;
+  /** Found as a listing; the deed record showed it had since sold, so it counts at the sold price. */
+  was_listing?: boolean;
   evidence?: CompEvidence | null; hc?: HcFacts | null; hc_sale?: { date?: string | null; price?: number | null; event?: string } | null;
 };
 export type DeedEvent = { date?: string | null; recorded?: string | null; price?: number | null; arms_length?: boolean | null; transaction_type?: string | null; document_type?: string | null;
@@ -65,7 +74,7 @@ export type CompEvidence = {
   mls_closed?: MlsEvent | null; mls_listing?: MlsEvent | null; mls_events?: MlsEvent[]; mls_has_photos?: boolean | null;
   county_condition?: string | null; vacant?: boolean | null; owner_occupied?: boolean | null; flags?: Record<string, boolean>; estimated_value?: number | null; units?: number | null; basement?: string;
 };
-export type HcFacts = { condition?: Condition | null; county_condition?: string | null; building_quality?: string | null; sqft?: number | null; beds?: number | null; baths?: number | null; year_built?: number | null; units?: number | null; match?: boolean | null };
+export type HcFacts = { condition?: Condition | null; county_condition?: string | null; building_quality?: string | null; sqft?: number | null; sqft_below?: number | null; sqft_total?: number | null; beds?: number | null; baths?: number | null; year_built?: number | null; units?: number | null; match?: boolean | null };
 export type Mortgage = { lender?: string | null; amount?: number | null; loan_type?: string | null; position?: string | null; rate_pct?: number | null; rate_type?: string | null; term?: string | null;
   recorded?: string | null; document_date?: string | null; maturity?: string | null; open?: boolean | null; assumable?: boolean | null };
 export type PropertyProfile = {
@@ -77,6 +86,7 @@ export type PropertyProfile = {
   mls?: { status?: string | null; type?: string | null; listing_price?: number | null; sold_price?: number | null; sold_date?: string | null; listing_date?: string | null; dom?: number | null; has_photos?: boolean | null; history?: MlsEvent[]; keywords?: Record<string, boolean> } | null;
   tax?: { assessed_value?: number | null; market_value?: number | null; annual?: number | null; year?: number | string | null; delinquent_year?: number | null } | null;
   flood?: { zone?: any; description?: string | null } | null; flags?: Record<string, any>; units?: number | null; neighborhood?: string | null;
+  schools?: { name: string; grades?: string | null; type?: string | null; rating?: number | null; levels?: string[] }[];
 };
 /** One court or foreclosure filing against the property, as the public record reports it. Not a loan: a lis pendens says a lawsuit is pending. */
 export type Notice = { recorded: string | null; kind: string; filed_by: string | null; original_loan: number | null; auction: string | null; judgment: number | null };
@@ -103,7 +113,8 @@ export function looksLikeRent(price?: number | null, p?: PropertyProfile | null)
 }
 
 export type Shortlist = { picks: { comp_id: string; rank?: number | null; reason?: string | null; address?: string | null }[]; rejected: { comp_id: string; reason?: string | null; address?: string | null }[];
-  notes?: string | null; model?: string; effort?: string; size?: number; candidates?: number; usage?: { total_cost_usd?: number } };
+  notes?: string | null; model?: string; effort?: string; size?: number; candidates?: number; usage?: { total_cost_usd?: number };
+  evidence?: { kind: "sold" | "asking" | "none"; turned: number; other_district: number; asking_left_out: number; trouble?: string[]; alike?: number; radius_mi?: number; months?: number } };
 export type HouseCanaryBlock = { subject?: (HcFacts & Record<string, any>) | null; comps?: Record<string, HcFacts | null>; changed?: Record<string, string[]>; errors?: string[]; cost_usd?: number; billed_properties?: number; at?: string };
 
 export type Rates = Record<string, any> & { gla_per_sqft: number; gla_basis: string; market_monthly_pct: number; market_basis: string; median_ppsf: number; median_sale_price: number };
@@ -150,7 +161,18 @@ export type Market = {
   acs?: { name?: string; vintage?: string; median_home_value?: number | null; median_household_income?: number | null; median_year_built?: number | null; owner_share_pct?: number | null; vacancy_pct?: number | null; population?: number | null; source?: string } | null;
 };
 
+/** One line of the analyst's own sales comparison: the dollars it adds to a comp's sale price, and the comp's weight. */
+export type GridRow = { comp_id: string; time_adjustment: number; above_grade_adjustment: number; below_grade_adjustment: number; full_bath_adjustment: number; half_bath_adjustment: number;
+  condition_adjustment: number; age_adjustment?: number; other_adjustment: number; adjusted_price: number; weight_pct: number; why?: string };
 export type Analysis = {
+  /** 2026-12-18: the analyst's own grid, the check on it, and what the market and the school district did to the value. */
+  listing_review?: { homes_reviewed?: number; what_they_show?: string; why_this_house_is_worth_more_than_the_unsold_ones?: string } | null;
+  grid?: GridRow[]; grid_check?: { weighted_value?: number | null; ok: boolean; problems: string[]; evidence?: string; comps_used?: number; sent_back?: boolean } | null;
+  /** The appraiser's checklist, every point answered. */
+  checked?: { item: string; finding: string; effect: "raises" | "lowers" | "none" | "unknown" }[];
+  /** The house's own earlier market sale, when it is a line of the grid (comp_id "own_sale"). */
+  own_sale?: { sale_price: number; sale_date: string; price_at_todays_market: number; months_ago: number } | null;
+  market_effect?: string | null; school_district_note?: string | null; confidence_before_limit?: string | null; rules?: string;
   headline: string; arv_opinion: number; arv_low: number; arv_high: number; agrees_with_engine: boolean; confidence: string; confidence_reason: string; summary: string;
   /** The house's value today, before any work (2026-11-04). Separate from the ARV; the ARV and the underwriting never read it. */
   as_is_opinion?: number | null; as_is_low?: number | null; as_is_high?: number | null; as_is_basis?: string | null;
@@ -183,7 +205,7 @@ export type AnalysisDoc = {
   analysis_id: string; status: "queued" | "running" | "done" | "failed"; error?: string | null; job_id?: string; created_at: string; updated_at: string;
   created_by?: string; created_by_name?: string; property_id?: string | null; label?: string | null;
   subject: Subject; subject_input?: Subject; geocode?: Geocode; records?: Records; market?: Market; avm?: Avm | null; comps: Comp[]; documents?: ArvDocument[];
-  web_search?: { notes?: string; searches?: number; found?: number } | null;
+  web_search?: { notes?: string; subject_facts_seen?: string | null; searches?: number; found?: number } | null;
   profile?: PropertyProfile | null; shortlist?: Shortlist | null; housecanary?: HouseCanaryBlock | null;
   reapi_comps?: { found?: number; set_aside?: { address?: string; deed_amount?: number | null; deed_date?: string | null; why?: string }[]; avm?: Avm | null; warning?: string | null; returned?: number } | null;
   data_cost_usd?: number;
@@ -197,7 +219,7 @@ export type AnalysisSummary = {
   /** Set when a contractor login (Wes) started the file: "contractor", with the organisation name. */
   created_side?: "contractor" | "rkb"; created_org?: string; created_org_name?: string;
   subject?: Partial<Subject>; geocode?: Partial<Geocode>; valuation?: { arv?: number | null; arv_low?: number | null; arv_high?: number | null; confidence?: Confidence };
-  analysis?: { headline?: string; arv_opinion?: number; arv_low?: number; arv_high?: number; as_is_opinion?: number | null; as_is_low?: number | null; as_is_high?: number | null }; underwriting?: { mao?: Underwriting["mao"] }; rehab_budget?: { total?: number }; comps_count?: number;
+  analysis?: { headline?: string; confidence?: string; arv_opinion?: number; arv_low?: number; arv_high?: number; as_is_opinion?: number | null; as_is_low?: number | null; as_is_high?: number | null }; underwriting?: { mao?: Underwriting["mao"] }; rehab_budget?: { total?: number }; comps_count?: number;
 };
 
 export type ArvStatus = {
@@ -259,6 +281,38 @@ export function subscribeArvJob(jobId: string, onEvent: (e: ArvEvent) => void, o
 
 export { ApiError };
 
+export const CHECK_LABEL: Record<string, string> = { own_past_sales: "Its own past sales", own_listing: "Its own listing", sold_homes: "Sold homes", unsold_homes: "Homes standing unsold", under_contract: "Homes under contract",
+  market_trend: "Market trend", school_district: "School district", size: "Size above and below grade", beds_and_baths: "Beds and baths", condition: "Condition", age_and_systems: "Age and systems", lot_and_zoning: "Lot and zoning",
+  street_and_location: "Street and location", occupancy_and_title: "Occupancy and title", flood_taxes_hoa: "Flood, taxes, HOA", conflicting_facts: "Facts that disagree", who_buys_it: "Who buys it", worst_case: "Worst case" };
+
+/* ------------------------------------------------- baths and confidence */
+/** 2.5 -> [2, 1]. */
+export function splitBaths(total?: number | null): [number | null, number | null] {
+  if (total === null || total === undefined || isNaN(total)) return [null, null];
+  const full = Math.trunc(total);
+  return [full, total - full >= 0.4 ? 1 : 0];
+}
+type HasBaths = { baths?: number | null; baths_full?: number | null; baths_half?: number | null };
+export function bathParts(x: HasBaths): [number | null, number | null] {
+  if (x.baths_full == null && x.baths_half == null) return splitBaths(x.baths);
+  return [x.baths_full ?? splitBaths(x.baths)[0], x.baths_half ?? (splitBaths(x.baths)[1] || null)];
+}
+/** "2 full · 1 half"; short = "2+1" for a table cell. */
+export function bathsText(x: HasBaths, short = false): string {
+  const [full, half] = bathParts(x);
+  if (full === null && half === null) return "—";
+  return short ? `${full ?? 0}${half ? `+${half}` : ""}` : `${full ?? 0} full${half ? ` · ${half} half` : ""}`;
+}
+
+/** The analyst states its confidence in words on a fixed scale; the dial and the list want a grade. Each word has its own grade,
+ *  inside the engine's bands (A 85+, B 70, C 55, D 40), so "good" is never shown as C and "very low" never as C. */
+const ANALYST_CONF: Record<string, { score: number; grade: string }> = { high: { score: 90, grade: "A" }, good: { score: 77, grade: "B" }, moderate: { score: 62, grade: "C" }, medium: { score: 62, grade: "C" },
+  low: { score: 47, grade: "D" }, very_low: { score: 30, grade: "E" } };
+export const confidenceWord = (c?: string | null): string => (c || "").toLowerCase().replace(/_/g, " ");
+export function analystGrade(c?: string | null): { score: number; grade: string } | null {
+  return c ? ANALYST_CONF[c.toLowerCase().replace(/ /g, "_")] || null : null;
+}
+
 /* ---------------------------------------------------------------- labels */
 export const PROPERTY_TYPE_LABEL: Record<PropertyType, string> = { single_family: "Single family", townhouse: "Townhouse / rowhouse", condo: "Condo", multi_2_4: "2–4 units", manufactured: "Manufactured" };
 export const SOURCE_LABEL: Record<string, string> = { rentcast: "RentCast (MLS-derived)", reapi: "Recorded sale (RealEstateAPI)", web: "Web search", manual: "Entered by hand", attom: "ATTOM", document: "From a document" };
@@ -280,13 +334,13 @@ export const EXIT: [string, string][] = [["flip", "Fix and flip"], ["brrrr", "Fi
 export const ACQUISITION: [string, string][] = [["mls", "MLS listing"], ["off_market", "Off market / direct"], ["wholesale", "Wholesaler assignment"], ["auction", "Auction / REO"], ["owned", "Already owned"]];
 export const VERDICT_LABEL: Record<string, string> = { fund: "Fund", fund_with_conditions: "Fund with conditions", renegotiate: "Renegotiate", pass: "Pass" };
 export const VERDICT_TONE: Record<string, "good" | "high" | "critical" | "neutral"> = { fund: "good", fund_with_conditions: "high", renegotiate: "high", pass: "critical" };
-export const FACT_LABEL: Record<string, string> = { property_type: "Type", beds: "Bedrooms", baths: "Bathrooms", sqft: "Living area", lot_sqft: "Lot", year_built: "Year built", stories: "Stories", garage_spaces: "Garage",
+export const FACT_LABEL: Record<string, string> = { property_type: "Type", beds: "Bedrooms", baths: "Bathrooms", baths_full: "Full baths", baths_half: "Half baths", sqft: "Above grade", sqft_below: "Below grade, finished", sqft_below_total: "Below grade, total", lot_sqft: "Lot", year_built: "Year built", stories: "Stories", garage_spaces: "Garage",
   basement: "Basement", pool: "Pool", condition_current: "Condition today", roof_age_years: "Roof age", heating: "Heating", cooling: "Cooling", foundation: "Foundation", exterior: "Exterior",
   occupancy: "Occupancy", hoa_monthly: "HOA / month", property_taxes_annual: "Taxes / year", zoning: "Zoning", waterfront: "Waterfront" };
 export function fmtFact(k: string, v: any): string {
   if (v === null || v === undefined || v === "") return "—";
   if (typeof v === "boolean") return v ? "yes" : "no";
-  if (k === "sqft" || k === "lot_sqft") return `${Number(v).toLocaleString()} sqft`;
+  if (k.startsWith("sqft") || k === "lot_sqft") return `${Number(v).toLocaleString()} sqft`;
   if (k === "hoa_monthly" || k === "property_taxes_annual") return `$${Number(v).toLocaleString()}`;
   if (k === "roof_age_years") return `${v} yrs`;
   if (k === "property_type") return PROPERTY_TYPE_LABEL[v as PropertyType] || String(v);

@@ -45,3 +45,6 @@ Allison/
 out/513-allison-foreclosure-documents/
 out/910-bayshore-quinn-legal-billing.pdf
 .vscode/
+
+# ARV blind test (closed room): stays on the laptop, never deployed
+arv_blind_test/

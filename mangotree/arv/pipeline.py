@@ -14,21 +14,28 @@ from typing import Any, Callable, Dict, List, Optional
 
 from mangotree.core.logging import logger
 
-from . import analyst, config as cfg, engine, feeds, market as market_mod, providers, rehab as rehab_mod
-from .geocode import GeocodeError, geocode
+from . import analyst, config as cfg, engine, facts, feeds, market as market_mod, providers, rehab as rehab_mod
+from .geocode import GeocodeError, geocode, school_district, school_districts
 from .store import ArvStore
 
 Emit = Callable[[str, Dict[str, Any]], None]
 
 SUBJECT_FIELDS = ("address", "unit", "property_type", "beds", "baths", "sqft", "lot_sqft", "year_built", "stories", "garage_spaces", "basement", "pool",
                   "condition_current", "condition_after", "quality", "notes", "lat", "lon",
+                  # 2026-12-18: detached or attached (a townhouse, a row house); the county calls both "single family"
+                  "house_kind",
                   # as repaired, when the plan changes the house itself
                   "beds_after", "baths_after", "sqft_after",
+                  # 2026-12-18: full and half baths apart (``baths`` stays the total, 2.5 = 2 full + 1 half) and the area below
+                  # grade beside the area above it (``sqft`` is above grade), today and after the work
+                  "baths_full", "baths_half", "sqft_below", "sqft_below_total", "baths_full_after", "baths_half_after", "sqft_below_after",
                   # structure, systems, site, situation
                   "roof_age_years", "heating", "cooling", "foundation", "exterior", "parking", "zoning", "view", "waterfront", "occupancy", "hoa_monthly",
                   "known_issues", "planned_work", "fact_sources")
-NUMERIC = ("beds", "baths", "sqft", "lot_sqft", "year_built", "stories", "garage_spaces", "lat", "lon", "beds_after", "baths_after", "sqft_after", "roof_age_years", "hoa_monthly")
-INTEGER = ("beds", "sqft", "lot_sqft", "year_built", "stories", "garage_spaces", "beds_after", "sqft_after", "roof_age_years")
+NUMERIC = ("beds", "baths", "sqft", "lot_sqft", "year_built", "stories", "garage_spaces", "lat", "lon", "beds_after", "baths_after", "sqft_after", "roof_age_years", "hoa_monthly",
+           "baths_full", "baths_half", "sqft_below", "sqft_below_total", "baths_full_after", "baths_half_after", "sqft_below_after")
+INTEGER = ("beds", "sqft", "lot_sqft", "year_built", "stories", "garage_spaces", "beds_after", "sqft_after", "roof_age_years",
+           "baths_full", "baths_half", "sqft_below", "sqft_below_total", "baths_full_after", "baths_half_after", "sqft_below_after")
 BOOLEAN = ("pool", "waterfront")
 LISTS = ("known_issues", "planned_work")
 
@@ -64,7 +71,43 @@ def clean_subject(s: Dict[str, Any]) -> Dict[str, Any]:
     out["condition_current"] = out.get("condition_current") if out.get("condition_current") in engine.CONDITION_RANK else None
     out["basement"] = out.get("basement") if out.get("basement") in ("none", "unfinished", "finished") else "unknown"
     out["occupancy"] = out.get("occupancy") if out.get("occupancy") in ("vacant", "owner", "tenant") else None
+    _sync_baths(out)
+    if out["basement"] == "unknown" and (out.get("sqft_below") or out.get("sqft_below_total")):
+        out["basement"] = "finished" if out.get("sqft_below") else "unfinished"
     return out
+
+
+def _sync_baths(out: Dict[str, Any]) -> None:
+    """Keep the bath total and its full / half parts saying the same thing. The
+    parts win when a person gave them; a total given alone is split. A total the
+    parts already describe is left exactly as it was."""
+    full, half = out.get("baths_full"), out.get("baths_half")
+    if full is None and half is None:
+        out["baths_full"], out["baths_half"] = facts.split_baths(out.get("baths"))
+    elif facts.split_baths(out.get("baths")) != (full or 0, half or 0):
+        out["baths"] = facts.total_baths(full, half)
+    af, ah = out.get("baths_full_after"), out.get("baths_half_after")
+    if af is None and ah is None:
+        out["baths_full_after"], out["baths_half_after"] = facts.split_baths(out.get("baths_after"))
+    else:
+        # One part left blank means the plan does not change it.
+        af = af if af is not None else out.get("baths_full")
+        ah = ah if ah is not None else out.get("baths_half")
+        if facts.split_baths(out.get("baths_after")) != (af or 0, ah or 0):
+            out["baths_after"] = facts.total_baths(af, ah)
+
+
+def merge_subject(old: Dict[str, Any], changes: Dict[str, Any]) -> Dict[str, Any]:
+    """An edit laid over the subject. A new bath total replaces the old split,
+    and a split cleared by hand clears the total it stood for."""
+    out = {**(old or {}), **(changes or {})}
+    for tail in ("", "_after"):
+        total, parts = "baths" + tail, ("baths_full" + tail, "baths_half" + tail)
+        if total in changes and not any(p in changes for p in parts):
+            out[parts[0]] = out[parts[1]] = None
+        elif any(p in changes for p in parts) and all(out.get(p) in (None, "") for p in parts):
+            out[total] = None
+    return clean_subject(out)
 
 
 def as_repaired(subject: Dict[str, Any]) -> Dict[str, Any]:
@@ -75,6 +118,11 @@ def as_repaired(subject: Dict[str, Any]) -> Dict[str, Any]:
         v = out.get(k + "_after")
         if v not in (None, 0):
             out[k] = v
+    for k in ("baths_full", "baths_half", "sqft_below"):
+        if out.get(k + "_after") is not None:
+            out[k] = out[k + "_after"]
+    if out.get("sqft_below_after"):
+        out["basement"] = "finished"      # the plan finishes space below grade
     return out
 
 
@@ -94,7 +142,7 @@ def as_it_stands(subject: Dict[str, Any]) -> Dict[str, Any]:
     at today's condition. The engine reads the condition it values at from
     ``condition_after``, so the current condition is put there on this copy."""
     out = dict(subject)
-    for k in ("beds_after", "baths_after", "sqft_after"):
+    for k in ("beds_after", "baths_after", "sqft_after", "baths_full_after", "baths_half_after", "sqft_below_after"):
         out[k] = None
     out["condition_after"] = out.get("condition_current") if out.get("condition_current") in engine.CONDITION_RANK else AS_IS_DEFAULT_CONDITION
     out["_as_is"] = True
@@ -143,10 +191,16 @@ def merge_records(subject: Dict[str, Any], records: Optional[Dict[str, Any]]) ->
         return subject
     out = dict(subject)
     filled = []
-    for k in ("property_type", "beds", "baths", "sqft", "lot_sqft", "year_built", "stories", "garage_spaces", "basement", "pool"):
+    no_basement = out.get("basement") == "none"      # said by the person: a record does not add area below grade to it
+    no_baths = out.get("baths") is None
+    for k in ("property_type", "beds", "baths", "sqft", "lot_sqft", "year_built", "stories", "garage_spaces", "basement", "pool", "sqft_below", "sqft_below_total"):
+        if k.startswith("sqft_below") and no_basement:
+            continue
         if out.get(k) in (None, "unknown") and records.get(k) not in (None, "unknown"):
             out[k] = records[k]
             filled.append(k)
+    if no_baths and out.get("baths") is not None:
+        out["baths_full"], out["baths_half"] = facts.split_baths(out["baths"])
     out["filled_from_records"] = filled
     return out
 
@@ -202,7 +256,7 @@ def recompute(doc: Dict[str, Any], *, basis: Optional[str] = None) -> Dict[str, 
     Underwriting runs on ``arv_used`` (the analyst's ARV once there is one)."""
     if is_as_is(doc):
         # One sales comparison at the condition today. No rehab budget, no deal math and no ARV on this file.
-        doc["valuation"] = engine.value(valued_subject(doc), doc.get("comps") or [], doc.get("market") or {}, doc.get("avm"), doc.get("settings") or {})
+        doc["valuation"] = engine.value(valued_subject(doc), doc.get("comps") or [], doc.get("market") or {}, doc.get("avm"), _engine_settings(doc))
         doc["as_is"] = as_is_used(doc, basis=basis)
         doc["arv"] = doc["rehab_budget"] = doc["underwriting"] = None
         doc["computed_at"] = datetime.now(timezone.utc).isoformat()
@@ -213,7 +267,7 @@ def recompute(doc: Dict[str, Any], *, basis: Optional[str] = None) -> Dict[str, 
     sqft = _num(subj.get("sqft")) or 0.0
     doc["rehab_budget"] = rehab_mod.budget(doc.get("rehab") or {}, sqft=sqft, state=state)
     avm = doc.get("avm")
-    doc["valuation"] = engine.value(subj, doc.get("comps") or [], doc.get("market") or {}, avm, doc.get("settings") or {})
+    doc["valuation"] = engine.value(subj, doc.get("comps") or [], doc.get("market") or {}, avm, _engine_settings(doc))
     doc["arv"] = arv_used(doc, basis=basis)
     arv = doc["arv"].get("value")
     a = dict(doc.get("assumptions") or {})
@@ -229,15 +283,223 @@ def recompute(doc: Dict[str, Any], *, basis: Optional[str] = None) -> Dict[str, 
     return doc
 
 
+def _add_districts(doc: Dict[str, Any], comps: List[Dict[str, Any]]) -> None:
+    """The school district of the subject and of these comps (US Census, free)."""
+    geo = doc.setdefault("geocode", {})
+    if not geo.get("school_district") and geo.get("lat") is not None:
+        geo["school_district"] = school_district(geo["lat"], geo["lon"])
+    todo = [c for c in comps if not c.get("school_district") and c.get("lat") is not None and c.get("lon") is not None]
+    for c, d in zip(todo, school_districts([(c["lat"], c["lon"]) for c in todo])):
+        c["school_district"] = d
+
+
+def _read_evidence(comps: List[Dict[str, Any]]) -> None:
+    """Deed and MLS history for comps that have none yet (one paid look-up each)."""
+    for c in comps:
+        if c.get("evidence") is None:
+            try:
+                feeds.reapi_evidence(c)
+            except Exception as exc:
+                logger.info("reapi evidence %r: %s", c.get("address"), exc)
+
+
+#: How many of the asking prices most like the house are checked against the deed record for a sale that has since closed.
+LISTING_CHECKS = 6
+
+
+def _engine_settings(doc: Dict[str, Any]) -> Dict[str, Any]:
+    """The settings the engine's grid runs on. When the search had to go wider
+    to find homes alike, the grid has to reach as far as the picks do."""
+    st, used = doc.get("settings") or {}, doc.get("search_used") or {}
+    if not used:
+        return st
+    return dict(st, radius_mi=max(_num(st.get("radius_mi")) or cfg.COMP_RADIUS_MILES, used["radius_mi"]), months=max(int(_num(st.get("months")) or cfg.COMP_MONTHS), used["months"]))
+
+
+def _candidates(doc: Dict[str, Any], *, size: int, radius: float, months: int, say=None) -> Dict[str, Any]:
+    """The sold homes the AI may choose from (2026-12-18): the subject's school
+    district first, then similar size, then similar age. When there are too few
+    of those nearby, the search goes wider and further back for homes ALIKE
+    before it accepts a smaller, newer or other-district one. An asking price is
+    a candidate only when there is no sold home at all."""
+    subj, st = valued_subject(doc), doc.get("settings") or {}
+    deeds = bool(st.get("use_reapi") and cfg.REALESTATEAPI_KEY)
+    geo = doc.get("geocode") or {}
+    for c in doc.get("comps") or []:
+        c.pop("in_pool", None)
+    rings = [(max(radius, r), max(months, m)) for r, m in facts.RINGS]
+    reach = (radius, months)
+
+    def ranked():
+        # One call with the limits fixed at the ring in use: the engine's own widening is not wanted here.
+        for c in doc.get("comps") or []:
+            sc = engine.score(subj, c, radius=reach[0], months=reach[1], gla_limit=None)
+            c["similarity"], c["deductions"], c["fails"] = sc["score"], sc["deductions"], sc["fails"]
+        return [c for c in doc["comps"] if not c["fails"] and c.get("included") is not False]
+
+    def alike():
+        rows = ranked()
+        _add_districts(doc, [c for c in rows if facts.price_kind(c) == "sold"])
+        return facts.alike_pool(subj, rows, district_id=(facts.district_of(doc) or {}).get("id"), limit=12)
+    got = alike()
+    asked = 0
+    trouble: List[str] = []
+    for i, ring in enumerate(rings):
+        if got["enough"] or not deeds or geo.get("lat") is None:
+            break
+        last = i == len(rings) - 1
+        try:
+            n = feeds.reapi_similar(geo["lat"], geo["lon"], subj, radius_mi=ring[0], months=ring[1], size_band=facts.SIZE_BAND, count_only=True)
+            if n < facts.ENOUGH and not last:
+                continue                                    # a free count says this ring is too thin
+            if say:
+                say("Looking for sold homes like this one within %g miles and %d months (%d found)…" % (ring[0], ring[1], n))
+            found = feeds.reapi_similar(geo["lat"], geo["lon"], subj, radius_mi=ring[0], months=ring[1], size_band=facts.SIZE_BAND, limit=25) if n else []
+            asked += len(found)
+            doc["comps"] = providers.dedupe((doc.get("comps") or []) + found, doc["subject"])
+            _not_itself(doc)
+        except Exception as exc:
+            logger.warning("similar homes search: %s", exc)
+            trouble.append(str(exc)[:120])
+            if not last:
+                continue
+        reach = ring
+        got = alike()
+    if reach == (radius, months) and got["alike"] < facts.ENOUGH:      # no feed to ask: what the web search found further out still counts
+        for ring in rings[1:]:
+            reach = ring
+            got = alike()
+            if got["alike"] >= facts.ENOUGH:
+                break
+    doc["search_used"] = {"radius_mi": reach[0], "months": reach[1]}
+    rows = ranked()
+    turned = 0
+    if deeds and not got["enough"]:
+        asking = sorted([c for c in rows if facts.price_kind(c) == "asking"], key=lambda c: facts.unlikeness(subj, c))[:LISTING_CHECKS]
+        _read_evidence(asking)
+        for c in asking:
+            # The deed flag on an old transfer says nothing about the asking price; the sale found below sets its own.
+            c["arms_length"] = None
+            turned += facts.sold_instead(c, reach[1])
+    # The deeds of the homes chosen: one that was not a market sale drops out, and the next most alike takes its place.
+    read = 0
+    for _ in range(4):
+        got = alike()
+        todo = [c for c in got["pool"] if c.get("evidence") is None]
+        if not deeds or not todo or read >= 24:
+            break
+        _read_evidence(todo)
+        for c in todo:
+            c.setdefault("evidence", {})
+        read += len(todo)
+    pool = list(got["pool"])
+    rows = ranked()
+    # The nearest sales by the engine's fit, as before: the house next door is often the best evidence there is.
+    near = [c for c in sorted(rows, key=lambda c: -(c.get("similarity") or 0)) if c not in pool and facts.price_kind(c) == "sold"
+            and (c.get("distance_mi") is None or c["distance_mi"] <= radius) and (facts.size_gap(subj, c) is None or facts.size_gap(subj, c) <= 0.45)
+            and (len(pool) < facts.ENOUGH or facts.same_district((facts.district_of(doc) or {}).get("id"), c) is not False)][:6]
+    if deeds:
+        _read_evidence(near)
+    pool += [c for c in near if facts.price_kind(c) == "sold"]
+    if not is_as_is(doc) and pool:
+        # An ARV needs the renovated resales in view as well: the best-priced of the homes that are alike in size.
+        high = [c for c in sorted(rows, key=lambda c: -(c.get("sale_price") or 0)) if c not in pool and facts.price_kind(c) == "sold" and (facts.size_gap(subj, c) or 0) <= facts.SIZE_BAND
+                and facts.same_district((facts.district_of(doc) or {}).get("id"), c) is not False][:4]
+        if deeds:
+            _read_evidence(high)
+        pool += [c for c in high if facts.price_kind(c) == "sold"]
+    kind = "sold" if pool else "asking"
+    if not pool:
+        pool = sorted([c for c in rows if facts.price_kind(c) == "asking"], key=lambda c: facts.unlikeness(subj, c))[:max(cfg.SHORTLIST_POOL, size)]
+        _add_districts(doc, pool)
+        kind = "asking" if pool else "none"
+    for c in pool:
+        c["in_pool"] = True
+    did = (facts.district_of(doc) or {}).get("id")
+    other = [c for c in rows if c not in pool and facts.price_kind(c) == "sold" and facts.same_district(did, c) is False]
+    # Say on each comp why it was never a choice.
+    if kind == "sold":
+        for c in doc["comps"]:
+            if c in pool or c.get("included") is False:
+                continue
+            k = facts.price_kind(c)
+            if k == "asking":
+                c["ai_pick"], c["ai_reason"] = False, "for sale, not sold: read for the review of the market, not used as a comp"
+            elif k == "estimate":
+                c["ai_pick"], c["ai_reason"] = False, "a website estimate, not a sale"
+            elif k == "rent":
+                c["ai_pick"], c["ai_reason"] = False, "the figure is a monthly rent, not a sale price"
+            elif k == "sold" and not c.get("fails"):
+                gap = facts.size_gap(subj, c)
+                c["ai_pick"] = False
+                c["ai_reason"] = ("in another school district (%s)" % ((c.get("school_district") or {}).get("name") or "not the subject's")) if c in other else (
+                    "its size differs by %.0f%%; homes closer in size were found" % (gap * 100)) if gap is not None and gap > facts.SIZE_BAND else "sold, but others are closer in size, age, distance or date"
+    _listings(doc, subj, radius=reach[0], deeds=deeds, trouble=trouble)
+    index = market_mod.zhvi_tier(geo.get("zip"), ((doc.get("market") or {}).get("zhvi") or {}).get("value"), _median([c.get("sale_price") for c in pool])) if kind == "sold" else None
+    if doc.get("market") is not None:
+        doc["market"]["zhvi_tier"] = index
+    return {"pool": pool, "kind": kind, "trouble": trouble[:1], "turned": turned, "other_district": len(other), "qualified": len(rows), "candidates": len(doc["comps"]), "alike": got["alike"], "aged": got["aged"], "searched": asked,
+            "radius_mi": reach[0], "months": reach[1], "asking_left_out": sum(1 for c in doc["comps"] if facts.price_kind(c) == "asking" and c.get("included") is not False) if kind == "sold" else 0}
+
+
+def _listings(doc: Dict[str, Any], subj: Dict[str, Any], *, radius: float, deeds: bool, trouble: List[str]) -> None:
+    """Homes like this one that are for sale, under contract or came off the
+    market unsold, marked for the AI's review (``in_review``). They never enter
+    the grid while there are sold homes."""
+    geo = doc.get("geocode") or {}
+    for c in doc.get("comps") or []:
+        c.pop("in_review", None)
+    if deeds and geo.get("lat") is not None:
+        try:
+            found = feeds.reapi_listings(geo["lat"], geo["lon"], subj, radius_mi=max(radius, 1.0), limit=12)
+            known = {id(c) for c in doc["comps"]}
+            merged = providers.dedupe(doc["comps"] + found, doc["subject"])
+            fresh = {providers._house_key(c): c for c in found}
+            for c in merged:
+                new = fresh.get(providers._house_key(c))
+                if id(c) in known and new is not None and facts.price_kind(c) == "asking":      # the same listing from two feeds: today's price, status and days on market
+                    c["sale_price"], c["listing_price"] = new["sale_price"], new["listing_price"]
+                    c["dom"] = new["dom"] if new["dom"] is not None else c.get("dom")
+                    c["raw"] = dict(c.get("raw") or {}, **new["raw"])
+            doc["comps"] = merged
+            _not_itself(doc)
+        except Exception as exc:
+            logger.warning("homes for sale: %s", exc)
+            trouble.append(str(exc)[:120])
+    asking = [c for c in doc["comps"] if facts.price_kind(c) == "asking" and c.get("included") is not False]
+    near = sorted([c for c in asking if facts.size_gap(subj, c) is None or facts.size_gap(subj, c) <= 0.30], key=lambda c: facts.unlikeness(subj, dict(c, sale_date=None)))[:40]
+    _add_districts(doc, near)
+    picked = facts.listings_alike(subj, near, district_id=(facts.district_of(doc) or {}).get("id"))
+    if deeds:
+        _read_evidence(picked[:5])            # price cuts and earlier attempts to sell
+    for c in picked:
+        c["in_review"] = True
+
+
+def _median(values) -> Optional[float]:
+    v = sorted(float(x) for x in values if x)
+    return v[len(v) // 2] if v else None
+
+
+def _not_itself(doc: Dict[str, Any]) -> None:
+    """The subject found again among the comps is not a comp. Its own sale is
+    given to the AI apart (facts.own_history)."""
+    for c in doc.get("comps") or []:
+        if c.get("source") != "manual" and c.get("included") is not False and facts.is_subject(c, doc):
+            c["included"], c["note"] = False, ", ".join(x for x in [c.get("note"), "this is the subject house itself, so it is not a comp"] if x)
+
+
 def _shortlist_and_verify(doc: Dict[str, Any], store: ArvStore, emit: Optional[Emit], say, partial, sources: set, *, radius: float, months: int) -> None:
-    """Rules pick the eligible candidates and rank them; Opus 5.5 chooses the
-    best few from the top of that list using deed and MLS evidence; HouseCanary
-    then verifies only those few plus the subject (condition grade, living
-    area, recorded sale). Every step is optional and failure-tolerant."""
+    """Rules decide which comps may be used (sold homes, same school district
+    first); Opus 5.5 chooses the best few of them from the deed and MLS
+    evidence; HouseCanary then verifies only those few plus the subject
+    (condition grade, living area, recorded sale). Every step is optional and
+    failure-tolerant."""
     st = doc.get("settings") or {}
     subj = valued_subject(doc)
     size = int(st.get("shortlist_size") or cfg.SHORTLIST_SIZE)
     comps = doc.get("comps") or []
+    doc.pop("search_used", None)
     for c in comps:  # a fresh run forgets the last run's picks
         c.pop("ai_pick", None)
         c.pop("ai_rank", None)
@@ -247,38 +509,40 @@ def _shortlist_and_verify(doc: Dict[str, Any], store: ArvStore, emit: Optional[E
     if st.get("use_shortlist", True) and comps:
         _phase(doc, emit, "shortlist", label, "running")
         try:
-            sel = engine.select(subj, comps, radius=radius, months=months, target=max(size, 3))
-            ranked = sorted([c for c in comps if not c.get("fails") and c.get("included") is not False], key=lambda c: -(c.get("similarity") or 0))
-            pool = ranked[:max(cfg.SHORTLIST_POOL, size)]
-            # Fit alone favours the nearest cheap deeds; the renovated resales the ARV needs are often a street
-            # further or a size band away. Add the best-priced closed sales so the model sees both tiers.
-            closed = sorted([c for c in ranked if c.get("price_basis") == "closed" and c not in pool], key=lambda c: -(c.get("sale_price") or 0))
-            top_price = max([c.get("sale_price") or 0 for c in ranked if c.get("price_basis") == "closed"] or [0])
-            pool += [c for c in closed if (c.get("sale_price") or 0) >= 0.5 * top_price][:6]
-            # Deed and MLS history for the pool, so the model can tell a renovated resale from an auction.
-            if st.get("use_reapi") and cfg.REALESTATEAPI_KEY:
-                for c in pool:
-                    if c.get("evidence") is None:
-                        try:
-                            feeds.reapi_evidence(c)
-                        except Exception as exc:
-                            logger.info("reapi evidence %r: %s", c.get("address"), exc)
-                pool = [c for c in pool if c.get("arms_length") is not False] or pool
+            got = _candidates(doc, size=size, radius=radius, months=months, say=say)
+            pool, comps = got["pool"], doc["comps"]          # the search for homes alike may have added to the list
+            partial("comps", comps)
+            bits = ["searched %g mi / %d months; %d of similar size in the school district, %d of them of similar age" % (got["radius_mi"], got["months"], got["alike"], got["aged"])] if got["kind"] == "sold" else []
+            if got["asking_left_out"]:
+                bits.append("%d asking price(s) left out" % got["asking_left_out"])
+            if got["turned"]:
+                bits.append("%d listing(s) had since sold and count as sales" % got["turned"])
+            if got["other_district"]:
+                bits.append("%d in another school district left out" % got["other_district"])
+            if got["trouble"]:
+                bits.insert(0, "the search for similar homes did not run (%s), so the comps are thinner than they should be" % got["trouble"][0])
+            if got["kind"] == "asking":
+                bits.append("no sold home was found, so asking prices are used at a very low weight")
+            extra = ("; " + "; ".join(bits)) if bits else ""
             if len(pool) > size:
-                out = analyst.shortlist(subj, pool, size=size, emit=say, as_is=is_as_is(doc))
+                out = analyst.shortlist(subj, pool, size=size, emit=say, as_is=is_as_is(doc), district=facts.district_of(doc), market=doc.get("market"), pattern=facts.price_pattern(doc, subj))
                 doc["shortlist"] = out
                 doc["cost_usd"] = round(float(doc.get("cost_usd") or 0) + float((out.get("usage") or {}).get("total_cost_usd") or 0), 4)
-                _phase(doc, emit, "shortlist", label, "done", "%d chosen from %d candidates (%d qualified of %d)" % (len(out["picks"]), len(pool), sel["qualified"], sel["candidates"]))
+                _phase(doc, emit, "shortlist", label, "done", "%d chosen from %d %s (%d qualified of %d)%s" % (
+                    len(out["picks"]), len(pool), "sold homes" if got["kind"] == "sold" else "candidates", got["qualified"], got["candidates"], extra))
             else:
                 for i, c in enumerate(pool):
-                    c["ai_pick"], c["ai_rank"], c["ai_reason"] = True, i + 1, "one of the only %d qualifying sales" % len(pool)
+                    c["ai_pick"], c["ai_rank"], c["ai_reason"] = True, i + 1, "one of the only %d qualifying %s" % (len(pool), "sales" if got["kind"] == "sold" else "asking prices; no sold home was found")
                 doc["shortlist"] = {"picks": [{"comp_id": c["comp_id"], "rank": c["ai_rank"], "reason": c["ai_reason"], "address": c.get("address")} for c in pool], "rejected": [],
-                                    "notes": "Only %d sale(s) qualified, so all of them are used; there was no choice to make." % len(pool), "size": size, "candidates": len(pool)}
-                _phase(doc, emit, "shortlist", label, "done", "only %d qualifying sale(s); all kept" % len(pool))
+                                    "notes": "Only %d %s qualified, so all of them are used; there was no choice to make." % (len(pool), "sold home(s)" if got["kind"] == "sold" else "asking price(s) and no sold home"),
+                                    "size": size, "candidates": len(pool)}
+                _phase(doc, emit, "shortlist", label, "done", "only %d qualifying %s; all kept%s" % (len(pool), "sale(s)" if got["kind"] == "sold" else "asking price(s)", extra))
+            doc["shortlist"]["evidence"] = {k: got[k] for k in ("kind", "turned", "other_district", "asking_left_out", "alike", "aged", "radius_mi", "months", "trouble")}
         except Exception as exc:
             logger.warning("shortlist: %s", exc)
             _phase(doc, emit, "shortlist", label, "failed", str(exc)[:160])
         partial("shortlist", doc.get("shortlist"))
+        partial("geocode", doc.get("geocode"))
     else:
         _phase(doc, emit, "shortlist", label, "skipped", "switched off")
     picks = [c for c in comps if c.get("ai_pick")] or pool[:size]
@@ -299,9 +563,9 @@ def _shortlist_and_verify(doc: Dict[str, Any], store: ArvStore, emit: Optional[E
                         changed[c.get("address")] = ch
             sub_hc = by.get(subject_addr)
             if sub_hc and sub_hc.get("match"):
-                facts = {k: sub_hc.get(k) for k in ("property_type", "beds", "baths", "sqft", "lot_sqft", "year_built", "stories", "garage_spaces", "basement", "pool")}
+                hc_facts = {k: sub_hc.get(k) for k in ("property_type", "beds", "baths", "sqft", "lot_sqft", "year_built", "stories", "garage_spaces", "basement", "pool", "sqft_below")}
                 before_fill = set(doc["subject"].get("filled_from_records") or [])
-                doc["subject"] = merge_records(doc["subject"], facts)
+                doc["subject"] = merge_records(doc["subject"], hc_facts)
                 doc["subject"]["filled_from_records"] = sorted(before_fill | set(doc["subject"].get("filled_from_records") or []))
                 if doc["subject"].get("condition_current") is None and sub_hc.get("condition"):
                     doc["subject"]["condition_current"] = sub_hc["condition"]
@@ -412,6 +676,12 @@ def run(doc: Dict[str, Any], store: ArvStore, emit: Optional[Emit] = None, *, st
                 partial("subject", doc["subject"])
                 partial("records", doc.get("records"))
                 partial("profile", doc.get("profile"))
+            # One size above grade and the kind of house, settled before any home is searched for or compared (2026-12-18).
+            settled = facts.settle_size(doc)
+            doc["subject"]["house_kind"] = facts.kind_of(doc)
+            if settled:
+                _phase(doc, emit, "size", "Size above grade", "done", settled["why"])
+                partial("subject", doc["subject"])
             store.save(doc)
 
         # ----------------------------------------------------------- market
@@ -471,8 +741,8 @@ def run(doc: Dict[str, Any], store: ArvStore, emit: Optional[Emit] = None, *, st
                 _phase(doc, emit, "web", "AI web search for recent sales", "running")
                 try:
                     web = analyst.discover_comps(valued_subject(doc), doc["geocode"], radius_mi=radius, months=months, emit=say,
-                                                 max_searches=int(st.get("web_searches") or 10), as_is=is_as_is(doc))
-                    doc["web_search"] = {"notes": web.get("notes"), "searches": web.get("searches"), "usage": web.get("usage"), "found": len(web.get("comps") or [])}
+                                                 max_searches=int(st.get("web_searches") or 10), as_is=is_as_is(doc), district=facts.district_of(doc))
+                    doc["web_search"] = {"notes": web.get("notes"), "subject_facts_seen": web.get("subject_facts_seen"), "searches": web.get("searches"), "usage": web.get("usage"), "found": len(web.get("comps") or [])}
                     doc["cost_usd"] = round(float(doc.get("cost_usd") or 0) + float((web.get("usage") or {}).get("total_cost_usd") or 0), 4)
                     analyst._geocode_comps(web["comps"], doc["subject"], emit=say)
                     found.extend(web["comps"])
@@ -485,6 +755,7 @@ def run(doc: Dict[str, Any], store: ArvStore, emit: Optional[Emit] = None, *, st
             else:
                 _phase(doc, emit, "web", "AI web search for recent sales", "skipped", "switched off")
             doc["comps"] = providers.dedupe(keep + found, doc["subject"])
+            _not_itself(doc)
             partial("comps", doc["comps"])
             store.save(doc)
             _shortlist_and_verify(doc, store, emit, say, partial, sources, radius=radius, months=months)
@@ -516,6 +787,10 @@ def run(doc: Dict[str, Any], store: ArvStore, emit: Optional[Emit] = None, *, st
         if reviewing:
             _phase(doc, emit, "analyst", "AI review", "running")
             try:
+                # The school district of every comp the AI reads. A file made before this was added gets it here.
+                _add_districts(doc, [c for c in doc.get("comps") or [] if c.get("selected") or not c.get("fails")])
+                partial("geocode", doc.get("geocode"))
+                partial("comps", doc.get("comps"))
                 an = analyst.analyze(doc, emit=say)
                 an["at"] = datetime.now(timezone.utc).isoformat()
                 doc["analysis"] = an

@@ -23,7 +23,7 @@ the phase line, and the run goes on with what it has.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
@@ -31,6 +31,7 @@ import requests
 from mangotree.core.logging import logger
 
 from .config import HOUSECANARY_API_KEY, HOUSECANARY_API_SECRET, HTTP_TIMEOUT, REALESTATEAPI_KEY, USER_AGENT
+from . import facts
 from .geocode import haversine_miles
 from .providers import new_comp
 
@@ -118,6 +119,34 @@ def _basement(pi: Dict[str, Any]) -> str:
     return "finished" if fin > 0 or pct >= 50 or "FINISH" in t and "UNFINISH" not in t else "unfinished"
 
 
+def _rooms_below(pi: Dict[str, Any]) -> Dict[str, Any]:
+    """Full and half baths, and the area below grade, from one RealEstateAPI
+    record. ``bathrooms`` there counts full baths only (checked against 40
+    files, 2026-12-18); the half baths are in ``partialBathrooms``. A basement
+    total as large as the whole building is the building, not the basement."""
+    full, half = _i(pi.get("bathrooms")), _i(pi.get("partialBathrooms"))
+    living = _pos(pi.get("livingSquareFeet"))
+    fin, total = _pos(pi.get("basementSquareFeetFinished")), _pos(pi.get("basementSquareFeet"))
+    if total and ((living and total > living * 1.25) or total == _pos(pi.get("buildingSquareFeet"))):
+        total = None
+    if fin and total and fin > total:
+        total = fin
+    none = _basement(pi) == "none"
+    return {"baths_full": full, "baths_half": half, "baths": None if full is None else full + 0.5 * (half or 0),
+            "sqft_below": fin if fin else (0 if none else None), "sqft_below_total": total if total else (0 if none else None)}
+
+
+def _schools(x: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Public schools near the address with their ratings, as the feed gives
+    them. Nearby, not necessarily the assigned ones."""
+    out = []
+    for s in (x.get("schools") or [])[:8]:
+        if isinstance(s, dict) and s.get("name"):
+            out.append({"name": s.get("name"), "grades": s.get("grades"), "type": s.get("type"), "rating": _i(s.get("rating")) or None,
+                        "levels": [k for k, v in (s.get("levels") or {}).items() if v]})
+    return out
+
+
 def reapi_profile(address: str) -> Optional[Dict[str, Any]]:
     """Everything the public record says about the subject, shaped for the
     file. ``facts`` fills blanks in the subject (typed facts win); the rest is
@@ -145,7 +174,7 @@ def reapi_profile(address: str) -> Optional[Dict[str, Any]]:
     if lot_sqft is not None and lot_sqft < 200:   # a parsed "11-6X56" style legal description, not an area
         lot_sqft = None
     facts = {
-        "property_type": ptype, "beds": _i(pi.get("bedrooms")), "baths": _f(pi.get("bathrooms")), "sqft": _pos(pi.get("livingSquareFeet")) or _pos(pi.get("buildingSquareFeet")),
+        "property_type": ptype, "beds": _i(pi.get("bedrooms")), **_rooms_below(pi), "sqft": _pos(pi.get("livingSquareFeet")) or _pos(pi.get("buildingSquareFeet")),
         "lot_sqft": lot_sqft, "year_built": _i(pi.get("yearBuilt")), "stories": _pos(pi.get("stories")), "garage_spaces": _pos(pi.get("parkingSpaces")) if pi.get("garageType") else None,
         "basement": _basement(pi), "pool": bool(pi.get("pool")) if pi.get("pool") is not None else None,
         "heating": pi.get("heatingType"), "cooling": pi.get("airConditioningType"), "roof": pi.get("roofMaterial") or pi.get("roofConstruction"),
@@ -166,10 +195,10 @@ def reapi_profile(address: str) -> Optional[Dict[str, Any]]:
         "mls": {"status": x.get("mlsStatus"), "type": x.get("mlsType"), "listing_price": _f(x.get("mlsListingPrice")), "sold_price": _f(x.get("mlsSoldPrice")),
                 "sold_date": _d(x.get("mlsLastSaleDate")), "listing_date": _d(x.get("mlsListingDate")), "dom": _i(x.get("mlsDaysOnMarket")), "has_photos": x.get("mlsHasPhotos"),
                 "history": mls[:6], "keywords": {k: v for k, v in (x.get("mlsKeywords") or {}).items() if v}},
-        "tax": {"assessed_value": _f(tax.get("assessedValue")), "market_value": _f(tax.get("marketValue")), "annual": _f(tax.get("taxAmount")), "year": tax.get("year") or tax.get("assessmentYear"),
+        "tax": {"assessed_value": _f(tax.get("assessedValue")), "market_value": _f(tax.get("marketValue")), "assessed_land": _f(tax.get("assessedLandValue")) or _f(x.get("assessedLandValue")), "annual": _f(tax.get("taxAmount")), "year": tax.get("year") or tax.get("assessmentYear"),
                 "delinquent_year": tax.get("taxDelinquentYear")},
         "flood": {"zone": x.get("floodZone"), "description": x.get("floodZoneDescription")} if x.get("floodZone") is not None else None,
-        "flags": flags, "units": units,
+        "flags": flags, "units": units, "schools": _schools(x),
         "neighborhood": (x.get("neighborhood") or {}).get("name") if isinstance(x.get("neighborhood"), dict) else x.get("neighborhood"),
     }
 
@@ -214,18 +243,85 @@ def reapi_comps(address: str, subject: Dict[str, Any], *, radius_mi: float, mont
             source="reapi", address=label, lat=_f(c.get("latitude")), lon=_f(c.get("longitude")),
             distance_mi=round(_f(c.get("distance")), 2) if _f(c.get("distance")) is not None else None,
             sale_price=price, sale_date=date, price_basis=basis, listing_price=_f(c.get("mlsListingPrice")) if c.get("mlsListingPrice") else None,
-            property_type=ptype, beds=_i(c.get("bedrooms")), baths=_f(c.get("bathrooms")), sqft=_pos(c.get("squareFeet")), lot_sqft=lot, year_built=_i(c.get("yearBuilt")),
+            property_type=ptype, house_kind=facts.kind_from(c.get("propertyUse")), beds=_i(c.get("bedrooms")), baths=_f(c.get("bathrooms")), baths_full=_i(c.get("bathrooms")), sqft=_pos(c.get("squareFeet")), lot_sqft=lot, year_built=_i(c.get("yearBuilt")),
             note=", ".join(note_bits) or None,
             raw={"reapi_id": c.get("id"), "deed_amount": deed_price, "deed_date": deed_date, "mls_sold_price": mls_price, "mls_sold_date": mls_date,
                  "mls_listing_date": _d(c.get("mlsListingDate")), "mls_listing_price": _f(c.get("mlsListingPrice")), "estimated_value": _f(c.get("estimatedValue")),
                  "open_mortgage_balance": _f(c.get("openMortgageBalance")), "vacant": c.get("vacant"), "cash_buyer": c.get("cashBuyer"), "absentee_owner": c.get("absenteeOwner"),
-                 "county_type": c.get("propertyType"), "land_use": c.get("landUse"), "assessed": _f(c.get("taxAssessedValue"))},
+                 "county_type": c.get("propertyType"), "land_use": c.get("landUse"), "assessed": _f(c.get("taxAssessedValue")),
+                 "property_use": c.get("propertyUse"), "assessed_land": _f(c.get("assessedLandValue"))},
         ))
     for c in comps:
         if c.get("distance_mi") is None and c.get("lat") is not None and subject.get("lat") is not None:
             c["distance_mi"] = round(haversine_miles(subject["lat"], subject["lon"], c["lat"], c["lon"]), 2)
     avm = {"source": "RealEstateAPI AVM", "value": _f(data.get("reapiAvm")), "low": _f(data.get("reapiAvmLow")), "high": _f(data.get("reapiAvmHigh"))} if _f(data.get("reapiAvm")) else None
     return {"comps": comps, "set_aside": set_aside, "avm": avm, "warning": data.get("warning"), "fallback": data.get("fallback"), "returned": len(rows)}
+
+
+_SEARCH_TYPES = {"single_family": "SFR", "condo": "CONDO"}      # rowhouses are coded several ways, so a townhouse is searched without a type
+
+
+def reapi_similar(lat: float, lon: float, subject: Dict[str, Any], *, radius_mi: float, months: int, size_band: float = 0.20, limit: int = 40, count_only: bool = False) -> Any:
+    """Homes that SOLD on the open market within the radius and the months, of
+    about the subject's size above grade (or its bedroom count when no size is
+    known). ``reapi_comps`` returns the nearest sales of any size; this asks for
+    the alike ones (2026-12-18). A count is free; each home returned is one
+    credit."""
+    body: Dict[str, Any] = {"latitude": lat, "longitude": lon, "radius": round(float(radius_mi), 2), "latest_arms_length_sale_amount_min": 10000,
+                            "latest_arms_length_sale_date_min": (datetime.utcnow() - timedelta(days=int(months * 30.4375))).date().isoformat()}
+    if subject.get("property_type") in _SEARCH_TYPES:
+        body["property_type"] = _SEARCH_TYPES[subject["property_type"]]
+    if subject.get("sqft"):
+        body["building_size_min"], body["building_size_max"] = int(subject["sqft"] * (1 - size_band)), int(subject["sqft"] * (1 + size_band))
+    elif subject.get("beds"):
+        body["beds_min"], body["beds_max"] = max(1, int(subject["beds"]) - 1), int(subject["beds"]) + 1
+    if count_only:
+        return _i(_reapi("/v2/PropertySearch", dict(body, count=True)).get("resultCount")) or 0
+    out: List[Dict[str, Any]] = []
+    for x in _reapi("/v2/PropertySearch", dict(body, size=max(1, min(limit, 100)))).get("data") or []:
+        last_ok = x.get("lastSaleArmsLength") is True and (_f(x.get("lastSaleAmount")) or 0) > 10000
+        price = _f(x.get("lastSaleAmount")) if last_ok else _f(x.get("latestArmsLengthSaleAmount"))
+        day = _d(x.get("lastSaleDate")) if last_ok else _d(x.get("latestArmsLengthSaleDate"))
+        addr = (x.get("address") or {}).get("address")
+        if not addr or not price or not day or x.get("MFH5plus") or (str(x.get("propertyType") or "").upper() in ("LAND", "OTHER", "MOBILE") and subject.get("property_type") != "manufactured"):
+            continue
+        la, lo = _f(x.get("latitude")), _f(x.get("longitude"))
+        lot = _pos(x.get("lotSquareFeet"))
+        out.append(new_comp(
+            source="reapi", address=addr, lat=la, lon=lo, distance_mi=round(haversine_miles(lat, lon, la, lo), 2) if la is not None and lo is not None else None,
+            sale_price=price, sale_date=day, price_basis="closed", property_type=_REAPI_TYPES.get(str(x.get("propertyType") or "").upper()), house_kind=facts.kind_from(x.get("propertyUse")),
+            beds=_i(x.get("bedrooms")), baths=_f(x.get("bathrooms")), baths_full=_i(x.get("bathrooms")), sqft=_pos(x.get("squareFeet")), lot_sqft=lot if lot and lot >= 200 else None, year_built=_i(x.get("yearBuilt")),
+            note="cash buyer" if x.get("cashBuyer") else None, raw={"reapi_id": x.get("id"), "estimated_value": _f(x.get("estimatedValue")), "similar_search": True, "property_use": x.get("propertyUse"), "assessed_land": _f(x.get("assessedLandValue"))}))
+    return out
+
+
+def reapi_listings(lat: float, lon: float, subject: Dict[str, Any], *, radius_mi: float, size_band: float = 0.25, limit: int = 25) -> List[Dict[str, Any]]:
+    """Homes of about the subject's size that are for sale, under contract, or
+    were taken off the market unsold, with their days on market. They are read
+    to see what buyers are refusing to pay; they are not comparable sales."""
+    body: Dict[str, Any] = {"latitude": lat, "longitude": lon, "radius": round(float(radius_mi), 2)}
+    if subject.get("property_type") in _SEARCH_TYPES:
+        body["property_type"] = _SEARCH_TYPES[subject["property_type"]]
+    if subject.get("sqft"):
+        body["building_size_min"], body["building_size_max"] = int(subject["sqft"] * (1 - size_band)), int(subject["sqft"] * (1 + size_band))
+    elif subject.get("beds"):
+        body["beds_min"], body["beds_max"] = max(1, int(subject["beds"]) - 1), int(subject["beds"]) + 1
+    out: List[Dict[str, Any]] = []
+    for flag, status, most in (("mls_active", "Active", limit), ("mls_pending", "Pending", 5), ("mls_cancelled", "Taken off unsold", 5)):
+        for x in _reapi("/v2/PropertySearch", dict(body, size=most, **{flag: True})).get("data") or []:
+            price, worth, addr = _f(x.get("mlsListingPrice")), _f(x.get("estimatedValue")), (x.get("address") or {}).get("address")
+            if not addr or not price or price < 10000 or (worth and price < worth * 0.03) or str(x.get("mlsType") or "ForSale") != "ForSale":   # a rent is not an asking price
+                continue
+            la, lo = _f(x.get("latitude")), _f(x.get("longitude"))
+            lot = _pos(x.get("lotSquareFeet"))
+            out.append(new_comp(
+                source="reapi", address=addr, lat=la, lon=lo, distance_mi=round(haversine_miles(lat, lon, la, lo), 2) if la is not None and lo is not None else None,
+                sale_price=price, listing_price=price, sale_date=_d(x.get("mlsLastStatusDate")) or _d(x.get("mlsListingDate")), price_basis="listed", dom=_i(x.get("mlsDaysOnMarket")),
+                property_type=_REAPI_TYPES.get(str(x.get("propertyType") or "").upper()), house_kind=facts.kind_from(x.get("propertyUse")), beds=_i(x.get("bedrooms")), baths=_f(x.get("bathrooms")), baths_full=_i(x.get("bathrooms")),
+                sqft=_pos(x.get("squareFeet")), lot_sqft=lot if lot and lot >= 200 else None, year_built=_i(x.get("yearBuilt")),
+                raw={"reapi_id": x.get("id"), "estimated_value": worth, "mls_status": status, "mls_listing_date": _d(x.get("mlsListingDate")), "mls_status_date": _d(x.get("mlsLastStatusDate")),
+                     "owner_paid": _f(x.get("lastSaleAmount")) or None, "owner_bought": _d(x.get("lastSaleDate"))}))
+    return out
 
 
 def reapi_evidence(comp: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -246,6 +342,13 @@ def reapi_evidence(comp: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if not x:
         return None
     pi = x.get("propertyInfo") or {}
+    # Detached or attached, and what the assessor puts on the land: the nearest-sales feed carries neither.
+    kind = facts.kind_from(pi.get("propertyUse") or (x.get("lotInfo") or {}).get("propertyUse"))
+    if kind:
+        comp["house_kind"] = kind
+    land_value = _f((x.get("taxInfo") or {}).get("assessedLandValue"))
+    if land_value and isinstance(comp.get("raw"), dict):
+        comp["raw"]["assessed_land"] = land_value
     sales = sorted((_sale(s) for s in (x.get("saleHistory") or [])), key=lambda s: s.get("date") or "", reverse=True)
     mls = sorted((_mls_event(m) for m in (x.get("mlsHistory") or [])), key=lambda m: m.get("date") or "", reverse=True)
     # The sale on the grid is the latest one; its arm's-length flag decides whether it is a market price.
@@ -265,6 +368,12 @@ def reapi_evidence(comp: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         src = {"sqft": _pos(pi.get("livingSquareFeet")) or _pos(pi.get("buildingSquareFeet")), "beds": _i(pi.get("bedrooms")), "baths": _f(pi.get("bathrooms")), "year_built": _i(pi.get("yearBuilt"))}[k]
         if comp.get(k) in (None, 0) and src:
             comp[k] = src
+    below = _rooms_below(pi)
+    if below["baths_full"] is not None and below["baths_half"] is not None and (comp.get("source") == "reapi" or comp.get("baths") in (None, 0)):
+        comp["baths_full"], comp["baths_half"], comp["baths"] = below["baths_full"], below["baths_half"], below["baths"]
+    for k in ("sqft_below", "sqft_below_total"):
+        if comp.get(k) is None and below[k] is not None:
+            comp[k] = below[k]
     flip = None
     if latest and prior_sale and latest.get("date") and prior_sale.get("date"):
         try:
@@ -277,6 +386,7 @@ def reapi_evidence(comp: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             pass
     ev = {
         "latest_sale": latest, "prior_sale": prior_sale, "resale_within_24_months": flip,
+        "sales": [{k: s.get(k) for k in ("date", "price", "arms_length", "transaction_type")} for s in sales[:5]],
         "mls_closed": closed, "mls_listing": listed, "mls_events": mls[:5], "mls_has_photos": x.get("mlsHasPhotos"),
         "county_condition": pi.get("buildingCondition"), "vacant": x.get("vacant"), "owner_occupied": x.get("ownerOccupied"),
         "flags": {k: True for k in ("preForeclosure", "auction", "bankOwned", "taxLien", "deathTransfer", "inherited", "quitClaim", "cashBuyer", "investorBuyer", "corporateOwned") if x.get(k)},
@@ -344,10 +454,14 @@ def hc_details(address: str, *, details: Dict[str, Any]) -> Dict[str, Any]:
     ptype = _HC_TYPES.get(str(hc.get("property_type") or "").upper()) or _HC_TYPES.get(str(pr.get("property_type") or "").upper())
     has_b = pick("basement", "has")
     fin = _f(pick("basement", "finished_pct")) or 0
-    basement = "unknown" if has_b is None else ("none" if not has_b else ("finished" if fin >= 50 else "unfinished"))
+    basement = "unknown" if has_b is None else ("none" if not has_b else ("finished" if fin >= 50 or (_f(pick("living_area_below_grade")) or 0) > 0 else "unfinished"))
+    # The living area here includes a finished basement (837 Yates St: 1,940 = 988 above + 952 below), so the
+    # above-grade figure comes first. Its bath total counts a half bath as one; the parts are kept beside it.
+    above, below = _pos(pick("living_area_above_grade")), _f(pick("living_area_below_grade"))
     return {
+        "sqft_above": above, "sqft_below": below, "sqft_total": _pos(pick("living_area")), "baths_full": _i(pick("bathrooms", "full")), "baths_half": _i(pick("bathrooms", "partial")),
         "condition": _grade(hc.get("condition_class")), "county_condition": pr.get("building_condition_code"), "building_quality": pick("building_quality"),
-        "sqft": _pos(pick("living_area")) or _pos(pick("living_area_above_grade")), "beds": _i(pick("bedrooms")), "baths": _f(pick("bathrooms", "total")) or _f(pick("bathrooms", "full")),
+        "sqft": above or _pos(pick("living_area")), "beds": _i(pick("bedrooms")), "baths": _f(pick("bathrooms", "total")) or _f(pick("bathrooms", "full")),
         "year_built": _i(pick("year_built")), "lot_sqft": _pos(pick("lot_size")), "stories": _pos(pick("stories")), "property_type": ptype,
         "garage_spaces": _pos(pick("parking", "garage")), "parking": pick("parking", "description"), "basement": basement, "pool": hc.get("pool") if hc.get("pool") is not None else pr.get("pool"),
         "heating": ", ".join(hc.get("heating") or pr.get("heating") or []) or None, "cooling": ", ".join(hc.get("cooling") or pr.get("cooling") or []) or None,
@@ -422,6 +536,9 @@ def apply_hc_to_comp(comp: Dict[str, Any], hc: Dict[str, Any]) -> List[str]:
         if comp.get(k) in (None, 0) and hc.get(k):
             comp[k] = hc[k]
             changed.append(k)
+    if comp.get("sqft_below") is None and hc.get("sqft_below") is not None:
+        comp["sqft_below"] = hc["sqft_below"]
+        changed.append("below-grade area")
     if comp.get("basement") in (None, "unknown") and hc.get("basement") not in (None, "unknown"):
         comp["basement"] = hc["basement"]
         changed.append("basement")
@@ -441,13 +558,15 @@ def apply_hc_to_comp(comp: Dict[str, Any], hc: Dict[str, Any]) -> List[str]:
             if same and comp.get("price_basis") != "closed":
                 comp["price_basis"] = "closed"
                 comp["sale_date"] = top.get("date") or comp.get("sale_date")
+                comp["months_since_sale"] = None
                 changed.append("closed price confirmed")
             elif not same and comp.get("price_basis") != "closed" and top.get("date") and top["date"] >= (comp.get("sale_date") or "")[:10]:
                 comp["sale_price"], comp["sale_date"], comp["price_basis"] = top["price"], top["date"], "closed"
+                comp["months_since_sale"] = None
                 changed.append("closed price from the deed")
         if top and comp.get("arms_length") is None:
             comp["arms_length"] = True
         if not arms and sales and comp.get("arms_length") is None and sales[0].get("event") and "arms" not in str(sales[0]["event"]):
             comp["arms_length"] = False
-    comp["hc"] = {k: hc.get(k) for k in ("condition", "county_condition", "building_quality", "sqft", "beds", "baths", "year_built", "units", "match")}
+    comp["hc"] = {k: hc.get(k) for k in ("condition", "county_condition", "building_quality", "sqft", "sqft_below", "sqft_total", "beds", "baths", "year_built", "units", "match")}
     return changed

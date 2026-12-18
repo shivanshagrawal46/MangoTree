@@ -24,6 +24,9 @@ export function ShortlistPanel({ doc, onRerun, running }: { doc: AnalysisDoc; on
   const hc = doc.housecanary;
   const [showRejected, setShowRejected] = React.useState(false);
   if (!sl && !hc) return null;
+  const ev = sl?.evidence;
+  const left = [ev?.asking_left_out ? `${ev.asking_left_out} asking price${ev.asking_left_out === 1 ? "" : "s"} left out` : null, ev?.other_district ? `${ev.other_district} in another school district left out` : null,
+    ev?.turned ? `${ev.turned} listing${ev.turned === 1 ? "" : "s"} had since sold and count at the sold price` : null].filter(Boolean);
   const graded = Object.values(hc?.comps || {}).filter((x) => x?.condition).length;
   return (
     <Card className="p-4 space-y-3">
@@ -35,10 +38,13 @@ export function ShortlistPanel({ doc, onRerun, running }: { doc: AnalysisDoc; on
         </div>
       </div>
       <div className="grid gap-2 sm:grid-cols-3 text-[12px]">
-        <Step n={1} title="Rules" body={`${doc.valuation?.selection?.qualified ?? "—"} of ${doc.valuation?.selection?.candidates ?? doc.comps.length} nearby sales passed distance, recency, size, type and the arm's-length test.`} />
+        <Step n={1} title="Rules" body={ev && sl
+          ? (ev.kind === "sold" ? `${ev.radius_mi ? `Searched ${ev.radius_mi} mile${ev.radius_mi === 1 ? "" : "s"} and ${ev.months} months. ` : ""}${doc.comps.length} homes found; the ${sl.candidates} sold homes most like this one went to the analyst${ev.alike != null ? ` (${ev.alike} of similar size in the same school district)` : ""}.${left.length ? ` ${left.join("; ")}.` : ""}` : `${doc.comps.length} homes found nearby and none of them sold, so asking prices are used at a very low weight.`)
+          : `${doc.valuation?.selection?.qualified ?? "—"} of ${doc.valuation?.selection?.candidates ?? doc.comps.length} nearby sales passed distance, recency, size, type and the arm's-length test.`} />
         <Step n={2} title="Analyst (Opus 5.5)" body={sl ? `Read deed and MLS history for ${sl.candidates} candidates and kept ${sl.picks.length}; set ${sl.rejected.length} aside with a reason each.` : "Not run."} />
         <Step n={3} title="HouseCanary" body={hc ? `Graded ${graded} of ${Object.keys(hc.comps || {}).length} picks C1–C6 and checked the deed price${hc.subject?.condition ? `; subject graded ${hc.subject.condition}` : ""}.` : "Not run."} />
       </div>
+      {ev?.trouble?.length ? <div className="text-[12px] text-critical">The search for similar homes did not run: {ev.trouble[0]}. The comps are thinner than they should be.</div> : null}
       {sl?.notes && <div className="text-[12.5px] leading-relaxed border-l-2 border-accent/50 pl-3">{sl.notes}</div>}
       {sl?.picks?.length ? (
         <ol className="space-y-1 text-[12px]">
@@ -108,7 +114,7 @@ export function CompEvidence({ c }: { c: Comp }) {
           <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-muted">
             <span>grade <b className="text-fg">{hc.condition || "—"}</b></span>
             {hc.county_condition && <span>county says <b className="text-fg">{hc.county_condition}</b></span>}
-            {hc.sqft ? <span>living area <b className="text-fg tnum">{num(hc.sqft)}</b> sqft</span> : <span>no living area on file</span>}
+            {hc.sqft ? <span>above grade <b className="text-fg tnum">{num(hc.sqft)}</b> sqft{hc.sqft_below ? <>, below <b className="text-fg tnum">{num(hc.sqft_below)}</b></> : null}</span> : <span>no living area on file</span>}
             {hc.beds != null && <span>{hc.beds} bd / {hc.baths ?? "—"} ba</span>}
             {hc.year_built && <span>built {hc.year_built}</span>}
             {c.hc_sale?.price ? <span>deed {money(c.hc_sale.price)} on {short(c.hc_sale.date)}</span> : null}
@@ -159,6 +165,13 @@ export function PropertyFile({ doc }: { doc: AnalysisDoc }) {
         {p?.estimated_value != null && <Row k="Record AVM · equity" v={`${money(p.estimated_value)} · ${p.equity_pct != null ? `${num(p.equity_pct)}%` : "—"}`} />}
         {p?.apn && <Row k="Parcel" v={`${p.apn}${p.legal_description ? ` · ${p.legal_description}` : ""}`} />}
       </div>
+      {(p?.schools?.length || 0) > 0 && (
+        <div>
+          <div className="text-[11px] uppercase tracking-wide text-muted font-medium mb-1">Schools nearby{doc.geocode?.school_district ? ` · ${doc.geocode.school_district.name}` : ""}</div>
+          <ul className="space-y-0.5 text-[12px]">{p!.schools!.map((s, i) => <li key={i} className="flex flex-wrap gap-x-2 text-muted"><span className="text-fg">{s.name}</span><span>{[s.type, s.grades].filter(Boolean).join(" · ")}</span>{s.rating ? <span className="tnum text-fg">rating {s.rating}/10</span> : <span>not rated</span>}</li>)}</ul>
+          <div className="text-[10.5px] text-muted mt-1">Near the address, not necessarily the assigned schools.</div>
+        </div>
+      )}
       {flags.length > 0 && <div className="flex flex-wrap gap-1">{flags.map((f) => <Pill key={f} tone={["preForeclosure", "auction", "bankOwned", "taxLien", "lien", "judgment"].includes(f) ? "critical" : f === "vacant" ? "high" : "neutral"}>{f.replace(/([A-Z])/g, " $1").toLowerCase()}</Pill>)}</div>}
       {mortgages.length > 0 && (
         <div>

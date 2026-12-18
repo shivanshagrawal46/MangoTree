@@ -59,12 +59,12 @@ class RerunBody(BaseModel):
     stages: List[str] = ["comps", "analyst"]
 
 
-_COMP_EDITABLE = ("address", "sale_price", "sale_date", "price_basis", "listing_price", "dom", "property_type", "beds", "baths", "sqft", "lot_sqft",
+_COMP_EDITABLE = ("address", "sale_price", "sale_date", "price_basis", "listing_price", "dom", "property_type", "beds", "baths", "baths_full", "baths_half", "sqft", "sqft_below", "lot_sqft",
                   "year_built", "garage_spaces", "basement", "pool", "condition", "url", "note", "included", "manual_adjustments", "lat", "lon")
 
 
 def install(app, mongo, jobs) -> None:
-    from mangotree.arv import config as cfg, documents as documents_mod, pipeline, providers, report
+    from mangotree.arv import config as cfg, documents as documents_mod, facts, pipeline, providers, report
     from mangotree.arv.geocode import GeocodeError, geocode
     from mangotree.arv.store import ArvStore
     store = ArvStore(mongo)
@@ -233,10 +233,9 @@ def install(app, mongo, jobs) -> None:
     def arv_patch(aid: str, body: PatchBody, user=CurrentArvUser):
         doc = _get(aid, user)
         if body.subject is not None:
-            merged = {**doc["subject"], **{k: v for k, v in body.subject.items()}}
-            doc["subject"] = pipeline.clean_subject(merged)
+            doc["subject"] = pipeline.merge_subject(doc["subject"], body.subject)
             doc["subject"]["lat"], doc["subject"]["lon"] = (doc.get("geocode") or {}).get("lat"), (doc.get("geocode") or {}).get("lon")
-            doc["subject_input"] = pipeline.clean_subject({**doc.get("subject_input", {}), **body.subject})
+            doc["subject_input"] = pipeline.merge_subject(doc.get("subject_input") or {}, body.subject)
         if body.assumptions is not None:
             doc["assumptions"] = {**(doc.get("assumptions") or {}), **body.assumptions}
         if body.rehab is not None:
@@ -256,6 +255,8 @@ def install(app, mongo, jobs) -> None:
                 for k, v in edit.items():
                     if k in _COMP_EDITABLE:
                         c[k] = v
+                if ("baths_full" in edit or "baths_half" in edit) and "baths" not in edit:
+                    c["baths"] = facts.total_baths(c.get("baths_full"), c.get("baths_half"))
                 c["edited_by"] = user["user_id"]
         pipeline.recompute(doc)
         store.save(doc)
@@ -266,6 +267,8 @@ def install(app, mongo, jobs) -> None:
         doc = _get(aid, user)
         c = providers.new_comp(**{k: v for k, v in (body.comp or {}).items() if k in _COMP_EDITABLE})
         c["source"] = "manual"
+        if c.get("baths") is None:
+            c["baths"] = facts.total_baths(c.get("baths_full"), c.get("baths_half"))
         c["included"] = True if c.get("included") is None else c["included"]
         c["added_by"] = user["user_id"]
         if c.get("lat") is None and c.get("address"):
@@ -420,8 +423,8 @@ def install(app, mongo, jobs) -> None:
         if body.what == "facts":
             facts = ex.get("subject_facts") or {}
             keys = [k for k in (body.keys or list(facts.keys())) if k in facts]
-            subj = dict(doc["subject"])
-            sources = dict(subj.get("fact_sources") or {})
+            subj: Dict[str, Any] = {}
+            sources = dict(doc["subject"].get("fact_sources") or {})
             for k in keys:
                 if k == "property_taxes_annual":
                     doc["assumptions"] = {**(doc.get("assumptions") or {}), "property_taxes_annual": facts[k], "property_taxes_basis": rec.get("filename")}
@@ -429,7 +432,7 @@ def install(app, mongo, jobs) -> None:
                 subj[k] = facts[k]
                 sources[k] = rec.get("filename") or doc_id
             subj["fact_sources"] = sources
-            doc["subject"] = pipeline.clean_subject(subj)
+            doc["subject"] = pipeline.merge_subject(doc["subject"], subj)
             doc["subject"]["lat"], doc["subject"]["lon"] = (doc.get("geocode") or {}).get("lat"), (doc.get("geocode") or {}).get("lon")
         elif body.what == "rehab":
             lines = documents_mod.rehab_lines_from(rec)

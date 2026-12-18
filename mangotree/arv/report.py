@@ -42,6 +42,28 @@ def _md(s: str) -> str:
     return t.replace("\n", "<br/>")
 
 
+def _bath_parts(x: Dict[str, Any], tail: str = "") -> List[Any]:
+    from .facts import split_baths
+    full, half = x.get("baths_full" + tail), x.get("baths_half" + tail)
+    if full is None and half is None:
+        full, half = split_baths(x.get("baths" + tail))
+    elif full is None:
+        full = split_baths(x.get("baths" + tail))[0]
+    elif half is None and x.get("baths" + tail) is not None:
+        half = split_baths(x.get("baths" + tail))[1] or None      # a feed that counts full baths only says nothing about half baths
+    return [full, half]
+
+
+def _baths(x: Dict[str, Any], tail: str = "", words: bool = False) -> Optional[str]:
+    """"2+1" (full + half) for a table, "2 full, 1 half ba" in a sentence."""
+    full, half = _bath_parts(x, tail)
+    if full is None:
+        return None if words else "—"
+    if words:
+        return "%d full%s ba" % (full, (", %d half" % half) if half else "")
+    return "%d%s" % (full, ("+%d" % half) if half else "")
+
+
 # ================================================================== PDF
 def pdf(doc: Dict[str, Any], *, user_name: str = "") -> bytes:
     from reportlab.lib import colors
@@ -78,12 +100,20 @@ def pdf(doc: Dict[str, Any], *, user_name: str = "") -> bytes:
     story.append(Spacer(1, 6))
     facts = " · ".join(x for x in [
         (subj.get("property_type") or "").replace("_", " ") or None,
-        ("%s bd" % subj["beds"]) if subj.get("beds") is not None else None, ("%s ba" % subj["baths"]) if subj.get("baths") is not None else None,
-        ("%s sqft" % _n(subj.get("sqft"))) if subj.get("sqft") else None, ("lot %s sqft" % _n(subj.get("lot_sqft"))) if subj.get("lot_sqft") else None,
+        ("%s bd" % subj["beds"]) if subj.get("beds") is not None else None, _baths(subj, words=True),
+        ("%s sqft above grade" % _n(subj.get("sqft"))) if subj.get("sqft") else None, ("%s sqft finished below grade" % _n(subj.get("sqft_below"))) if subj.get("sqft_below") else None, ("lot %s sqft" % _n(subj.get("lot_sqft"))) if subj.get("lot_sqft") else None,
         ("built %s" % subj["year_built"]) if subj.get("year_built") else None,
         (("condition today %s" % subj["condition_current"]) if subj.get("condition_current") else None) if as_is
         else (("as repaired %s" % subj.get("condition_after")) if subj.get("condition_after") else None)] if x)
     story.append(P(facts, st["p"]))
+    if not as_is:
+        after = " · ".join(x for x in [("%s bd" % subj["beds_after"]) if subj.get("beds_after") else None, _baths(subj, "_after", words=True) if subj.get("baths_after") is not None else None,
+                                       ("%s sqft above grade" % _n(subj["sqft_after"])) if subj.get("sqft_after") else None,
+                                       ("%s sqft finished below grade" % _n(subj["sqft_below_after"])) if subj.get("sqft_below_after") is not None else None] if x)
+        if after:
+            story.append(P("After the work: " + after, st["p"]))
+    if geo.get("school_district"):
+        story.append(P("School district: " + _esc(geo["school_district"].get("name")), st["p"]))
     story.append(Spacer(1, 8))
     # The ARV the file is underwritten on: the AI analyst's opinion once the
     # review has run (``doc["arv"]``), else the engine's sales comparison.
@@ -92,7 +122,7 @@ def pdf(doc: Dict[str, Any], *, user_name: str = "") -> bytes:
     head = [[P("<b>ARV (%s)</b>" % ("AI analyst" if ai_based else "sales comparison"), st["p"]), P("<b>Range</b>", st["p"]), P("<b>Confidence</b>", st["p"]),
              P("<b>%s</b>" % ("Engine (sales comparison)" if ai_based else "Analyst opinion"), st["p"]), P("<b>Recommended MAO</b>", st["p"])],
             [P(_m(fa.get("value")), st["big"]), P("%s – %s" % (_m(fa.get("low")), _m(fa.get("high"))), st["p"]),
-             P("%s (%s/100, ±%s%%)" % (_esc(conf.get("label")), conf.get("score"), conf.get("band_pct")) if ai_based is False else _esc(an.get("confidence") or conf.get("label")), st["p"]),
+             P("%s (%s/100, ±%s%%)" % (_esc(conf.get("label")), conf.get("score"), conf.get("band_pct")) if ai_based is False else _esc(str(an.get("confidence") or conf.get("label") or "").replace("_", " ")), st["p"]),
              P("%s<br/>%s – %s" % (_m(v.get("arv")), _m(v.get("arv_low")), _m(v.get("arv_high"))) if ai_based else ("%s<br/>%s – %s" % (_m(an.get("arv_opinion")), _m(an.get("arv_low")), _m(an.get("arv_high"))) if an else "—"), st["p"]),
              P("%s<br/><font size=6.5 color='#6b6b76'>on the %s ARV</font>" % (_m((uw.get("mao") or {}).get("recommended")), "AI" if ai_based else "engine"), st["p"])]]
     if as_is:
@@ -119,7 +149,7 @@ def pdf(doc: Dict[str, Any], *, user_name: str = "") -> bytes:
         rows.append([str(i), P(_esc(c.get("address")) + ("<br/><font size=6.5 color='#6b6b76'>%s%s</font>" % (_esc(c.get("source")), (", " + _esc(c.get("price_basis"))) if c.get("price_basis") != "closed" else "")), st["p"]),
                      _n(c.get("distance_mi"), nd=2), _esc((c.get("sale_date") or "")[:7]), _m(c.get("sale_price")), _n(c.get("sqft")),
                      _n((c.get("sale_price") or 0) / c["sqft"], nd=0) if c.get("sqft") and c.get("sale_price") else "—",
-                     "%s/%s" % (c.get("beds", "—"), c.get("baths", "—")), str(c.get("year_built") or "—"),
+                     "%s/%s" % (c.get("beds", "—"), _baths(c)), str(c.get("year_built") or "—"),
                      "%s (%s%%)" % (_m(a.get("net")), a.get("net_pct")), _m(a.get("adjusted_price")), "%s%%" % c.get("weight", "—")])
     t = Table(rows, colWidths=[6 * mm, 48 * mm, 10 * mm, 13 * mm, 17 * mm, 11 * mm, 11 * mm, 11 * mm, 10 * mm, 22 * mm, 17 * mm, 10 * mm], repeatRows=1)
     t.setStyle(TableStyle([("FONTSIZE", (0, 0), (-1, -1), 7.2), ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1f6f5f")), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
@@ -242,6 +272,27 @@ def pdf(doc: Dict[str, Any], *, user_name: str = "") -> bytes:
             story.append(P("<b>Opinion of value %s (%s – %s), %s confidence.</b> %s" % (_m(an.get("arv_opinion")), _m(an.get("arv_low")), _m(an.get("arv_high")), _esc(an.get("confidence")), _esc(an.get("confidence_reason"))), st["p"]))
         if an.get("as_is_opinion") and not as_is:
             story.append(P("<b>As-is value today %s (%s – %s), before any work.</b> %s" % (_m(an.get("as_is_opinion")), _m(an.get("as_is_low")), _m(an.get("as_is_high")), _esc(an.get("as_is_basis") or "")), st["p"]))
+        for k in ("market_effect", "school_district_note"):
+            if an.get(k):
+                story.append(P("<b>%s:</b> %s" % ("Market" if k == "market_effect" else "School district", _md(an[k])), st["p"]))
+        if an.get("grid"):
+            story.append(P("The analyst's own grid", st["h2"]))
+            byid = {c["comp_id"]: c for c in doc.get("comps") or []}
+            rows = [["Comp", "Sold for", "Time", "Above gr.", "Below gr.", "Full ba", "Half ba", "Condition", "Age", "Other", "Adjusted", "Weight"]]
+            for g in an["grid"]:
+                c = byid.get(g.get("comp_id")) or (dict(an.get("own_sale") or {}, address="This house itself") if g.get("comp_id") == "own_sale" else {})
+                rows.append([P(_esc((c.get("address") or g.get("comp_id") or "").split(",")[0]), st["small"]), _m(c.get("sale_price"))] +
+                            [_n(g.get(k)) if g.get(k) else "—" for k in ("time_adjustment", "above_grade_adjustment", "below_grade_adjustment", "full_bath_adjustment", "half_bath_adjustment", "condition_adjustment", "age_adjustment", "other_adjustment")] +
+                            [_m(g.get("adjusted_price")), "%s%%" % _n(g.get("weight_pct"))])
+            t = Table(rows, colWidths=[34 * mm, 18 * mm] + [13 * mm] * 8 + [18 * mm, 11 * mm], repeatRows=1)
+            t.setStyle(TableStyle([("FONTSIZE", (0, 0), (-1, -1), 7.2), ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#efede8")), ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#e6e3dc")),
+                                   ("ALIGN", (1, 0), (-1, -1), "RIGHT"), ("VALIGN", (0, 0), (-1, -1), "TOP")]))
+            story.append(t)
+            gc = an.get("grid_check") or {}
+            if gc.get("weighted_value"):
+                if (an.get("listing_review") or {}).get("what_they_show"):
+                    story.append(P("<b>Homes for sale:</b> " + _md(an["listing_review"]["what_they_show"]), st["p"]))
+                story.append(P("Weighted result %s." % _m(gc["weighted_value"]) + ((" Still open: " + _esc(" ".join(gc.get("problems") or []))) if gc.get("problems") else ""), st["small"]))
         for para in str(an.get("summary") or "").split("\n\n"):
             if para.strip():
                 story.append(P(_md(para.strip()), st["p"]))
@@ -251,6 +302,10 @@ def pdf(doc: Dict[str, Any], *, user_name: str = "") -> bytes:
             for n in an["comp_notes"]:
                 c = idx.get(n.get("comp_id")) or {}
                 story.append(P("<b>%s</b> — %s: %s" % (_esc(c.get("address") or n.get("comp_id")), _esc(n.get("verdict")), _md(n.get("note") or "")), st["p"]))
+        if an.get("checked"):
+            story.append(P("What was checked", st["h2"]))
+            for x in an["checked"]:
+                story.append(P("<b>%s</b> (%s): %s" % (_esc(str(x.get("item") or "").replace("_", " ").capitalize()), _esc({"none": "no change", "unknown": "not known"}.get(x.get("effect"), x.get("effect"))), _md(x.get("finding") or "")), st["small"]))
         if an.get("adjustment_critique"):
             story.append(P("On the adjustments", st["h2"]))
             for x in an["adjustment_critique"]:
@@ -399,7 +454,7 @@ def xlsx(doc: Dict[str, Any]) -> bytes:
 
     # comps sheet
     wc = wb.create_sheet("Comps")
-    head = ["#", "Used", "Source", "Address", "Distance (mi)", "Sale date", "Sale price", "Price basis", "Sqft", "$/sqft", "Beds", "Baths", "Year built", "Lot sqft", "Condition", "Similarity", "Net adj", "Net %", "Gross %", "Adjusted price", "Weight %", "URL"]
+    head = ["#", "Used", "Source", "Address", "Distance (mi)", "Sale date", "Sale price", "Price basis", "Sqft above grade", "$/sqft", "Finished sqft below grade", "Beds", "Full baths", "Half baths", "School district", "Year built", "Lot sqft", "Condition", "Similarity", "Net adj", "Net %", "Gross %", "Adjusted price", "Weight %", "URL"]
     wc.append(head)
     for c in wc[1]:
         c.font = hdr
@@ -407,7 +462,7 @@ def xlsx(doc: Dict[str, Any]) -> bytes:
     for i, c in enumerate(doc.get("comps") or [], 1):
         adj = c.get("adjustment") or {}
         wc.append([i, "yes" if c.get("selected") else "", c.get("source"), c.get("address"), c.get("distance_mi"), c.get("sale_date"), c.get("sale_price"), c.get("price_basis"), c.get("sqft"),
-                   round(c["sale_price"] / c["sqft"], 1) if c.get("sqft") and c.get("sale_price") else None, c.get("beds"), c.get("baths"), c.get("year_built"), c.get("lot_sqft"), c.get("condition"),
+                   round(c["sale_price"] / c["sqft"], 1) if c.get("sqft") and c.get("sale_price") else None, c.get("sqft_below"), c.get("beds"), *_bath_parts(c), (c.get("school_district") or {}).get("name"), c.get("year_built"), c.get("lot_sqft"), c.get("condition"),
                    c.get("similarity"), adj.get("net"), adj.get("net_pct"), adj.get("gross_pct"), adj.get("adjusted_price"), c.get("weight"), c.get("url")])
     for col in wc.columns:
         wc.column_dimensions[col[0].column_letter].width = max(10, min(50, max(len(str(x.value or "")) for x in col) + 2))

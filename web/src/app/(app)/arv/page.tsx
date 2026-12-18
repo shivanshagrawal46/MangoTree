@@ -12,7 +12,7 @@ import { ArrowRight, Calculator, FileText, Loader2, MapPin, Search, Sparkles, Tr
 import { toast } from "sonner";
 import { Button, Card } from "@/components/arv/ui";
 import { money, ago } from "@/lib/utils";
-import { arvApi, GRADE_TONE, PROPERTY_TYPE_LABEL, type AnalysisSummary, type PropertyType } from "@/lib/arv";
+import { analystGrade, arvApi, GRADE_TONE, PROPERTY_TYPE_LABEL, type AnalysisSummary, type PropertyType } from "@/lib/arv";
 import { Pill } from "@/components/arv/bits";
 
 /** The ARV a file is read on: the AI analyst's opinion once the review has run, else the engine's sales comparison. */
@@ -23,6 +23,11 @@ function fileArv(it: AnalysisSummary): { arv: number; arv_low?: number | null; a
   if (an?.arv_opinion) return { arv: an.arv_opinion, arv_low: an.arv_low || an.arv_opinion, arv_high: an.arv_high || an.arv_opinion, ai: true };
   const v = it.valuation;
   return { arv: v?.arv || 0, arv_low: v?.arv_low, arv_high: v?.arv_high, ai: false };
+}
+
+/** The grade that goes with that number: the AI's once it has reviewed the file, else the engine's. The same grade the file itself shows. */
+function fileGrade(it: AnalysisSummary): { score: number; grade: string } | null {
+  return (fileArv(it).ai ? analystGrade(it.analysis?.confidence) : null) || it.valuation?.confidence || null;
 }
 
 export default function ArvPage() {
@@ -52,7 +57,7 @@ export default function ArvPage() {
   const ours = (i: AnalysisSummary) => !isRkb || i.created_side !== "contractor";
   const running = items.filter((i) => ours(i) && (i.status === "running" || i.status === "queued")).length;
   const valued = items.filter((i) => i.valuation?.arv);
-  const strong = valued.filter((i) => ["A", "B"].includes(i.valuation?.confidence?.grade || "")).length;
+  const strong = valued.filter((i) => ["A", "B"].includes(fileGrade(i)?.grade || "")).length;
   const shown = items.filter((i) => (filter === "all" ? ours(i) : filter === "roi" ? i.created_side === "contractor" : filter === "running" ? ours(i) && (i.status === "running" || i.status === "queued") : ours(i) && i.status === filter))
     .filter((i) => !q.trim() || `${i.geocode?.formatted || i.subject?.address || ""} ${i.label || ""} ${i.created_by_name || ""}`.toLowerCase().includes(q.trim().toLowerCase()));
 
@@ -100,7 +105,7 @@ export default function ArvPage() {
     },
     { title: "Max offer", key: "mao", width: 110, align: "right", sorter: (a, b) => (a.underwriting?.mao?.recommended || 0) - (b.underwriting?.mao?.recommended || 0), render: (_, it) => <span className="text-[13px] font-semibold tnum">{money(it.underwriting?.mao?.recommended, true)}</span> },
     { title: "Rehab", key: "rehab", width: 100, align: "right", sorter: (a, b) => (a.rehab_budget?.total || 0) - (b.rehab_budget?.total || 0), render: (_, it) => <span className="text-[13px] tnum text-muted">{money(it.rehab_budget?.total, true)}</span> },
-    { title: "Grade", key: "grade", width: 100, align: "right", sorter: (a, b) => (a.valuation?.confidence?.score || 0) - (b.valuation?.confidence?.score || 0), render: (_, it) => { const c = it.valuation?.confidence; return c ? <Pill tone={GRADE_TONE[c.grade] || "neutral"}>{c.grade} · {c.score}</Pill> : <span className="text-faint text-[11px]">—</span>; } },
+    { title: "Grade", key: "grade", width: 100, align: "right", sorter: (a, b) => (fileGrade(a)?.score || 0) - (fileGrade(b)?.score || 0), render: (_, it) => { const c = fileGrade(it); return c ? <Pill tone={GRADE_TONE[c.grade] || "neutral"}>{c.grade} · {c.score}</Pill> : <span className="text-faint text-[11px]">—</span>; } },
     { title: "Who · when", key: "who", width: 190, align: "right", sorter: (a, b) => String(a.created_at).localeCompare(String(b.created_at)),
       // A file a contractor account started (Wes, via his login) is marked so RKB can tell its own searches from his at a glance.
       render: (_, it) => <span className="text-[11px] text-muted inline-flex items-center gap-1.5 justify-end">{it.created_side === "contractor" && <Pill tone="high">searched by {it.created_org_name || "contractor"}</Pill>}<span>{it.created_by_name} · {ago(it.created_at)}</span></span> },

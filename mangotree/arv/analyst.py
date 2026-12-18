@@ -17,6 +17,12 @@ The structured calls use a tool schema (``_structured``), never hand-written
 JSON. The model id and effort come from ``config``. Documents attached to the
 file (``documents.py``) are read once at upload and their digests go to the
 model with everything else.
+
+The AI's value is the number RKB uses, so since 2026-12-18 it works to fixed
+rules (``RULES``): sold homes only, the same school district, above and below
+grade apart, full and half baths apart, and the ZIP's market direction. The
+facts for them come from ``facts.py``, and its own grid is checked in code; a
+review that breaks a rule is sent back once with what is wrong.
 """
 from __future__ import annotations
 
@@ -32,6 +38,7 @@ from mangotree.core.usage import METER
 
 from . import config as cfg
 from . import documents as documents_mod
+from . import facts
 from .providers import new_comp
 
 _CLIENT: Optional[anthropic.Anthropic] = None
@@ -70,9 +77,59 @@ Standards you hold the file to
 
 Write for the CEO who will decide whether to fund. Every sentence carries a number or a decision. The single most important caveat comes first."""
 
+#: What the extra facts in the file are and how to read them (2026-12-18). They are
+#: facts for the analyst's own judgement, not weights or deductions to apply: a
+#: version that forced those came out further from the real sale prices.
+RULES = """
+
+YOU ARE THE APPRAISER ON THIS FILE. RKB puts its own money into a house on the number you sign. Too high and the money is lost; too low and a good deal is turned away. Work as a careful licensed appraiser works: look at the house from every side, go through the whole checklist, follow up anything that does not fit (a date, a size, a price, a day count), and never pass over something in the file that could change the number. When you notice a doubt that argues for a lower value, act on it in the number; do not only mention it. If the file does not say something important, say that it is missing and what it could cost.
+
+THE FACTS IN THIS FILE AND HOW TO READ THEM. Use your own judgement: pick the few strongest pieces of evidence, weigh them as you see fit, and aim at the price this house would really close at.
+- Sold homes are the evidence of value. homes_for_sale are asking prices, given for information: they show what a buyer could choose instead and which prices are standing unsold (days on market, price cuts, taken off unsold). They are never comps while there are sold homes. Read them with sold_homes_got_this_pct_of_the_asking_price: where homes close at or above asking, a listing or a contract at a price is not a ceiling; where they close well below, or sit for months, it is. A buyer picks between this house and those, so when two or more homes like it stand unsold for LESS than your number, your number is too high: go below them, unless the file proves this house is better. days_on_market counts from the first listing; days_shown_by_the_feed, when given, is a count that a relisting reset.
+- A purchase made before a renovation is the price of the house before the work, not of the house today. When the file states the house is renovated (C1 or C2) and its own earlier sale, moved to today's market, stands 20% or more below the sold homes in your grid, it was bought before the work: leave it out of the grid or give it 5% at most, and name it only as the pre-renovation price.
+- own_history is this house's own past market sales with the price moved to today's market. It is the same house on the same street, so it is among the strongest evidence there is unless work was done on it since; the older the sale, the less it weighs (one ten years old is a check, not an anchor). this_house_for_sale, when given, is its own listing, not for setting the value as the asking price less a percentage. But a house that has stood unsold longer than homes here usually take is worth less than its asking price, and the longer it stands the further below.
+- School district: same_school_district says whether a comp is in the subject's district. Buyers pay for the district, so prefer comps in it; use one from outside only when it is plainly the better match, and say so.
+- Size: above_grade_sqft and below_grade_finished_sqft are separate; a finished basement is worth much less per foot than space above grade, and the two are never added together. Each extra foot is worth less than the last, so a very large house is worth far less per foot than a small one. price_pattern shows what homes of this size and age have sold for per foot here.
+- Kind of house: kind_of_house says detached or attached (a townhouse, a row house, a twin). On the same street these sell to different buyers at different prices, and the county calls both "single family". Put the weight on sold homes with same_kind_as_the_house true; one of the other kind carries weight only when fewer than three of the house's own kind sold, at a low weight, and you say so.
+- Land: lot_against_the_house_pct is how much larger (+) or smaller (-) a comp's lot is than the house's. For a detached house, a lot 25% or more apart is adjusted for in other_adjustment and named in "why". land gives the house's lot beside the typical lot of the sold homes and what the assessor puts on a square foot of land here: that rate is a floor for the adjustment, and a lot that could be split or rebuilt on is worth more again. An attached house is not adjusted for its lot.
+- size_settled, when given, says which recorded figure is the area above grade and why. Value the house on above_grade_sqft; never on a figure that includes the basement.
+- Baths: full and half baths are counted separately. "baths_half_known": false means the feed gave full baths only.
+- Market: market_direction is the ZIP's trend, and price_at_todays_market on each comp is its price moved by the index from the month it sold. In a falling market an earlier sale comes DOWN (sold for $100,000, market down 5% since: it counts as about $95,000), never up. The index follows typical homes; for a house far above or below typical, judge the pace yourself.
+- property_record.foreclosure_notices come with their dates. One recorded before the present owner bought was the last owner's trouble and is over; only one recorded since, or still active, is a problem of this house today.
+- fact_conflicts lists where the file and the public records disagree. Documents and photos settle it; otherwise value the house as the file states it, say what changes if the record is right, and ask. HouseCanary grades many large, expensive houses C6 whatever their state.
+- rare_house says when few sold homes are like this one. Then give a wider range, lean on the house's own past sales, and say plainly that photos, an inspection or a local broker's opinion are needed before money goes in."""
+
+#: How the review shows its work.
+RULES_REVIEW = """
+- Show your own grid: in "grid" one line for each comp you put weight on, with the dollars you would add to its sale price for time, above-grade area, below-grade area, full baths, half baths, condition, age and everything else, the adjusted price, and its weight (weights add to 100). The house's own earlier sale may be a line too, comp_id "own_sale". The weights and adjustments are yours to judge. Your opinion follows from the grid and from the other evidence you name; when it differs from the grid, say why in the summary. The engine's grid in the file is a reference, not your answer.
+- listing_review: in two or three sentences, what the homes for sale show about your number; and, only when your number stands above two or more unsold homes like this one, what the file proves is better about this house.
+- checked: go through every point of the checklist, one line each: what you found and whether it raises, lowers or does not change the value. Nothing is skipped; "the file does not say" is an answer, with what it could cost.
+- confidence: high = several closely matching recent sales that agree, and the condition is shown by documents; good = three or more matching sales that agree within about 10% and nothing important unsettled; moderate = three or more matching sales, with an open question that could move the value; low = fewer than three usable sales, or the evidence points to clearly different values; very_low = only asking prices, or it is not clear what is being valued. An unproven condition alone does not make it low when the sales agree."""
+
+_GRID_SCHEMA = {"type": "array", "description": "Your own sales comparison: one line per comp you put weight on. Every adjustment is the signed dollar amount you add to that comp's sale price to make it equal to the subject; 0 when none.",
+    "items": {"type": "object", "properties": {
+        "comp_id": {"type": "string", "description": "Copied exactly; \"own_sale\" for this house's own earlier sale."},
+        "time_adjustment": {"type": "number", "description": "To today's market, from market_change_since_sale_pct. Zero or negative in a falling market."},
+        "above_grade_adjustment": {"type": "number"}, "below_grade_adjustment": {"type": "number", "description": "Finished and unfinished area below grade."},
+        "full_bath_adjustment": {"type": "number"}, "half_bath_adjustment": {"type": "number"}, "condition_adjustment": {"type": "number"},
+        "age_adjustment": {"type": "number", "description": "Age, style and systems: negative for a comp newer than the subject."},
+        "other_adjustment": {"type": "number", "description": "Lot, garage, beds, location, school district, seller credits, together."},
+        "adjusted_price": {"type": "number", "description": "The sale price plus all the adjustments."},
+        "weight_pct": {"type": "number", "description": "Weights across the grid add to 100."},
+        "why": {"type": "string", "description": "One short sentence: why this weight, and the largest adjustment."}},
+        "required": ["comp_id", "time_adjustment", "above_grade_adjustment", "below_grade_adjustment", "full_bath_adjustment", "half_bath_adjustment", "condition_adjustment", "age_adjustment", "other_adjustment", "adjusted_price", "weight_pct", "why"]}}
+_LISTING_REVIEW = {"type": "object", "description": "What the homes for sale say about your number.", "properties": {
+    "homes_reviewed": {"type": "integer"}, "what_they_show": {"type": "string", "description": "Two or three sentences with addresses, prices and days on market: which prices are standing unsold, which were accepted, and whether that fits your number."}, "why_this_house_is_worth_more_than_the_unsold_ones": {"type": "string", "description": "Only when your value is above two or more similar homes standing unsold: what the file PROVES is better about this house. Leave out otherwise."}}, "required": ["homes_reviewed", "what_they_show"]}
+_CHECKED = {"type": "array", "description": "The appraiser's checklist, every point answered: " + "; ".join("%s = %s" % kv for kv in facts.CHECKLIST.items()),
+    "items": {"type": "object", "properties": {"item": {"type": "string", "enum": list(facts.CHECKLIST)}, "finding": {"type": "string", "description": "One sentence with the number, address or date that matters."},
+                                               "effect": {"type": "string", "enum": ["raises", "lowers", "none", "unknown"]}}, "required": ["item", "finding", "effect"]}}
+_MARKET_EFFECT = {"type": "string", "description": "One or two sentences for the CEO: is this ZIP falling, flat or rising, by how much, and what that did to this value in dollars."}
+_DISTRICT_NOTE = {"type": "string", "description": "One sentence: the subject's school district, and whether every comp you weighted is in it."}
+
 _ANALYSIS_SCHEMA = {
     "type": "object",
     "properties": {
+        "grid": _GRID_SCHEMA, "listing_review": _LISTING_REVIEW, "checked": _CHECKED,
         "headline": {"type": "string", "description": "One sentence: the ARV opinion and the biggest caveat."},
         "arv_opinion": {"type": "number", "description": "Your point opinion of value as repaired, USD."},
         "arv_low": {"type": "number"}, "arv_high": {"type": "number"},
@@ -98,6 +155,7 @@ _ANALYSIS_SCHEMA = {
         }, "required": ["comp_id", "verdict", "note"]}},
         "adjustment_critique": {"type": "array", "items": {"type": "object", "properties": {"rate": {"type": "string"}, "engine_value": {"type": "string"}, "your_view": {"type": "string"}, "why": {"type": "string"}}, "required": ["rate", "your_view", "why"]}},
         "market_read": {"type": "string"},
+        "market_effect": _MARKET_EFFECT, "school_district_note": _DISTRICT_NOTE,
         "rehab_read": {"type": "string", "description": "Does the scope and budget match the condition described? What is missing?"},
         "mao_opinion": {"type": "number", "description": "Your maximum allowable offer, USD."},
         "mao_reason": {"type": "string"},
@@ -106,7 +164,7 @@ _ANALYSIS_SCHEMA = {
                       "items": {"type": "object", "properties": {"question": {"type": "string"}, "why_it_matters": {"type": "string"}, "impact": {"type": "string", "enum": ["high", "medium", "low"]}}, "required": ["question", "why_it_matters", "impact"]}},
         "next_steps": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["headline", "arv_opinion", "arv_low", "arv_high", "as_is_opinion", "as_is_low", "as_is_high", "as_is_basis", "agrees_with_engine", "confidence", "confidence_reason", "summary_points", "summary", "value_drivers", "verdict", "verdict_reason", "comp_notes", "market_read", "rehab_read", "mao_opinion", "mao_reason", "risks", "questions", "next_steps"],
+    "required": ["grid", "listing_review", "checked", "market_effect", "school_district_note", "headline", "arv_opinion", "arv_low", "arv_high", "as_is_opinion", "as_is_low", "as_is_high", "as_is_basis", "agrees_with_engine", "confidence", "confidence_reason", "summary_points", "summary", "value_drivers", "verdict", "verdict_reason", "comp_notes", "market_read", "rehab_read", "mao_opinion", "mao_reason", "risks", "questions", "next_steps"],
 }
 
 _COMPS_SCHEMA = {
@@ -115,11 +173,14 @@ _COMPS_SCHEMA = {
         "comps": {"type": "array", "items": {"type": "object", "properties": {
             "address": {"type": "string"}, "sale_price": {"type": "number"}, "sale_date": {"type": "string", "description": "YYYY-MM-DD"},
             "price_basis": {"type": "string", "enum": ["closed", "listed", "estimated"]},
-            "beds": {"type": "number"}, "baths": {"type": "number"}, "sqft": {"type": "number"}, "lot_sqft": {"type": "number"}, "year_built": {"type": "number"},
+            "beds": {"type": "number"}, "baths": {"type": "number"}, "baths_full": {"type": "number"}, "baths_half": {"type": "number"},
+            "sqft": {"type": "number", "description": "Finished area above grade. Leave the basement out when the page gives it apart."}, "sqft_below": {"type": "number", "description": "Finished area below grade (basement), only if the page states it."},
+            "lot_sqft": {"type": "number"}, "year_built": {"type": "number"},
             "property_type": {"type": "string", "enum": ["single_family", "townhouse", "condo", "multi_2_4", "manufactured"]},
             "condition": {"type": "string", "description": "C1-C6 if the listing text or photos make it clear (renovated = C2/C3, dated = C4, distressed = C5/C6); omit if unknown."},
             "distance_mi": {"type": "number"}, "url": {"type": "string"}, "note": {"type": "string", "description": "What the page said: renovated, as-is, estate sale, days on market."},
         }, "required": ["address", "sale_price", "sale_date", "price_basis", "url"]}},
+        "subject_facts_seen": {"type": "string", "description": "What public pages say about the SUBJECT house itself that could differ from the description given: number of dwellings or units, beds, full and half baths, area above and below grade, renovation. No price of any kind here. Empty if nothing was seen."},
         "search_notes": {"type": "string", "description": "What you searched, what you could not find, what to verify."},
     },
     "required": ["comps", "search_notes"],
@@ -150,6 +211,7 @@ Write for the CEO who will act on the number. Every sentence carries a number or
 _AS_IS_SCHEMA = {
     "type": "object",
     "properties": {
+        "grid": _GRID_SCHEMA, "listing_review": _LISTING_REVIEW, "checked": _CHECKED, "market_effect": _MARKET_EFFECT, "school_district_note": _DISTRICT_NOTE,
         "headline": {"type": "string", "description": "One sentence: the as-is value and the biggest caveat."},
         "as_is_opinion": {"type": "number", "description": "Your point opinion of the house's market value TODAY, in its current condition with no work done, USD."},
         "as_is_low": {"type": "number"}, "as_is_high": {"type": "number"},
@@ -172,7 +234,7 @@ _AS_IS_SCHEMA = {
         "questions": _ANALYSIS_SCHEMA["properties"]["questions"],
         "next_steps": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["headline", "as_is_opinion", "as_is_low", "as_is_high", "as_is_basis", "buyer_pool", "agrees_with_engine", "confidence", "confidence_reason", "summary_points", "summary",
+    "required": ["grid", "listing_review", "checked", "market_effect", "school_district_note", "headline", "as_is_opinion", "as_is_low", "as_is_high", "as_is_basis", "buyer_pool", "agrees_with_engine", "confidence", "confidence_reason", "summary_points", "summary",
                  "value_drivers", "comp_notes", "market_read", "condition_read", "risks", "questions", "next_steps"],
 }
 
@@ -192,7 +254,7 @@ def _as_is_file(payload: Dict[str, Any], doc: Dict[str, Any]) -> Dict[str, Any]:
     for k in ("rehab_budget", "rehab_lines", "underwriting"):
         out.pop(k, None)
     subj = dict(out.get("subject") or {})
-    for k in ("condition_after", "beds_after", "baths_after", "sqft_after", "planned_work"):
+    for k in ("condition_after", "beds_after", "baths_after", "sqft_after", "baths_full_after", "baths_half_after", "sqft_below_after", "planned_work"):
         subj.pop(k, None)
     out["subject"] = subj
     v = dict(out.get("valuation") or {})
@@ -211,11 +273,40 @@ def _analyze_as_is(doc: Dict[str, Any], emit: Optional[Callable[[str], None]] = 
             "\n\nNotes: comp_id values must be copied exactly. If the person already answered questions (user_answers), use the answers and do not ask them again. "
             "Your as_is_opinion is your own number: agree with the engine only if the evidence supports it. Do not give an after-repair value.")
     before = METER.snapshot()
-    out = _structured(system=[{"type": "text", "text": SYSTEM_AS_IS, "cache_control": {"type": "ephemeral"}}], user=user,
-                      tool_name="as_is_analysis", schema=_AS_IS_SCHEMA, description="The structured as-is value review.", max_tokens=24000)
+    out = _reviewed(doc, system=SYSTEM_AS_IS, user=user, tool_name="as_is_analysis", schema=_AS_IS_SCHEMA, description="The structured as-is value review.", as_is=True, emit=emit)
     out["model"] = cfg.ARV_MODEL
     out["effort"] = cfg.ARV_EFFORT
     out["usage"] = METER.summarize(METER.diff(before, METER.snapshot()))
+    return out
+
+
+def _reviewed(doc: Dict[str, Any], *, system: str, user: str, tool_name: str, schema: Dict[str, Any], description: str, as_is: bool, emit=None) -> Dict[str, Any]:
+    """The review, held to the rules. Its grid is checked in code; when it
+    breaks a rule or does not add up it goes back once with what is wrong, and
+    whatever is still wrong after that stays on the file for a person to see."""
+    sys_blocks = [{"type": "text", "text": system + RULES + "\n" + RULES_REVIEW, "cache_control": {"type": "ephemeral"}}]
+    out = _structured(system=sys_blocks, user=user, tool_name=tool_name, schema=schema, description=description, max_tokens=28000)
+    check = facts.check_review(doc, out, as_is=as_is)
+    if not check["ok"]:
+        logger.info("%s: the review goes back once: %s", tool_name, " | ".join(check["problems"])[:600])
+        if emit:
+            emit("The AI's own grid does not hold yet; it is correcting it…")
+        again = user + ("\n\nYOUR FIRST ANSWER:\n" + json.dumps(out, default=str) + "\n\nWHAT IS WRONG WITH IT:\n- " + "\n- ".join(check["problems"]) +
+                        "\n\nGive the whole analysis again with these put right. Change the number only where the correction calls for it.")
+        try:
+            second = _structured(system=sys_blocks, user=again, tool_name=tool_name, schema=schema, description=description, max_tokens=28000)
+            check2 = facts.check_review(doc, second, as_is=as_is)
+            if len(check2["problems"]) <= len(check["problems"]):
+                out, check = second, check2
+            check["sent_back"] = True
+        except Exception as exc:          # the first answer stands, with its problems written on it
+            logger.warning("%s: the correction failed: %s", tool_name, exc)
+    out["grid_check"] = check
+    itself = facts.own_sale_comp(doc, as_is=as_is)
+    if itself:
+        out["own_sale"] = {k: itself[k] for k in ("sale_price", "sale_date", "price_at_todays_market", "months_ago")}
+    out["rules"] = facts.RULES_VERSION
+    facts.apply_confidence_limit(doc, out)
     return out
 
 
@@ -253,12 +344,72 @@ def _strip(d: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _comp_facts(c: Dict[str, Any], *, district_id: Optional[str], zhvi: Optional[Dict[str, Any]], subject: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """The facts the rules turn on, worked out the same way for every comp."""
+    full, half = c.get("baths_full"), c.get("baths_half")
+    if full is None and half is None:
+        full, half = facts.split_baths(c.get("baths"))
+    known = c.get("baths_half") is not None or (c.get("source") != "reapi" and half is not None)
+    change = facts.market_change_since(zhvi, c.get("sale_date")) if facts.price_kind(c) == "sold" else None
+    out = {"price_is": {"sold": "sold home", "asking": "asking price, not a sale", "estimate": "website estimate"}.get(facts.price_kind(c), facts.price_kind(c)),
+           "school_district": (c.get("school_district") or {}).get("name"), "same_school_district": facts.same_district(district_id, c),
+           "baths_full": full, "baths_half": half if known else None, "baths_half_known": known,
+           "above_grade_sqft": c.get("sqft"), "below_grade_finished_sqft": c.get("sqft_below"), "below_grade_total_sqft": c.get("sqft_below_total")}
+    if facts.comp_kind(c):
+        out["kind_of_house"] = facts.comp_kind(c)
+    if subject is not None:
+        if subject.get("house_kind") and facts.comp_kind(c):
+            out["same_kind_as_the_house"] = not facts.other_kind(subject, c)
+        lot = facts.lot_gap(subject, c) if subject.get("house_kind") != "attached" else None
+        if lot is not None:
+            out["lot_against_the_house_pct"] = round(lot * 100)
+    if change is not None:
+        out["market_change_since_sale_pct"] = change
+        out["price_at_todays_market"] = round(float(c["sale_price"]) * (1 + change / 100.0))
+    return out
+
+
+def _record_brief(doc: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The rest of the public record: who holds it, loans, notices, flood, taxes."""
+    p = doc.get("profile") or {}
+    if not p:
+        return None
+    own, tax, f = p.get("owner") or {}, p.get("tax") or {}, p.get("facts") or {}
+    out = {"owner_is_a_company": own.get("corporate"), "owner_lives_elsewhere": own.get("absentee"), "units": p.get("units"), "zoning": f.get("zoning"), "property_use": f.get("property_use"),
+           "county_condition": f.get("county_condition"), "construction": f.get("construction"), "roof": f.get("roof"), "heating": f.get("heating"), "cooling": f.get("cooling"),
+           "flood": p.get("flood"), "tax_annual": tax.get("annual"), "tax_delinquent_year": tax.get("delinquent_year"), "neighborhood": p.get("neighborhood"),
+           "flags": [k for k in (p.get("flags") or {}) if k not in ("foreclosureInfo", "cashBuyer", "highEquity", "freeClear")], "foreclosure_notices": facts.notices(p)}
+    out["open_mortgages"] = [{k: m.get(k) for k in ("lender", "amount", "recorded", "loan_type")} for m in p.get("mortgages") or []][:4]
+    return {k: v for k, v in out.items() if v not in (None, "", [], {})}
+
+
+def _evidence_brief(ev: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not ev:
+        return None
+    keep = {k: ev.get(k) for k in ("latest_sale", "prior_sale", "resale_within_24_months", "mls_closed", "county_condition", "vacant", "owner_occupied", "flags", "estimated_value") if ev.get(k)}
+    for k in ("latest_sale", "prior_sale"):
+        if keep.get(k):
+            keep[k] = {kk: keep[k].get(kk) for kk in ("date", "price", "arms_length", "transaction_type", "purchase_method", "buyer", "seller") if keep[k].get(kk) is not None}
+    if keep.get("mls_closed"):
+        keep["mls_closed"] = {kk: keep["mls_closed"].get(kk) for kk in ("date", "price", "dom") if keep["mls_closed"].get(kk) is not None}
+    return keep
+
+
 def _file_for_model(doc: Dict[str, Any]) -> str:
     comps = []
-    for c in doc.get("comps") or []:
+    usable = facts.usable_comps(doc)
+    did = (facts.district_of(doc) or {}).get("id")
+    zhvi = facts.price_index(doc.get("market"))
+    for c in usable["comps"]:
         row = {k: c.get(k) for k in ("comp_id", "source", "address", "distance_mi", "sale_price", "sale_date", "price_basis", "listing_price", "dom",
                                      "property_type", "beds", "baths", "sqft", "lot_sqft", "year_built", "garage_spaces", "basement", "pool", "condition",
-                                     "url", "note", "included", "selected", "forced", "similarity", "weight", "fails")}
+                                     "url", "note", "included", "selected", "forced", "similarity", "weight", "fails", "condition_source", "price_verified", "arms_length")}
+        row.pop("baths", None), row.pop("sqft", None)       # given below as full / half and above / below grade
+        row.update(_comp_facts(c, district_id=did, zhvi=zhvi, subject=doc.get("subject") or {}))
+        row["condition_housecanary"] = (c.get("hc") or {}).get("condition")
+        if c.get("ai_pick"):
+            row["picked"], row["picked_because"] = True, c.get("ai_reason")
+            row["evidence"] = _evidence_brief(c.get("evidence"))
         if c.get("adjustment"):
             a = c["adjustment"]
             row["adjustment"] = {"lines": [{"label": l["label"], "amount": l["amount"], "why": l["why"]} for l in a["lines"]], "net": a["net"], "gross": a["gross"],
@@ -267,20 +418,40 @@ def _file_for_model(doc: Dict[str, Any]) -> str:
             row["score_deductions"] = [d["reason"] for d in c["deductions"]]
         comps.append(row)
     market = dict(doc.get("market") or {})
-    for k in ("zhvi", "mortgage"):
+    for k in ("zhvi", "zhvi_tier", "mortgage"):
         if isinstance(market.get(k), dict):
-            market[k] = {kk: vv for kk, vv in market[k].items() if kk != "history"}
+            market[k] = {kk: vv for kk, vv in market[k].items() if not kk.startswith("history")}
     uw = dict(doc.get("underwriting") or {})
     uw.pop("sensitivity", None)
+    as_is = _is_as_is(doc)
+    prof = doc.get("profile") or {}
     payload = {
+        "evidence_facts": facts.evidence_facts(doc),
+        "house": facts.house_table(doc.get("subject") or {}, as_is=as_is),
+        "kind_of_house": (doc.get("subject") or {}).get("house_kind") or "not known", "size_settled": doc.get("size_settled"), "land": facts.land(doc),
+        "school_district": {"subject": (facts.district_of(doc) or {}).get("name") or "not known", "nearby_schools": prof.get("schools") or []},
+        "market_direction": facts.market_direction(doc.get("market"), months_held=(doc.get("assumptions") or {}).get("months_held"), as_is=as_is),
+        "fact_conflicts": facts.fact_conflicts(doc),
+        "price_pattern": facts.price_pattern(doc, facts.valued_house(doc, as_is=as_is)), "own_history": facts.own_history(doc),
+        "homes_for_sale": facts.market_for_listings(doc), "this_house_for_sale": facts.own_listing(doc),
+        "rare_house": facts.rarity(doc), "property_record": _record_brief(doc),
         "subject": _strip(doc.get("subject") or {}), "geocode": {k: v for k, v in (doc.get("geocode") or {}).items() if k in ("formatted", "county", "state", "zip", "precision")},
         "records": doc.get("records"), "market": market, "rehab_budget": {k: v for k, v in (doc.get("rehab_budget") or {}).items() if k != "lines"},
         "rehab_lines": [{"label": l["label"], "amount": l["amount"]} for l in (doc.get("rehab_budget") or {}).get("lines") or [] if l.get("amount")],
-        "valuation": doc.get("valuation"), "comps": comps, "underwriting": uw,
+        "valuation": doc.get("valuation"), "comps": comps, "left_out": facts.left_out_summary(usable["left_out"], usable["kind"]), "underwriting": uw,
         "documents": documents_mod.for_model(doc.get("documents") or []),
         "user_notes": (doc.get("subject") or {}).get("notes"), "user_answers": doc.get("answers") or [],
         "previous_analysis_questions": [q.get("question") for q in ((doc.get("analysis") or {}).get("questions") or [])],
     }
+    # The last sale is in own_history, on the rules that go with it.
+    if isinstance(payload["records"], dict):
+        payload["records"] = {k: v for k, v in payload["records"].items() if k not in ("last_sale_price", "last_sale_date", "sale_history", "raw_keys")}
+    seen = (doc.get("web_search") or {}).get("subject_facts_seen")
+    if seen:
+        payload["public_pages_say_about_the_house"] = seen
+    asked = sum(1 for c in doc.get("comps") or [] if c.get("selected") and facts.price_kind(c) != "sold")
+    if asked and usable["kind"] == "sold":
+        payload["engine_note"] = "The engine's figure under valuation still leans on %d price(s) that are not sales. Do not rely on it." % asked
     if _is_as_is(doc):
         payload = _as_is_file(payload, doc)
     return json.dumps(payload, indent=1, default=str)
@@ -297,8 +468,7 @@ def analyze(doc: Dict[str, Any], emit: Optional[Callable[[str], None]] = None) -
             "Your arv_opinion is your own number — agree with the engine only if the evidence supports it. "
             "Also give as_is_opinion with its range: the house's value today, before any work; it is separate from the ARV.")
     before = METER.snapshot()
-    out = _structured(system=[{"type": "text", "text": SYSTEM, "cache_control": {"type": "ephemeral"}}], user=user,
-                      tool_name="arv_analysis", schema=_ANALYSIS_SCHEMA, description="The structured ARV review.", max_tokens=24000)
+    out = _reviewed(doc, system=SYSTEM, user=user, tool_name="arv_analysis", schema=_ANALYSIS_SCHEMA, description="The structured ARV review.", as_is=False, emit=emit)
     out["model"] = cfg.ARV_MODEL
     out["effort"] = cfg.ARV_EFFORT
     out["usage"] = METER.summarize(METER.diff(before, METER.snapshot()))
@@ -306,7 +476,7 @@ def analyze(doc: Dict[str, Any], emit: Optional[Callable[[str], None]] = None) -
 
 
 def discover_comps(subject: Dict[str, Any], geo: Dict[str, Any], *, radius_mi: float, months: int, emit: Optional[Callable[[str], None]] = None,
-                   max_searches: int = 12, as_is: bool = False) -> Dict[str, Any]:
+                   max_searches: int = 12, as_is: bool = False, district: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Find recent sales near the subject with web search. Returns comps
     (source=web) and the model's notes on what it could and could not find."""
     addr = geo.get("formatted") or subject.get("address")
@@ -347,6 +517,11 @@ def discover_comps(subject: Dict[str, Any], geo: Dict[str, Any], *, radius_mi: f
             "'listed' when you only saw an asking price, 'estimated' when a site estimate is all there is. Include the page URL for each. "
             "Do not report the subject itself. Do not fabricate: a comp you cannot source is left out and mentioned in search_notes."
         ) % (addr, desc or "details unknown", cond, radius_mi, months)
+    prompt += (
+        "\nLook first for homes ALIKE: within about 20%% of the subject's above-grade size and of a similar age. If fewer than five of those sold nearby, go out to 3 miles and back 24 months for them in the same school district, rather than reporting smaller or newer houses."
+        "\nRules for what you report: homes that have SOLD only. Do not report an active, pending or coming-soon listing at its asking price; report one (price_basis 'listed') only if you found no sold home at all. "
+        "%sGive full baths and half baths separately, and the finished area above grade apart from finished basement area, wherever the page states them."
+    ) % (("Prefer sales in the same public school district as the subject (%s). " % district["name"]) if district and district.get("name") else "")
     messages: List[Dict[str, Any]] = [{"role": "user", "content": prompt}]
     if emit:
         emit("Searching the web for recent sales near %s…" % addr)
@@ -354,6 +529,7 @@ def discover_comps(subject: Dict[str, Any], geo: Dict[str, Any], *, radius_mi: f
     comps: List[Dict[str, Any]] = []
     notes = ""
     searches = 0
+    seen = ""
     for turn in range(6):
         r = client().messages.create(model=cfg.ARV_MODEL, max_tokens=16000, system=SYSTEM, messages=messages, tools=tools,
                                      tool_choice={"type": "auto"}, **model_kwargs())
@@ -367,9 +543,11 @@ def discover_comps(subject: Dict[str, Any], geo: Dict[str, Any], *, radius_mi: f
             if t == "tool_use" and getattr(b, "name", "") == "report_comps":
                 data = dict(b.input)
                 notes = str(data.get("search_notes") or "")
+                seen = str(data.get("subject_facts_seen") or "").strip()
                 for c in data.get("comps") or []:
                     comps.append(new_comp(source="web", address=c.get("address"), sale_price=c.get("sale_price"), sale_date=c.get("sale_date"),
-                                          price_basis=c.get("price_basis") or "estimated", beds=c.get("beds"), baths=c.get("baths"), sqft=c.get("sqft"),
+                                          price_basis=c.get("price_basis") or "estimated", beds=c.get("beds"), baths=c.get("baths") if c.get("baths") is not None else facts.total_baths(c.get("baths_full"), c.get("baths_half")),
+                                          baths_full=c.get("baths_full"), baths_half=c.get("baths_half"), sqft=c.get("sqft"), sqft_below=c.get("sqft_below"),
                                           lot_sqft=c.get("lot_sqft"), year_built=c.get("year_built"), property_type=c.get("property_type"),
                                           condition=c.get("condition"), distance_mi=c.get("distance_mi"), url=c.get("url"), note=c.get("note")))
         if r.stop_reason == "pause_turn":
@@ -395,7 +573,7 @@ def discover_comps(subject: Dict[str, Any], geo: Dict[str, Any], *, radius_mi: f
             break
         break
     usage = METER.summarize(METER.diff(before, METER.snapshot()))
-    return {"comps": comps, "notes": notes, "searches": searches, "usage": usage}
+    return {"comps": comps, "notes": notes, "subject_facts_seen": seen or None, "searches": searches, "usage": usage}
 
 
 def _geocode_comps(comps: List[Dict[str, Any]], subject: Dict[str, Any], emit=None) -> None:
@@ -414,7 +592,7 @@ def _geocode_comps(comps: List[Dict[str, Any]], subject: Dict[str, Any], emit=No
 
 
 def chat(doc: Dict[str, Any], history: List[Dict[str, str]], question: str, on_delta: Optional[Callable[[str], None]] = None) -> Dict[str, Any]:
-    system = [{"type": "text", "text": (SYSTEM_AS_IS if _is_as_is(doc) else SYSTEM) + "\n\nYou are answering follow-up questions about ONE valuation file, given below. Answer from the file; "
+    system = [{"type": "text", "text": (SYSTEM_AS_IS if _is_as_is(doc) else SYSTEM) + RULES + "\n\nYou are answering follow-up questions about ONE valuation file, given below. Answer from the file; "
                "if the answer needs a fact that is not in it, say what to check. Keep answers under 250 words unless a table is asked for.\n\nFILE:\n" + _file_for_model(doc),
                "cache_control": {"type": "ephemeral"}}]
     msgs: List[Dict[str, Any]] = []
@@ -455,20 +633,22 @@ _SHORTLIST_SCHEMA = {
 
 
 def shortlist(subject: Dict[str, Any], candidates: List[Dict[str, Any]], *, size: int, emit: Optional[Callable[[str], None]] = None,
-              as_is: bool = False) -> Dict[str, Any]:
+              as_is: bool = False, district: Optional[Dict[str, Any]] = None, market: Optional[Dict[str, Any]] = None, pattern: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Opus 5.5 chooses ``size`` comps from the scored candidates. Rules decided
-    who is eligible (distance, recency, size, type, arm's length); the model
+    who is eligible (sold homes, school district, distance, recency, size, type,
+    arm's length); the model
     decides between them from the deed and MLS evidence: a renovated resale,
     an auction, an estate transfer, a shell. It cannot add an address or
     change a number. Writes ai_pick / ai_rank / ai_reason onto the comps."""
     if emit:
         emit("Opus 5.5 is choosing the %d best comparable sales from %d candidates…" % (size, len(candidates)))
     rows = []
+    zhvi = facts.price_index(market)
     for c in candidates:
         rows.append({k: c.get(k) for k in ("comp_id", "source", "address", "distance_mi", "sale_price", "sale_date", "price_basis", "listing_price", "dom",
-                                           "property_type", "beds", "baths", "sqft", "lot_sqft", "year_built", "basement", "condition", "arms_length", "note", "url", "similarity")}
-                    | {"score_deductions": [d["reason"] for d in (c.get("deductions") or [])], "evidence": c.get("evidence")})
-    subj = {k: subject.get(k) for k in ("address", "property_type", "beds", "baths", "sqft", "lot_sqft", "year_built", "condition_current", "condition_after", "basement", "stories", "known_issues", "planned_work")}
+                                           "property_type", "beds", "lot_sqft", "year_built", "basement", "condition", "arms_length", "note", "url", "similarity")}
+                    | dict(_comp_facts(c, district_id=(district or {}).get("id"), zhvi=zhvi, subject=subject), score_deductions=[d["reason"] for d in (c.get("deductions") or [])], evidence=c.get("evidence")))
+    subj = {k: subject.get(k) for k in ("address", "property_type", "house_kind", "beds", "baths_full", "baths_half", "sqft", "sqft_below", "lot_sqft", "year_built", "condition_current", "condition_after", "basement", "stories", "known_issues", "planned_work")}
     user = ("Choose the %d comparable sales that best support an After Repair Value for this subject, from the candidates below. "
             "Every candidate already passed the distance, recency, size and type filters and carries a similarity score from the engine. "
             "Your job is judgement the engine cannot do: read each candidate's deed and MLS evidence and prefer closed, arm's-length, market sales of a house in the condition the subject will be in after the work "
@@ -490,8 +670,20 @@ def shortlist(subject: Dict[str, Any], candidates: List[Dict[str, Any]], *, size
                 "Pick exactly %d unless fewer are defensible; list every other candidate under rejected with one reason each. Copy comp_id values exactly."
                 "\n\nSUBJECT (as it stands today, condition %s):\n%s\n\nCANDIDATES:\n%s") % (
             size, cond, size, cond, json.dumps(subj_today, default=str), json.dumps(rows, indent=1, default=str))
+    direction = facts.market_direction(market, as_is=as_is)
+    user += ("\n\nTHE SUBJECT'S SCHOOL DISTRICT: %s. Prefer it; take a sale from another district only when it is plainly the better match, and say so in its reason. Up to %d picks."
+             "\nTHE MARKET: %s. %s In a falling market prefer the most recent sales."
+             "\nIn the subject and the candidates sqft / above_grade_sqft is finished area above grade; finished basement area is given apart. Judge size above grade against above grade."
+             "\nThe candidates are the nearest sales together with the ones most like the house in size and age from a wider search. Pick the ones a careful appraiser would: the same district where possible, close in size, age and condition; the house next door when it is alike. "
+             "The picks should show what houses like this one sell for, not its dear or its cheap end."
+             "\nKIND OF HOUSE: the subject is %s. Pick homes with same_kind_as_the_house true; one of the other kind only when fewer than three of its own kind are among the candidates, and say so. "
+             "For a detached house prefer lots near its own (lot_against_the_house_pct)."
+             "\nPRICE PER ABOVE-GRADE FOOT HERE: %s") % (
+        (district or {}).get("name") or "not known", size, direction["direction"], direction["what_it_means"],
+        {"detached": "a detached house", "attached": "an attached house (a townhouse, a row house or a twin)"}.get(subject.get("house_kind"), "of a kind the records do not say"),
+        json.dumps(pattern) if pattern else "not enough sales with a known size")
     before = METER.snapshot()
-    out = _structured(system=[{"type": "text", "text": SYSTEM_AS_IS if as_is else SYSTEM, "cache_control": {"type": "ephemeral"}}], user=user, tool_name="shortlist_comps",
+    out = _structured(system=[{"type": "text", "text": (SYSTEM_AS_IS if as_is else SYSTEM) + RULES, "cache_control": {"type": "ephemeral"}}], user=user, tool_name="shortlist_comps",
                       schema=_SHORTLIST_SCHEMA, description="The chosen comparable sales with reasons, and the rejected ones with reasons.", max_tokens=8000)
     ids = {c["comp_id"]: c for c in candidates}
     picks = [p for p in (out.get("picks") or []) if p.get("comp_id") in ids][:size]

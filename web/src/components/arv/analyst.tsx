@@ -12,8 +12,8 @@ import remarkGfm from "remark-gfm";
 import { AlertTriangle, Bot, CheckCircle2, ChevronDown, ChevronUp, HelpCircle, Home, Loader2, MessageSquare, RotateCcw, Send } from "lucide-react";
 import { toast } from "sonner";
 import { Badge, Button, Card, Textarea } from "@/components/arv/ui";
-import { cn, money, ago } from "@/lib/utils";
-import { arvApi, subscribeArvJob, isAsIs, VERDICT_LABEL, VERDICT_TONE, type AnalysisDoc } from "@/lib/arv";
+import { cn, money, ago, fmtDate } from "@/lib/utils";
+import { arvApi, subscribeArvJob, isAsIs, CHECK_LABEL, VERDICT_LABEL, VERDICT_TONE, confidenceWord, num, signed, type AnalysisDoc, type GridRow } from "@/lib/arv";
 import { Disclosure, H } from "./bits";
 import { Drivers, emphasise, sentences } from "./overview";
 import type { TabProps } from "./comps";
@@ -52,6 +52,8 @@ export function AnalystTab({ doc, patch, setDoc, running, onRerun }: TabProps & 
   const crit = (an.risks || []).filter((r) => r.severity === "critical").length;
 
   return (
+    <div className="space-y-5">
+    {an.grid?.length ? <AnalystGrid doc={doc} rows={an.grid} value={op.v} /> : null}
     <div className="grid gap-5 xl:grid-cols-[1.35fr_1fr]">
       <div className="space-y-3 min-w-0">
         {/* ------------------------------------------------ verdict and points */}
@@ -62,7 +64,7 @@ export function AnalystTab({ doc, patch, setDoc, running, onRerun }: TabProps & 
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   {an.verdict && <Badge tone={VERDICT_TONE[an.verdict] || "neutral"} className="h-6 px-2.5 text-[12px]">{VERDICT_LABEL[an.verdict]}</Badge>}
-                  <Badge tone={CONF_TONE[an.confidence] || "neutral"}>{an.confidence.replace("_", " ")} confidence</Badge>
+                  <Badge tone={CONF_TONE[an.confidence] || "neutral"}>{confidenceWord(an.confidence)} confidence</Badge>
                   <span className="text-[11px] text-muted">AI{an.at ? ` · ${ago(an.at)}` : ""}</span>
                   <button onClick={() => onRerun(["analyst"])} disabled={running} className="text-[11px] text-muted flex items-center gap-1 hover:text-fg"><RotateCcw size={11} /> re-run</button>
                 </div>
@@ -120,6 +122,20 @@ export function AnalystTab({ doc, patch, setDoc, running, onRerun }: TabProps & 
           </ul>
         </Disclosure>
 
+        {an.checked?.length ? (
+          <Disclosure title={`What was checked · ${an.checked.length}`} badge={<span className="flex gap-1">{an.checked.some((c) => c.effect === "lowers") && <Badge tone="high">{an.checked.filter((c) => c.effect === "lowers").length} lower it</Badge>}{an.checked.some((c) => c.effect === "raises") && <Badge tone="good">{an.checked.filter((c) => c.effect === "raises").length} raise it</Badge>}</span>}>
+            <table className="w-full text-[12.5px]"><tbody>
+              {an.checked.map((c, i) => (
+                <tr key={i} className="border-t border-line first:border-0 align-top">
+                  <td className="py-2 pr-3 font-medium whitespace-nowrap">{CHECK_LABEL[c.item] || c.item}</td>
+                  <td className="py-2 pr-3">{c.finding}</td>
+                  <td className={cn("py-2 whitespace-nowrap text-right", c.effect === "lowers" ? "text-critical" : c.effect === "raises" ? "text-good" : "text-muted")}>{c.effect === "none" ? "no change" : c.effect === "unknown" ? "not known" : c.effect}</td>
+                </tr>
+              ))}
+            </tbody></table>
+          </Disclosure>
+        ) : null}
+
         {an.adjustment_critique?.length ? (
           <Disclosure title="On the engine's adjustment rates" badge={<span className="text-[11px] text-muted">{an.adjustment_critique.length} rates</span>} preview={an.adjustment_critique[0]?.rate}>
             <table className="w-full text-[12.5px]">
@@ -174,6 +190,49 @@ export function AnalystTab({ doc, patch, setDoc, running, onRerun }: TabProps & 
         <Chat doc={doc} setDoc={setDoc} />
       </div>
     </div>
+    </div>
+  );
+}
+
+/* The analyst's own sales comparison, the one its value comes from: sold price, what each difference is worth, the weight. */
+function AnalystGrid({ doc, rows, value }: { doc: AnalysisDoc; rows: GridRow[]; value?: number | null }) {
+  const an = doc.analysis!;
+  const check = an.grid_check;
+  const cols: [keyof GridRow, string][] = [["time_adjustment", "Market"], ["above_grade_adjustment", "Above grade"], ["below_grade_adjustment", "Below grade"], ["full_bath_adjustment", "Full baths"], ["half_bath_adjustment", "Half baths"],
+    ["condition_adjustment", "Condition"], ["age_adjustment", "Age"], ["other_adjustment", "Other"]];
+  const sorted = rows.slice().sort((a, b) => b.weight_pct - a.weight_pct);
+  return (
+    <Card className="p-5">
+      <H right={<span className="text-[11px] text-muted">dollars added to each sold price to match this house</span>}>How the analyst reached {money(value)}</H>
+      <div className="overflow-x-auto">
+        <table className="w-full text-[12px] tnum">
+          <thead><tr className="text-[10.5px] text-muted text-right">
+            <th className="text-left font-medium py-1.5 pr-3">Sold home</th><th className="font-medium py-1.5 px-2">Sold for</th>
+            {cols.map(([k, l]) => <th key={k} className="font-medium py-1.5 px-2 whitespace-nowrap">{l}</th>)}
+            <th className="font-medium py-1.5 px-2">Adjusted</th><th className="font-medium py-1.5 pl-2">Weight</th>
+          </tr></thead>
+          <tbody>{sorted.map((r) => {
+            const own = r.comp_id === "own_sale" ? an.own_sale : null;
+            const c = own ? { address: `This house itself, sold ${fmtDate(own.sale_date, "MMM yyyy")}`, sale_price: own.sale_price, price_basis: "closed" } : doc.comps.find((x) => x.comp_id === r.comp_id);
+            return (
+              <tr key={r.comp_id} className="border-t border-line text-right align-top" title={r.why}>
+                <td className="text-left py-2 pr-3 min-w-[150px]"><span className="font-medium">{own ? c?.address : c?.address?.split(",")[0] || r.comp_id}</span>{c && c.price_basis !== "closed" ? <span className="block text-[10.5px] text-high">asking price, not a sale</span> : null}</td>
+                <td className="py-2 px-2">{money(c?.sale_price)}</td>
+                {cols.map(([k]) => { const n = Number(r[k]) || 0; return <td key={k} className={cn("py-2 px-2 whitespace-nowrap", n === 0 && "text-faint")}>{n === 0 ? "—" : signed(n)}</td>; })}
+                <td className="py-2 px-2 font-semibold">{money(r.adjusted_price)}</td><td className="py-2 pl-2">{num(r.weight_pct)}%</td>
+              </tr>
+            );
+          })}</tbody>
+          {check?.weighted_value ? <tfoot>
+            <tr className="border-t border-line text-right"><td colSpan={10} className="text-left py-2 text-muted">What the sold homes show</td><td className="py-2 px-2 font-semibold">{money(check.weighted_value)}</td><td /></tr>
+          </tfoot> : null}
+        </table>
+      </div>
+      {check?.problems?.length ? <div className="mt-2 text-[12px] text-high flex items-start gap-1.5"><AlertTriangle size={13} className="mt-0.5 shrink-0" /><span>This grid still has a fault after one correction. {check.problems.join(" ")}</span></div> : null}
+      {an.listing_review?.what_they_show && <div className="mt-2 text-[12px]"><span className="text-muted">Homes for sale. </span>{an.listing_review.what_they_show}</div>}
+      {an.market_effect && <div className="mt-2 text-[12px] text-muted">{an.market_effect}</div>}
+      {an.school_district_note && <div className="mt-1 text-[12px] text-muted">{an.school_district_note}</div>}
+    </Card>
   );
 }
 
