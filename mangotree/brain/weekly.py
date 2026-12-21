@@ -282,23 +282,25 @@ class Weekly:
 
     def _photos(self, pid: str, logs: List[Dict[str, Any]], reading: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """The three newest photos of the days covered (admin, 2026-12-21: "why we see old photos"): the newest day
-        first, and within a day the site reading's best ones, then one from each log in turn. None from before the
+        first, and within a day the site reading's best ones, then one from each of its logs in turn, never the same picture twice. None from before the
         days covered: the page then says since when there has been no new photo."""
         ids = [p["file_id"] for l in logs for p in l.get("photos") or []]
-        have = {p["file_id"] for p in self.bt.photos.find({"file_id": {"$in": ids}}, {"file_id": 1})} if ids else set()
+        have = {p["file_id"]: p.get("sha256") or p["file_id"] for p in self.bt.photos.find({"file_id": {"$in": ids}}, {"file_id": 1, "sha256": 1})} if ids else {}
         best = {b["photo_id"]: b.get("caption") or "" for b in (reading or {}).get("best_photos") or [] if b.get("photo_id") in have}
-        days: Dict[datetime, List[List[Dict[str, Any]]]] = {}
+        days: Dict[Any, List[List[Dict[str, Any]]]] = {}
         for l in logs:
             mine = [p["file_id"] for p in l.get("photos") or [] if p["file_id"] in have]
             if mine:
                 title = " ".join((l.get("title") or "").split())
-                days.setdefault(l["date"], []).append([{"photo_id": f, "date": l["date"], "caption": best.get(f) or (f"From the log “{title}”" if title else "From the contractor’s log"),
+                days.setdefault(l["date"].date(), []).append([{"photo_id": f, "date": l["date"], "caption": best.get(f) or (f"From the log “{title}”" if title else "From the contractor’s log"),
                                                         "from_log": f not in best} for f in mine])
         out: List[Dict[str, Any]] = []
+        shown = set()                                         # by the picture itself: the contractor posts the same one twice
         for d in sorted(days, reverse=True):
             turn = [g[k] for k in range(max(map(len, days[d]))) for g in days[d] if k < len(g)]
             for ph in sorted(turn, key=lambda x: x["from_log"]):
-                if ph["photo_id"] not in {o["photo_id"] for o in out}:
+                if have[ph["photo_id"]] not in shown:
+                    shown.add(have[ph["photo_id"]])
                     out.append(ph)
         return out[:3]
 

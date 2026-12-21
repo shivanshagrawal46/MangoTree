@@ -1931,6 +1931,11 @@ def test_weekly_photos_are_the_newest_and_never_from_before_the_days_covered(mon
     assert [p["photo_id"] for p in got] == [21, 10, 20]                       # the newest day; its best one first; then one from each log
     assert got[0]["caption"] == "The open wall" and got[1]["caption"] == "From the log “Floors”" and all(p["date"].day == 18 for p in got)
     assert [p["photo_id"] for p in w._photos("lane_pl", logs[:1] + [_site_log("lane_pl", 20, [22])], None)] == [22, 1, 2]     # then the day before it
+    # Marmon, 18 Dec: two logs at different hours of one day, and one picture posted twice.
+    db.bt_photos.insert_many([{"file_id": 30, "sha256": "a"}, {"file_id": 31, "sha256": "a"}, {"file_id": 32, "sha256": "b"}, {"file_id": 40, "sha256": "c"}])
+    wall, tile = _site_log("lane_pl", 18, [30, 31, 32], "Wall"), _site_log("lane_pl", 18, [40], "Tile")
+    wall["date"] = wall["date"].replace(hour=15)
+    assert [p["photo_id"] for p in w._photos("lane_pl", [wall, tile], None)] == [30, 40, 32]
     db.bt_logs.insert_one(_site_log("ridge_road", 12, [1], "Tile"))
     doc = w.write("ridge_road", start=datetime(2026, 12, 14, tzinfo=timezone.utc))
     assert doc["photos"] == [] and doc["site"]["last_photo"].day == 12        # nothing in the days covered: no old photo, and since when
