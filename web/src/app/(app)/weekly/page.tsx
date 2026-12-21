@@ -25,8 +25,8 @@ type Answer = { text: string; by: string; by_name?: string; at: string };
 type Ask = { questions: string[]; subject?: string; body?: string; draft_id?: string | null; answers?: Record<string, Answer> };
 type FollowUp = { key: string; property_id?: string | null; property?: string; title: string; detail?: string; days?: number | null; level?: string; answer?: Answer | null };
 type Week = {
-  property_id: string; name: string; at: string; status: string; where: string; finish: string; finish_note: string;
-  site: { logs: number; photos: number; last_log?: string | null }; figures: { label: string; value: string }[];
+  property_id: string; name: string; at: string; week?: string; status: string; where: string; finish: string; finish_note: string;
+  site: { logs: number; photos: number; last_log?: string | null; last_photo?: string | null }; through?: string | null; figures: { label: string; value: string }[];
   attention: string[]; who: Who[]; phase: string; work?: Work | null; money?: Money | null; plan?: Plan[] | null;
   photos: { photo_id: number; caption: string; date?: string | null }[]; asks: Record<string, Ask>; draw?: Draw | null;
   /** The short notes each sentence was written from, and the ones shown as noted because their sentence did not pass the check. */
@@ -36,7 +36,7 @@ type ByLine = { key?: string; title: string; price: number; percent?: number | n
 type Work = { percent: number; lines: number; entered: number; basis?: string; last_percent?: number | null; by_line?: ByLine[] };
 /** Paid against the proposal and the approved change orders (held back and waiting apart); not comparable where most bills are not tied to a line. */
 type Money = { budget: number; paid: number; held: number; waiting: number; other_paid: number; other_bills: number; comparable: boolean; percent: number };
-type Page = { week?: string | null; week_end?: string | null; weeks: string[]; written_at?: string | null; properties: Week[]; can_write: boolean; writing: boolean;
+type Page = { week?: string | null; week_end?: string | null; weeks: string[]; week_ends?: string[]; written_at?: string | null; properties: Week[]; can_write: boolean; writing: boolean;
   /** Wes's or Kelly's login: whose questions are answered on this page (null for RKB). */ answers_as?: string | null; followups?: FollowUp[] };
 
 const STATUS: Record<string, { label: string; tone: string }> = {
@@ -53,6 +53,8 @@ const day = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString("en
 const MONTH: Record<string, string> = { Jan: "January", Feb: "February", Mar: "March", Apr: "April", Jun: "June", Jul: "July", Aug: "August", Sep: "September", Oct: "October", Nov: "November", Dec: "December" };
 /** "Done 20 Nov" -> "Done 20 November". */
 const longMonth = (s: string) => s.replace(/\b(\d{1,2}) (Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/g, (_, d, m) => `${d} ${MONTH[m]}`);
+/** The days an update covers: "10–16 December", "28 November – 4 December". */
+const span = (a: string, b?: string | null) => (!b ? day(a) : day(a).split(" ")[1] === day(b).split(" ")[1] ? `${day(a).split(" ")[0]}–${day(b)}` : `${day(a)} – ${day(b)}`);
 /** The day the update was written, in Eastern time: "1 Dec" in the bar, "Tuesday 1 December 2026" on the page. */
 const updated = (iso?: string | null, full = false) => (iso ? new Date(iso).toLocaleDateString("en-GB", { timeZone: "America/New_York", day: "numeric", month: full ? "long" : "short",
   ...(full ? { weekday: "long", year: "numeric" } as const : {}) }).replace(",", "") : "");
@@ -96,7 +98,7 @@ export default function WeeklyPage() {
         </div>
         {d && d.weeks.length > 1 && (
           <select value={(week || d.week || "").slice(0, 10)} onChange={(e) => setWeek(e.target.value)} className="h-7 rounded border border-line bg-elev px-1.5 text-[12px] text-muted">
-            {d.weeks.map((w) => <option key={w} value={w.slice(0, 10)}>Week of {day(w)}</option>)}
+            {d.weeks.map((w, i) => <option key={w} value={w.slice(0, 10)}>{span(w, d.week_ends?.[i])}</option>)}
           </select>
         )}
         {d?.can_write && <Btn size="sm" onClick={write} disabled={writing || d.writing}>{writing || d.writing ? "Writing…" : d.properties.length ? "Write again" : "Write now"}</Btn>}
@@ -124,13 +126,13 @@ export default function WeeklyPage() {
 
 function Sheet({ p, n, of, week, me }: { p: Week; n: number; of: number; week: string; me: string | null }) {
   const s = STATUS[p.status] || STATUS.steady;
-  const site = p.site.logs ? `The contractor posted ${p.site.logs} daily log${p.site.logs > 1 ? "s" : ""}${p.site.photos ? ` with ${p.site.photos} photo${p.site.photos > 1 ? "s" : ""}` : " and no photos"} this week.`
+  const site = p.site.logs ? `The contractor posted ${p.site.logs} daily log${p.site.logs > 1 ? "s" : ""}${p.site.photos ? ` with ${p.site.photos} photo${p.site.photos > 1 ? "s" : ""}` : " and no photos"} ${p.through ? `from ${day(p.week)} to ${day(p.through)}` : "this week"}.`
     : p.site.last_log ? `There has been no daily log since ${day(p.site.last_log)}.` : "There is no daily log yet.";
   const asks = Object.entries(p.asks || {}).filter(([, a]) => a.questions?.length);
   return (
     <section id={`p-${p.property_id}`} className="max-w-[1180px] mx-auto px-4 sm:px-8 pt-6 pb-9 border-b-8 border-line-soft" style={{ scrollMarginTop: 48 }}>
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 pb-3 border-b border-line">
-        <span className="text-faint text-[12px]">{n} of {of}</span>
+        <span className="text-faint text-[12px]">{n} of {of} · written {updated(p.at)}</span>
         <h2 className="text-[20px] font-semibold">{p.name}</h2>
         <span className={cn("font-medium whitespace-nowrap inline-flex items-center gap-1.5", s.tone)}><span className="h-2 w-2 rounded-full bg-current" />{s.label}</span>
         <div className="ml-auto text-right">
@@ -155,6 +157,8 @@ function Sheet({ p, n, of, week, me }: { p: Week; n: number; of: number; week: s
           ))}
         </div>
       )}
+
+      {!p.photos.length && p.site.last_photo && <p className="text-[13px] text-muted mb-2">No new photos since {day(p.site.last_photo)}.</p>}
 
       <Part n={1} title="Work done against paid"><Progress p={p} /></Part>
       <Part n={2} title="Last week: Kelly's plan, the draw and the site"><PlanCheck plans={p.plan} d={p.draw} /></Part>

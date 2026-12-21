@@ -375,6 +375,14 @@ def after_pull(mongo: Mongo, *, workers: int = 3) -> Dict[str, Any]:
     except Exception:
         logger.exception("the email about the new bills could not be sent")
         out["new_bill_mail"] = {"status": "failed"}
+    # Then the weekly update: the properties with logs or photos it has not seen are written again (2026-12-21).
+    try:
+        from .weekly import Weekly
+        out["weekly"] = Weekly(mongo, sw.store).refresh(workers=workers)
+        out["cost_usd"] += out["weekly"]["cost_usd"]
+    except Exception:
+        logger.exception("bringing the weekly update up to date after the pull failed")
+        out["weekly"] = {"rewritten": [], "failed": [], "cost_usd": 0.0, "error": True}
     try:
         from mangotree.api import swr
         swr.clear()

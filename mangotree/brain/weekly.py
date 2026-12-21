@@ -23,6 +23,8 @@ What keeps it honest:
   that every amount, date and name is the note's. A line that fails is shown as it was noted (2026-12-10).
 * Bills: Manjunath Sir approves, JP Sir pays once approved. Rakesh Sir is never asked to decide
   whether a bill is paid (admin, 2026-12-01).
+* Between two Thursdays a Buildertrend pull brings the page up to date for the properties with new logs or
+  photos (``refresh``, 2026-12-21); next week's progress is still counted from Thursday's figures.
 * An email is not a draft until someone presses "Review and send": then it is put on To reply,
   and nothing goes out until Send is pressed there.
 
@@ -182,6 +184,15 @@ def week_start(today: Optional[datetime] = None) -> datetime:
     return datetime(d.year, d.month, d.day, tzinfo=timezone.utc)
 
 
+def _utc(v: Optional[datetime]) -> Optional[datetime]:
+    return v.replace(tzinfo=timezone.utc) if v is not None and v.tzinfo is None else v
+
+
+def last_day(row: Dict[str, Any]) -> datetime:
+    """The last day an update covers: seven days from its first, or later once a pull has brought it up to date."""
+    return _utc(row.get("through")) or _utc(row["week"]) + timedelta(days=DAYS - 1)
+
+
 def _d(v: Any) -> str:
     return f"{v:%d %b}".lstrip("0") if isinstance(v, datetime) else ""
 
@@ -224,8 +235,15 @@ class Weekly:
                  "work_done": r.get("work_done"), "by": r.get("input_by")} for r in rows if r.get("kind") != "other" and (r.get("revised") or 0) > 0]
 
     def _before(self, pid: str, start: datetime) -> Optional[Dict[str, Any]]:
-        """The update of the week before this one, if there is one."""
-        return self.coll.find_one({"property_id": pid, "week": {"$lt": start}}, {"_id": 0, "week": 1, "work": 1}, sort=[("week", -1)])
+        """The update of the week before this one, if there is one: of the earlier updates, the one nearest to seven days
+        back (an extra update written between two Thursdays is not "last week"). Its figures are the ones it was first
+        written with: a pull that brought it up to date does not eat into this week's progress."""
+        rows = list(self.coll.find({"property_id": pid, "week": {"$lt": start}}, {"_id": 0, "week": 1, "work": 1, "base_work": 1}).sort("week", -1).limit(6))
+        if not rows:
+            return None
+        aim = _utc(start) - timedelta(days=DAYS)
+        r = min(rows, key=lambda x: abs(_utc(x["week"]) - aim))           # a tie goes to the later one
+        return {"week": r["week"], "work": r.get("base_work") or r.get("work")}
 
     @staticmethod
     def last_week(lines: List[Dict[str, Any]], before: Optional[Dict[str, Any]]) -> Dict[str, int]:
@@ -263,24 +281,25 @@ class Weekly:
         return out
 
     def _photos(self, pid: str, logs: List[Dict[str, Any]], reading: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Three photos: the site reading's best ones from this week first, newest first; then this week's newest."""
-        when: Dict[int, datetime] = {}
-        title: Dict[int, str] = {}
+        """The three newest photos of the days covered (admin, 2026-12-21: "why we see old photos"): the newest day
+        first, and within a day the site reading's best ones, then one from each log in turn. None from before the
+        days covered: the page then says since when there has been no new photo."""
+        ids = [p["file_id"] for l in logs for p in l.get("photos") or []]
+        have = {p["file_id"] for p in self.bt.photos.find({"file_id": {"$in": ids}}, {"file_id": 1})} if ids else set()
+        best = {b["photo_id"]: b.get("caption") or "" for b in (reading or {}).get("best_photos") or [] if b.get("photo_id") in have}
+        days: Dict[datetime, List[List[Dict[str, Any]]]] = {}
         for l in logs:
-            for p in l.get("photos") or []:
-                when[p["file_id"]], title[p["file_id"]] = l.get("date"), l.get("title") or ""
-        have = {p["file_id"] for p in self.bt.photos.find({"file_id": {"$in": list(when)}}, {"file_id": 1})} if when else set()
+            mine = [p["file_id"] for p in l.get("photos") or [] if p["file_id"] in have]
+            if mine:
+                title = " ".join((l.get("title") or "").split())
+                days.setdefault(l["date"], []).append([{"photo_id": f, "date": l["date"], "caption": best.get(f) or (f"From the log “{title}”" if title else "From the contractor’s log"),
+                                                        "from_log": f not in best} for f in mine])
         out: List[Dict[str, Any]] = []
-        best = [b for b in (reading or {}).get("best_photos") or [] if b.get("photo_id") in have]
-        for b in sorted(best, key=lambda b: when[b["photo_id"]], reverse=True):
-            out.append({"photo_id": b["photo_id"], "caption": b.get("caption") or "", "date": when[b["photo_id"]]})
-        for fid in sorted(have, key=lambda f: when[f], reverse=True):
-            if len(out) >= 3:
-                break
-            if fid not in {o["photo_id"] for o in out} and not any(when[o["photo_id"]] == when[fid] for o in out):
-                out.append({"photo_id": fid, "caption": title[fid], "date": when[fid]})
-        if not out:      # no photo this week: the newest we hold, so the page still shows the site
-            out = [{"photo_id": p["photo_id"], "caption": p.get("title") or "", "date": p.get("date")} for p in self.bt.latest_photos(pid, limit=3)]
+        for d in sorted(days, reverse=True):
+            turn = [g[k] for k in range(max(map(len, days[d]))) for g in days[d] if k < len(g)]
+            for ph in sorted(turn, key=lambda x: x["from_log"]):
+                if ph["photo_id"] not in {o["photo_id"] for o in out}:
+                    out.append(ph)
         return out[:3]
 
     def _papers(self, b: Dict[str, Any]) -> str:
@@ -334,12 +353,13 @@ class Weekly:
                     out.append(f"- week of {_d(r['week'])} · to {to.title()} · {q} → {said}")
         return out
 
-    def _record(self, pid: str, start: datetime, logs, reading, lines) -> str:
+    def _record(self, pid: str, start: datetime, logs, reading, lines, end: Optional[datetime] = None) -> str:
         f = self.store.get_file(pid) or {}
         st = f.get("stage") or {}
         today = eastern.to_et(now())
         out = [f"TODAY: {today:%A %d %b %Y}", f"PROPERTY: {name_of(pid)}",
-               f"THE WEEK: {_d(start)} to {_d(start + timedelta(days=DAYS - 1))} (the seven days to yesterday)", ""]
+               (f"THE WEEK: {_d(start)} to {_d(start + timedelta(days=DAYS - 1))} (the seven days to yesterday)" if not end or end <= start + timedelta(days=DAYS)
+                else f"THE WEEK: {_d(start)} to {_d(end - timedelta(days=1))} (this week's update, brought up to date with the logs that came in after it was written)"), ""]
         out += ["WHERE THE DEAL STANDS (the property file)", f"Stage: {st.get('stage')}. {st.get('one_line') or ''}",
                 f"On site now: {st.get('site_now') or 'nothing recorded'}",
                 f"Completion date on record: {_d(st.get('construction_expected')) or 'none'}. {st.get('construction_basis') or ''}",
@@ -463,9 +483,13 @@ class Weekly:
             done += l["price"] * pct / 100
         return {"percent": int(round(100 * done / total)), "lines": len(lines), "entered": entered, "budget": round(total, 2)}
 
-    def write(self, pid: str, *, start: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
+    def write(self, pid: str, *, start: Optional[datetime] = None, end: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
+        """One property's page for the seven days from ``start``; ``end`` (the day after the last one covered) is later
+        when a pull brings the current update up to date (``refresh``)."""
         start = start or week_start()
-        end = start + timedelta(days=DAYS)
+        full = start + timedelta(days=DAYS)
+        old = self.coll.find_one({"week": start, "property_id": pid}, {"_id": 0, "week": 1, "through": 1, "asks": 1, "work": 1, "base_work": 1}) or {}
+        end = max([full] + ([end] if end else []) + ([last_day(old) + timedelta(days=1)] if old else []))
         logs = list(self.bt.logs.find({"property_id": pid, "date": {"$gte": start, "$lt": end}}, {"_id": 0, "raw": 0}).sort("date", -1))
         from .sitework import SiteWork
         reading = SiteWork(self.mongo, self.store).latest(pid)
@@ -475,7 +499,7 @@ class Weekly:
         for l in lines:
             l["last"] = last.get(l["key"])
         draw = self._draw(pid)
-        text = self._record(pid, start, logs, reading, lines) + "\n\n" + drawsheet.render(draw)
+        text = self._record(pid, start, logs, reading, lines, end) + "\n\n" + drawsheet.render(draw)
         try:
             r = structured(system=prompts.CORE + "\n" + BRIEF, user=text, schema=SCHEMA, effort="high", max_tokens=16_000, label=f"weekly {pid}")
         except BrainError as exc:
@@ -507,9 +531,10 @@ class Weekly:
                            "body": a["body"].rstrip() + "\n\n" + SIGNATURE, "draft_id": None}
         nphotos = sum(len(l.get("photos") or []) for l in logs)
         doc = {
-            "week": start, "property_id": pid, "name": name_of(pid), "at": now(), "model": self_model(), "cost_usd": cost_of(r["usage"]),
+            "week": start, "through": end - timedelta(days=1), "property_id": pid, "name": name_of(pid), "at": now(), "model": self_model(), "cost_usd": cost_of(r["usage"]),
             "status": d["status"], "where": d["where"], "finish": d["finish"], "finish_note": d["finish_note"],
-            "site": {"logs": len(logs), "photos": nphotos, "last_log": self.bt._day(logs[0]["date"] if logs else (self.bt.logs.find_one({"property_id": pid}, {"date": 1}, sort=[("date", -1)]) or {}).get("date"))},
+            "site": {"logs": len(logs), "photos": nphotos, "last_log": self.bt._day(logs[0]["date"] if logs else (self.bt.logs.find_one({"property_id": pid}, {"date": 1}, sort=[("date", -1)]) or {}).get("date")),
+                     "last_photo": next((p.get("date") for p in self.bt.latest_photos(pid, limit=1)), None)},
             "figures": (d.get("figures") or [])[:2], "attention": (d.get("attention") or [])[:3], "who": who,
             "phase": d["phase"], "work": {**work, "basis": d.get("work_basis") or ""} if work else None,
             "photos": [{**p, "date": self.bt._day(p.get("date"))} for p in self._photos(pid, logs, reading)], "asks": asks,
@@ -518,10 +543,15 @@ class Weekly:
         }
         doc["plan"] = drawsheet.plan_check(doc["draw"], eastern.to_et(now()).date())
         self._plain(pid, doc)
-        old = self.coll.find_one({"week": start, "property_id": pid}, {"asks": 1}) or {}
-        for k, a in (old.get("asks") or {}).items():          # a draft already made from last writing is kept
-            if a.get("draft_id") and k in doc["asks"]:
-                doc["asks"][k]["draft_id"] = a["draft_id"]
+        if end > full and (old.get("base_work") or old.get("work")):      # the figures of the first writing: what next week starts from
+            doc["base_work"] = old.get("base_work") or old["work"]
+        # Questions already answered on the page, or already put in an email, stay word for word: an answer is kept by
+        # its question's place in the list, and the page must ask what the email asked.
+        answered = {x["to"] for x in self.mongo.db["partner_answers"].find({"kind": "weekly", "week": start, "property_id": pid}, {"to": 1})}
+        for k, a in (old.get("asks") or {}).items():
+            if a.get("draft_id") or k in answered:
+                doc["asks"][k] = a
+                doc["notes"] = [n for n in doc.get("notes") or [] if not str(n.get("where") or "").startswith(f"asks.{k}.")]
         self.coll.replace_one({"week": start, "property_id": pid}, doc, upsert=True)
         return doc
 
@@ -543,6 +573,42 @@ class Weekly:
                 out["cost_usd"] += float((doc or {}).get("cost_usd") or 0)
                 if emit:
                     emit("status", {"text": f"{len(out['written']) + len(out['failed'])} of {len(pids)} written"})
+        out["cost_usd"] = round(out["cost_usd"], 2)
+        return out
+
+    def refresh(self, *, workers: int = 3) -> Dict[str, Any]:
+        """After a Buildertrend pull (admin, 2026-12-21): the current update is brought up to date, up to today, for the
+        properties that have logs or photos it has not seen. The others are left as written. Nothing is written when
+        there is no current update, or on Thursday morning before the week's own run, which reads the same logs."""
+        from concurrent.futures import ThreadPoolExecutor
+        weeks = self.weeks()
+        out: Dict[str, Any] = {"rewritten": [], "failed": [], "cost_usd": 0.0}
+        today = eastern.to_et(now())
+        if not weeks or now() - _utc(weeks[0]) >= timedelta(days=2 * DAYS - 1):
+            return {**out, "skipped": "no current update"}
+        start = _utc(weeks[0])
+        if today.weekday() == WRITE_DAY and today.hour < 12 and week_start() > start:
+            return {**out, "skipped": "this week's own run is due"}
+        d = today.date() + timedelta(days=1)
+        end = datetime(d.year, d.month, d.day, tzinfo=timezone.utc)
+        current = set(construction_ids(self.store))
+        todo = []
+        for row in self.coll.find({"week": weeks[0]}, {"_id": 0, "property_id": 1, "site": 1}):
+            pid, had = row["property_id"], row.get("site") or {}
+            logs = list(self.bt.logs.find({"property_id": pid, "date": {"$gte": start, "$lt": end}}, {"photos.file_id": 1}))
+            if pid in current and (len(logs) > (had.get("logs") or 0) or sum(len(l.get("photos") or []) for l in logs) > (had.get("photos") or 0)):
+                todo.append(pid)
+
+        def one(pid: str):
+            try:
+                return pid, self.write(pid, start=start, end=end)
+            except Exception:
+                logger.exception("weekly: %s could not be brought up to date", pid)
+                return pid, None
+        with ThreadPoolExecutor(max_workers=max(1, min(workers, 3))) as pool:
+            for pid, doc in pool.map(one, todo):
+                (out["rewritten"] if doc else out["failed"]).append(pid)
+                out["cost_usd"] += float((doc or {}).get("cost_usd") or 0)
         out["cost_usd"] = round(out["cost_usd"], 2)
         return out
 
@@ -587,7 +653,10 @@ class Weekly:
         current = set(construction_ids(self.store))
         rows = [r for r in rows if r["property_id"] in current] or rows
         rows.sort(key=lambda r: (STATUS_ORDER.index(r["status"]) if r.get("status") in STATUS_ORDER else 99, r.get("name") or ""))
-        return {"week": week, "week_end": week + timedelta(days=DAYS - 1) if week else None, "weeks": weeks,
+        ends: Dict[datetime, datetime] = {}
+        for r in self.coll.find({"week": {"$in": weeks}}, {"_id": 0, "week": 1, "through": 1}):
+            ends[r["week"]] = max(last_day(r), ends.get(r["week"]) or last_day(r))
+        return {"week": week, "week_end": max((last_day(r) for r in rows), default=None), "weeks": weeks, "week_ends": [ends[w] for w in weeks],
                 "written_at": max((r["at"] for r in rows), default=None), "properties": rows}
 
     def ask_draft(self, week: datetime, pid: str, to: str, user: Dict[str, Any]) -> str:
@@ -600,7 +669,7 @@ class Weekly:
             return a["draft_id"]
         d = self.store.create_draft({
             "to": [ASK_TO[to]], "cc": list(ASK_CC), "subject": a["subject"], "body": a["body"],
-            "note": f"From the weekly update of the week {_d(week)} – {_d(week + timedelta(days=DAYS - 1))}: the questions for {ASK_TO[to]['name'].split()[0]}.",
+            "note": f"From the weekly update of the week {_d(week)} – {_d(last_day(row))}: the questions for {ASK_TO[to]['name'].split()[0]}.",
             "property_ids": [pid], "reply_to_sha": None, "sender": "rakesh", "origin": "weekly", "created_by": user.get("user_id"),
             "why": "weekly update"})
         self.coll.update_one({"week": week, "property_id": pid}, {"$set": {f"asks.{to}.draft_id": d["draft_id"]}})

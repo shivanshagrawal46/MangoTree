@@ -323,8 +323,9 @@ def fields_of(doc: Dict[str, Any]) -> List[Dict[str, Any]]:
         add(("attention", i), "sentence", 32)
     for i, _ in enumerate(doc.get("who") or []):
         add(("who", i, "what"), "done" if doc["who"][i].get("mark") == "can_close" else "task", 26)
-    for i, _ in enumerate(doc.get("photos") or []):
-        add(("photos", i, "caption"), "sentence", 18)
+    for i, ph in enumerate(doc.get("photos") or []):
+        if not ph.get("from_log"):                             # a log's own title is not a note to be rewritten
+            add(("photos", i, "caption"), "sentence", 18)
     if doc.get("work"):
         add(("work", "basis"), "sentence", 34)
     for k, a in (doc.get("asks") or {}).items():

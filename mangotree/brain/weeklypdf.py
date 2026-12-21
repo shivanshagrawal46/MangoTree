@@ -94,7 +94,8 @@ def _gap_tag(g: Optional[int]) -> str:
 def _site(p: Dict[str, Any]) -> str:
     s = p.get("site") or {}
     if s.get("logs"):
-        return f'{s["logs"]} daily log{"s" if s["logs"] != 1 else ""} and {s.get("photos", 0)} photos this week'
+        span = f'from {day(p.get("week"))} to {day(p.get("through"))}' if p.get("through") else "this week"
+        return f'{s["logs"]} daily log{"s" if s["logs"] != 1 else ""} and {s.get("photos", 0)} photos {span}'
     return f'No daily log since {day(s.get("last_log"))}' if s.get("last_log") else "No daily log yet"
 
 
@@ -186,6 +187,8 @@ def _sheet(p: Dict[str, Any], n: int, of: int, photos: Dict[str, str], updated: 
     phs = "".join(f'<figure><img src="data:image/jpeg;base64,{photos[str(ph["photo_id"])]}"><figcaption>{e(ph.get("caption"))}'
                   f'{"" if day(ph.get("date")) in (ph.get("caption") or "") else " · " + day(ph.get("date"))}</figcaption></figure>'
                   for ph in p.get("photos") or [] if str(ph.get("photo_id")) in photos)
+    if not p.get("photos") and (p.get("site") or {}).get("last_photo"):
+        phs = f'<div class="none">No new photos since {day(p["site"]["last_photo"])}.</div>'
     att = "".join(f"<li>{e(a)}</li>" for a in p.get("attention") or []) or '<li class="none">Nothing pressing.</li>'
     who = ""
     for w in p.get("who") or []:

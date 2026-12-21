@@ -1887,3 +1887,95 @@ def test_bold_marks_go_out_bold_and_do_not_count_as_an_edit():
     assert "<b>the signed change order</b>" in out and "<b>Friday</b>" in out
     assert "2 ** 3 stays" in out and "**  x**" in out
     assert similarity("Send **the order** now", "Send the order now") == 1.0
+
+
+def _weekly_for_tests(monkeypatch, seen=None):
+    """A Weekly on an empty test database, with the model's answer fixed; what the model was given goes into ``seen``."""
+    import mongomock
+    from types import SimpleNamespace
+    from mangotree.brain import weekly as wk
+    db = mongomock.MongoClient(tz_aware=True).db
+    w = wk.Weekly.__new__(wk.Weekly)
+    w.mongo, w.coll = SimpleNamespace(db=db), db.weekly_updates
+    w.store = SimpleNamespace(get_file=lambda pid: {}, get_draft=lambda i: None)
+
+    def latest(pid, limit=3):
+        out = [{"photo_id": p["file_id"], "date": l["date"], "title": l.get("title")} for l in db.bt_logs.find({"property_id": pid}).sort("date", -1) for p in l.get("photos") or []]
+        return out[:limit]
+    w.bt = SimpleNamespace(logs=db.bt_logs, photos=db.bt_photos, _day=lambda d: d, latest_photos=latest)
+    monkeypatch.setattr(wk.Weekly, "_lines", lambda self, pid: [{"key": "e1", "price": 100.0}])
+    monkeypatch.setattr(wk.Weekly, "_record", lambda self, pid, start, logs, reading, lines, end=None: (seen if seen is not None else []).append((pid, len(logs), end)) or "records")
+    monkeypatch.setattr(wk.Weekly, "_plain", lambda self, pid, doc: None)
+    monkeypatch.setattr("mangotree.brain.sitework.SiteWork.__init__", lambda self, *a, **k: None)
+    monkeypatch.setattr("mangotree.brain.sitework.SiteWork.latest", lambda self, pid: None)
+    monkeypatch.setattr(wk, "construction_ids", lambda store: ["lane_pl", "ridge_road"])
+    monkeypatch.setattr(wk, "cost_of", lambda u: 0.35)
+    say = {"percent": 40, "q": "Who repairs the roof?"}
+    monkeypatch.setattr(wk, "structured", lambda **k: {"usage": {}, "data": {
+        "status": "behind", "where": "Framed.", "finish": "31 Dec", "finish_note": "", "figures": [], "attention": [], "phase": "framing", "who": [],
+        "line_work": [{"key": "e1", "percent": say["percent"]}], "work_basis": "logs",
+        "asks": {"kelly": {"questions": [say["q"]], "subject": "s", "body": "b"}, "wes": {"questions": [], "subject": "", "body": ""}}}})
+    return w, wk, db, say
+
+
+def _site_log(pid, day, ids, title="Update", month=12):
+    return {"property_id": pid, "date": datetime(2026, month, day, tzinfo=timezone.utc), "title": title, "photos": [{"file_id": i} for i in ids]}
+
+
+def test_weekly_photos_are_the_newest_and_never_from_before_the_days_covered(monkeypatch):
+    # admin, 2026-12-21: "why we see old photos in weekly update ??"
+    w, wk, db, _ = _weekly_for_tests(monkeypatch)
+    db.bt_photos.insert_many([{"file_id": i} for i in (1, 2, 3, 10, 11, 20, 21, 22)])
+    logs = [_site_log("lane_pl", 14, [1, 2, 3], "Tile"), _site_log("lane_pl", 18, [10, 11, 99], "Floors"), _site_log("lane_pl", 18, [20, 21, 22], "Kitchen")]
+    got = w._photos("lane_pl", logs, {"best_photos": [{"photo_id": 1, "caption": "old best"}, {"photo_id": 21, "caption": "The open wall"}]})
+    assert [p["photo_id"] for p in got] == [21, 10, 20]                       # the newest day; its best one first; then one from each log
+    assert got[0]["caption"] == "The open wall" and got[1]["caption"] == "From the log “Floors”" and all(p["date"].day == 18 for p in got)
+    assert [p["photo_id"] for p in w._photos("lane_pl", logs[:1] + [_site_log("lane_pl", 20, [22])], None)] == [22, 1, 2]     # then the day before it
+    db.bt_logs.insert_one(_site_log("ridge_road", 12, [1], "Tile"))
+    doc = w.write("ridge_road", start=datetime(2026, 12, 14, tzinfo=timezone.utc))
+    assert doc["photos"] == [] and doc["site"]["last_photo"].day == 12        # nothing in the days covered: no old photo, and since when
+
+
+def test_a_pull_brings_the_weekly_update_up_to_date_only_where_something_is_new(monkeypatch):
+    seen = []
+    w, wk, db, say = _weekly_for_tests(monkeypatch, seen)
+    utc = lambda d, h=0: datetime(2026, 12, d, h, tzinfo=timezone.utc)  # noqa: E731
+    clock = {"now": utc(17, 13)}
+    monkeypatch.setattr(wk, "now", lambda: clock["now"])
+    db.bt_logs.insert_many([_site_log("lane_pl", 16, [1]), _site_log("ridge_road", 12, [2])])
+    for pid in ("lane_pl", "ridge_road"):
+        assert w.write(pid, start=utc(10))["through"] == utc(16)
+    clock["now"] = utc(21, 14)
+    assert w.refresh()["rewritten"] == []                                    # nothing new anywhere: nothing written, nothing spent
+    db.bt_logs.insert_one(_site_log("lane_pl", 20, [3, 4], "Roof issues"))
+    say.update(percent=60, q="A different question")
+    db.partner_answers.insert_one({"kind": "weekly", "week": utc(10), "property_id": "lane_pl", "to": "kelly", "index": 0, "text": "KVC does"})
+    seen.clear()
+    out = w.refresh()
+    assert out["rewritten"] == ["lane_pl"] and out["cost_usd"] == 0.35 and seen == [("lane_pl", 2, utc(22))]
+    row = db.weekly_updates.find_one({"property_id": "lane_pl"})
+    assert db.weekly_updates.count_documents({}) == 2 and row["week"] == utc(10) and row["through"] == utc(21)       # the same week, longer
+    assert row["work"]["percent"] == 60 and row["base_work"]["percent"] == 40
+    assert row["asks"]["kelly"]["questions"] == ["Who repairs the roof?"]    # answered already: the question stays above its answer
+    assert w.refresh()["rewritten"] == []                                    # seen now
+    db.bt_logs.update_one({"title": "Roof issues"}, {"$push": {"photos": {"file_id": 5}}})
+    assert w.refresh()["rewritten"] == ["lane_pl"]                           # photos added to a log already seen
+    page = w.page()
+    assert page["week_end"] == utc(21) and page["week_ends"] == [utc(21)]
+    assert w._before("lane_pl", utc(17))["work"]["percent"] == 40            # next week's progress starts from Thursday's figure
+    clock["now"] = utc(24, 11)                                               # Thursday 6 am ET: the week's own run comes at 7
+    db.bt_logs.insert_one(_site_log("lane_pl", 23, [6]))
+    assert "skipped" in w.refresh()
+    clock["now"] = utc(24, 13)
+    w.write("lane_pl")
+    assert [f"{x:%d}" for x in w.weeks()] == ["17", "10"] and w.page()["week_end"] == utc(23)
+    clock["now"] = datetime(2027, 1, 20, tzinfo=timezone.utc)
+    assert w.refresh()["skipped"] == "no current update"
+
+
+def test_last_week_is_the_update_nearest_to_seven_days_back(monkeypatch):
+    w, wk, db, _ = _weekly_for_tests(monkeypatch)
+    for d, p in ((4, 10), (10, 20), (14, 30)):                               # the one of the 14th was an extra, written on a Monday
+        db.weekly_updates.insert_one({"week": datetime(2026, 12, d, tzinfo=timezone.utc), "property_id": "lane_pl", "work": {"percent": p}})
+    before = lambda d: (w._before("lane_pl", datetime(2026, 12, d, tzinfo=timezone.utc)) or {}).get("work", {}).get("percent")  # noqa: E731
+    assert before(17) == 20 and before(14) == 20 and before(10) == 10 and before(4) is None and before(21) == 30
