@@ -19,7 +19,13 @@ import { Pill } from "./bits";
 const short = (s?: string | null) => (s ? fmtDate(s, "d MMM yy") : "—");
 
 /* ------------------------------------------------------------ shortlist */
-export function ShortlistPanel({ doc, onRerun, running }: { doc: AnalysisDoc; onRerun?: (stages: string[]) => void; running: boolean }) {
+/* claude-opus-5-6 -> Opus 5.6: the model that picked the comps on this file. */
+function modelLabel(id?: string) {
+  const p = String(id || "").split("-");
+  return p.length >= 4 && p[0] === "claude" ? `${p[1][0].toUpperCase()}${p[1].slice(1)} ${p[2]}.${p[3]}` : "AI";
+}
+
+export function ShortlistPanel({ doc, onRerun, running }: { doc: AnalysisDoc; onRerun?: (stages: string[], refresh?: boolean) => void; running: boolean }) {
   const sl = doc.shortlist;
   const hc = doc.housecanary;
   const [showRejected, setShowRejected] = React.useState(false);
@@ -34,14 +40,14 @@ export function ShortlistPanel({ doc, onRerun, running }: { doc: AnalysisDoc; on
         <div className="text-[13px] font-semibold tracking-tight flex items-center gap-2"><Bot size={14} className="text-accent" /> How the comps were chosen</div>
         <div className="flex items-center gap-2">
           {doc.data_cost_usd ? <span className="text-[11px] text-muted">data ${doc.data_cost_usd.toFixed(2)}</span> : null}
-          {onRerun && <Button size="sm" variant="ghost" disabled={running} onClick={() => onRerun(["shortlist"])}><Sparkles size={12} /> Re-pick</Button>}
+          {onRerun && <Button size="sm" variant="ghost" disabled={running} onClick={() => onRerun(["shortlist"], true)}><Sparkles size={12} /> Re-pick</Button>}
         </div>
       </div>
       <div className="grid gap-2 sm:grid-cols-3 text-[12px]">
         <Step n={1} title="Rules" body={ev && sl
           ? (ev.kind === "sold" ? `${ev.radius_mi ? `Searched ${ev.radius_mi} mile${ev.radius_mi === 1 ? "" : "s"} and ${ev.months} months. ` : ""}${doc.comps.length} homes found; the ${sl.candidates} sold homes most like this one went to the analyst${ev.alike != null ? ` (${ev.alike} of similar size in the same school district)` : ""}.${left.length ? ` ${left.join("; ")}.` : ""}` : `${doc.comps.length} homes found nearby and none of them sold, so asking prices are used at a very low weight.`)
           : `${doc.valuation?.selection?.qualified ?? "—"} of ${doc.valuation?.selection?.candidates ?? doc.comps.length} nearby sales passed distance, recency, size, type and the arm's-length test.`} />
-        <Step n={2} title="Analyst (Opus 5.5)" body={sl ? `Read deed and MLS history for ${sl.candidates} candidates and kept ${sl.picks.length}; set ${sl.rejected.length} aside with a reason each.` : "Not run."} />
+        <Step n={2} title={`Analyst (${modelLabel((sl as { model?: string } | undefined)?.model)})`} body={sl ? `Read deed and MLS history for ${sl.candidates} candidates and kept ${sl.picks.length}; set ${sl.rejected.length} aside with a reason each.` : "Not run."} />
         <Step n={3} title="HouseCanary" body={hc ? `Graded ${graded} of ${Object.keys(hc.comps || {}).length} picks C1–C6 and checked the deed price${hc.subject?.condition ? `; subject graded ${hc.subject.condition}` : ""}.` : "Not run."} />
       </div>
       {ev?.trouble?.length ? <div className="text-[12px] text-critical">The search for similar homes did not run: {ev.trouble[0]}. The comps are thinner than they should be.</div> : null}

@@ -85,6 +85,7 @@ def _facts_block(facts: Dict[str, Any], principal: Optional[float]) -> str:
 def read(*, item: Dict[str, Any], facts: Dict[str, Any], principal: Optional[float], filename: str, text: str, images: List[bytes]) -> Dict[str, Any]:
     """Returns {what_it_is, right_paper, checks:[{n, check, result, quote, note}], figures, also_noticed, legibility, passed, usage}."""
     from mangotree.arv.analyst import _structured
+    from mangotree.arv.config import ARV_MODEL_BEFORE          # underwriting stays on the model it was tested on
     from mangotree.core.usage import METER
     checks = list(item.get("checks") or [])
     if not text.strip() and not images:
@@ -97,7 +98,7 @@ def read(*, item: Dict[str, Any], facts: Dict[str, Any], principal: Optional[flo
         blocks.append({"type": "text", "text": "[page image %d of %d]" % (i, len(images))})
         blocks.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(img).decode("ascii")}})
     before = METER.snapshot()
-    raw = _structured(system=[{"type": "text", "text": SYSTEM}], user=blocks, tool_name="read_paper", schema=SCHEMA,
+    raw = _structured(system=[{"type": "text", "text": SYSTEM}], user=blocks, tool_name="read_paper", schema=SCHEMA, model=ARV_MODEL_BEFORE,
                       description="The check-by-check reading of one closing paper.", max_tokens=12000)
     usage = METER.summarize(METER.diff(before, METER.snapshot()))
     return tidy(raw, checks, usage=usage)

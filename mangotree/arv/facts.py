@@ -26,7 +26,7 @@ from datetime import date, datetime
 from statistics import median
 from typing import Any, Dict, List, Optional, Tuple
 
-RULES_VERSION = "2026-12-18"
+RULES_VERSION = "2026-12-22"
 
 #: A "sold price" under this share of the house's own value is a monthly rent the feed filed as a sale.
 RENT_SHARE = 0.03
@@ -859,7 +859,7 @@ def check_review(doc: Dict[str, Any], out: Dict[str, Any], *, as_is: bool) -> Di
     review = out.get("listing_review") if isinstance(out.get("listing_review"), dict) else {}
     below = unsold_below(doc, op)
     if len(below) >= 2 and len(str(review.get("why_this_house_is_worth_more_than_the_unsold_ones") or "").strip()) < 40:
-        problems.append("%d homes like this one stand unsold for less than your $%s: %s. A buyer would take one of those first. Bring the value below them, or write in listing_review.why_this_house_is_worth_more_than_the_unsold_ones what the file PROVES is better about this house." % (
+        problems.append("%d homes like this one stand unsold for less than your $%s: %s. A buyer would take one of those first. Bring the value below them, or write in listing_review.why_this_house_is_worth_more_than_the_unsold_ones what the file SHOWS is worse about their condition or PROVES is better about this house; a condition that is not stated is not worse." % (
             len(below), format(int(op), ","), "; ".join("%s at $%s, %s days" % (str(h["address"]).split(",")[0], format(int(h["asking_price"]), ","), h["days_on_market"]) for h in below[:5])))
     mine = own_listing(doc) if as_is else None
     if mine and op and mine["days_on_market"] is not None and "have not paid" in mine["what_the_market_says"] and op > mine["asking_price"] * 0.97:

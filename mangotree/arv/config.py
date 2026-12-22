@@ -15,8 +15,11 @@ def _env(name: str, default: str = "") -> str:
     return os.environ.get(name, default).strip()
 
 
-#: Claude Opus 5.5 at effort high — the analyst seat for valuation (admin ask 2026-10-14).
-ARV_MODEL = _env("ARV_MODEL", "claude-opus-5-5")
+#: The analyst seat for valuation, at effort high (admin ask 2026-10-14). Opus 5.6 since 2026-12-23: on the 20 sold houses of the closed
+#: test it came closer than Opus 5.5 on 13 and further on 4, at the same price.
+ARV_MODEL = _env("ARV_MODEL", "claude-opus-5-6")
+#: The model the other modules that borrowed this seat were built and tested on; they stay on it until they are tested on the new one.
+ARV_MODEL_BEFORE = "claude-opus-5-5"
 ARV_EFFORT = _env("ARV_EFFORT", "high")
 #: Server-side refusal fallback (routes a declined request to a sibling model
 #: inside the same call). Harmless on valuation text; switched off automatically

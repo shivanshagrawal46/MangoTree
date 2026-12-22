@@ -19,7 +19,7 @@ import { CompEvidence, CompFeedPills, ConditionSource, ShortlistPanel } from "./
 
 const CompMap = dynamic(() => import("./comp-map"), { ssr: false, loading: () => <div className="h-[420px] rounded-xl bg-sunken animate-pulse" /> });
 
-export type TabProps = { doc: AnalysisDoc; patch: (body: Parameters<typeof arvApi.patch>[1]) => Promise<void>; setDoc: (d: AnalysisDoc) => void; saving: boolean; running: boolean; onRerun?: (stages: string[]) => void };
+export type TabProps = { doc: AnalysisDoc; patch: (body: Parameters<typeof arvApi.patch>[1]) => Promise<void>; setDoc: (d: AnalysisDoc) => void; saving: boolean; running: boolean; onRerun?: (stages: string[], refresh?: boolean) => void };
 type Note = NonNullable<AnalysisDoc["analysis"]>["comp_notes"][number];
 
 export function CompsTab({ doc, patch, setDoc, saving, running, onRerun }: TabProps) {

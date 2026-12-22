@@ -173,7 +173,7 @@ export type Analysis = {
   /** The house's own earlier market sale, when it is a line of the grid (comp_id "own_sale"). */
   own_sale?: { sale_price: number; sale_date: string; price_at_todays_market: number; months_ago: number } | null;
   market_effect?: string | null; school_district_note?: string | null; confidence_before_limit?: string | null; rules?: string;
-  headline: string; arv_opinion: number; arv_low: number; arv_high: number; agrees_with_engine: boolean; confidence: string; confidence_reason: string; summary: string;
+  headline: string; arv_opinion: number; arv_low: number; arv_high: number; agrees_with_engine?: boolean; confidence: string; confidence_reason: string; summary: string;
   /** The house's value today, before any work (2026-11-04). Separate from the ARV; the ARV and the underwriting never read it. */
   as_is_opinion?: number | null; as_is_low?: number | null; as_is_high?: number | null; as_is_basis?: string | null;
   /** Only on an as-is file's review (it has no ARV, verdict, rehab read or max offer). */
@@ -254,7 +254,8 @@ export const arvApi = {
     api.patch<AnalysisDoc>(`/arv/analyses/${id}`, body),
   addComp: (id: string, comp: Partial<Comp>) => api.post<AnalysisDoc>(`/arv/analyses/${id}/comps`, { comp }),
   deleteComp: (id: string, compId: string) => api.del<AnalysisDoc>(`/arv/analyses/${id}/comps/${compId}`),
-  rerun: (id: string, stages: string[]) => api.post<{ job_id: string }>(`/arv/analyses/${id}/rerun`, { stages }),
+  // refresh: the person asked for fresh comps. Without it the server keeps the same sold homes while the house itself is unchanged.
+  rerun: (id: string, stages: string[], refresh = false) => api.post<{ job_id: string; stages?: string[]; kept_comps?: boolean; why?: string | null }>(`/arv/analyses/${id}/rerun`, { stages, refresh }),
   chat: (id: string, question: string) => api.post<{ job_id: string }>(`/arv/analyses/${id}/chat`, { question }),
   remove: (id: string) => api.del<{ ok: boolean }>(`/arv/analyses/${id}`),
   pdfUrl: (id: string) => `/api/arv/analyses/${id}/report.pdf`,

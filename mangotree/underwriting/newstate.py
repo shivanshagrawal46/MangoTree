@@ -124,9 +124,9 @@ def propose(code: str, mongo, user: Dict[str, Any], emit: Optional[Callable[[str
     sheet: Optional[Dict[str, Any]] = None
     n = 0
     for _ in range(10):
-        with client().messages.stream(model=arv_cfg.ARV_MODEL, max_tokens=32000, system=SYSTEM, messages=messages, tools=tools, tool_choice={"type": "auto"}, **model_kwargs()) as s:
+        with client().messages.stream(model=arv_cfg.ARV_MODEL_BEFORE, max_tokens=32000, system=SYSTEM, messages=messages, tools=tools, tool_choice={"type": "auto"}, **model_kwargs()) as s:
             r = s.get_final_message()
-        METER.record_anthropic(arv_cfg.ARV_MODEL, r)
+        METER.record_anthropic(arv_cfg.ARV_MODEL_BEFORE, r)
         for b in r.content:
             t = getattr(b, "type", None)
             if t == "server_tool_use" and getattr(b, "name", "") == "web_search":

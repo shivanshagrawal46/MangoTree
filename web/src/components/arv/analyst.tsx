@@ -84,7 +84,7 @@ export function AnalystTab({ doc, patch, setDoc, running, onRerun }: TabProps & 
               ) : null}
             </div>
           </div>
-          <div className="text-[12px] text-muted mt-3 flex items-start gap-1.5">{an.agrees_with_engine ? <CheckCircle2 size={13} className="text-good mt-0.5 shrink-0" /> : <AlertTriangle size={13} className="text-high mt-0.5 shrink-0" />} <span>{an.confidence_reason}{an.verdict_reason ? ` ${an.verdict_reason}` : ""}</span></div>
+          <div className="text-[12px] text-muted mt-3 flex items-start gap-1.5">{["high", "good"].includes(String(an.confidence)) ? <CheckCircle2 size={13} className="text-good mt-0.5 shrink-0" /> : <AlertTriangle size={13} className="text-high mt-0.5 shrink-0" />} <span>{an.confidence_reason}{an.verdict_reason ? ` ${an.verdict_reason}` : ""}</span></div>
           {an.as_is_opinion && an.as_is_basis ? <div className="text-[12px] text-muted mt-1.5 flex items-start gap-1.5"><Home size={13} className="mt-0.5 shrink-0" /> <span><b className="text-fg">As-is {money(an.as_is_opinion)}.</b> {an.as_is_basis}{asIs && an.buyer_pool ? ` ${an.buyer_pool}` : ""}</span></div> : null}
           <ol className="mt-4 space-y-2">
             {points.map((p, i) => <li key={i} className="flex items-start gap-3 text-[13px] leading-snug"><span className="mt-[2px] h-5 w-5 rounded-full bg-sunken text-muted grid place-items-center text-[10.5px] font-semibold shrink-0">{i + 1}</span><span>{emphasise(p)}</span></li>)}

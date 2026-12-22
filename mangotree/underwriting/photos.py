@@ -156,6 +156,7 @@ def review(doc: Dict[str, Any], load: Callable[[str], Optional[bytes]], *, propo
     {"name", "text"} of the builder's proposal when one is on file. Returns the reading, ready to be
     kept on the file under ``photo_review``. Nothing is saved here."""
     from mangotree.arv.analyst import _structured
+    from mangotree.arv.config import ARV_MODEL_BEFORE          # underwriting stays on the model it was tested on
     from mangotree.core.usage import METER
     photos = (doc.get("photos") or [])[:MAX_PHOTOS]
     if not photos:
@@ -176,7 +177,7 @@ def review(doc: Dict[str, Any], load: Callable[[str], Optional[bytes]], *, propo
     if not read:
         raise RuntimeError("none of the photos could be opened")
     before = METER.snapshot()
-    raw = _structured(system=[{"type": "text", "text": SYSTEM}], user=blocks, tool_name="read_photos", schema=SCHEMA,
+    raw = _structured(system=[{"type": "text", "text": SYSTEM}], user=blocks, tool_name="read_photos", schema=SCHEMA, model=ARV_MODEL_BEFORE,
                       description="What the photographs of the house show, for the lender.", max_tokens=MAX_TOKENS)
     usage = METER.summarize(METER.diff(before, METER.snapshot()))
     cut = [k for k in SCHEMA["required"] if k not in raw]

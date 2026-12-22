@@ -80,9 +80,11 @@ export function Workspace({ id }: { id: string }) {
     try { setDoc(await arvApi.patch(id, body)); } catch (e: any) { toast.error(e?.message || "Could not save"); throw e; } finally { setSaving(false); }
   };
 
-  const rerun = async (stages: string[]) => {
+  const rerun = async (asked: string[], refresh = false) => {
     try {
-      const { job_id } = await arvApi.rerun(id, stages);
+      const { job_id, stages: ran, kept_comps } = await arvApi.rerun(id, asked, refresh);
+      const stages = ran || asked;          // the server keeps the same sold homes when only the plan changed
+      if (kept_comps) toast.info("The same sold homes are kept; the analyst reads the change on them.");
       setDocState((d) => d ? { ...d, status: "running", job_id, phases: (d.phases || []).filter((p) => !stages.includes(p.key) && !(stages.includes("comps") && ["avm", "reapi", "web", "shortlist", "housecanary"].includes(p.key)) && !(stages.includes("shortlist") && ["shortlist", "housecanary"].includes(p.key)) && !(stages.includes("records") && p.key === "profile") && p.key !== "compute" && !(stages.includes("analyst") && p.key === "analyst")) } : d);
       setLog([]);
       follow(job_id);
@@ -158,13 +160,13 @@ export function Workspace({ id }: { id: string }) {
             <a href={arvApi.pdfUrl(id)} target="_blank" rel="noreferrer"><Button size="sm"><FileDown size={13} /> PDF report</Button></a>
             {!asIs && <a href={arvApi.xlsxUrl(id)}><Button size="sm" variant="ghost"><FileSpreadsheet size={13} /> Calculator</Button></a>}
             <Dropdown disabled={running} menu={{ items: [
-              { key: "both", label: "Re-run comps + review", onClick: () => rerun(["comps", "analyst"]) },
-              { key: "analyst", label: "Re-run the review only", onClick: () => rerun(["analyst"]) },
-              { key: "comps", label: "Search comps again", onClick: () => rerun(["comps"]) },
-              { key: "shortlist", label: "Re-pick the comps (analyst + HouseCanary)", onClick: () => rerun(["shortlist"]) },
+              { key: "analyst", label: "Review again (same comps)", onClick: () => rerun(["analyst"]) },
+              { key: "both", label: "Get fresh comps + review", onClick: () => rerun(["comps", "analyst"], true) },
+              { key: "comps", label: "Search comps again", onClick: () => rerun(["comps"], true) },
+              { key: "shortlist", label: "Re-pick the comps (analyst + HouseCanary)", onClick: () => rerun(["shortlist"], true) },
               { key: "market", label: "Refresh market data", onClick: () => rerun(["market"]) },
-              { key: "all", label: "Run everything again", onClick: () => rerun(["geocode", "records", "market", "comps", "analyst"]) },
-            ] }}><Button size="sm" variant="ghost" disabled={running}><RotateCcw size={13} /> Re-run comps + review</Button></Dropdown>
+              { key: "all", label: "Run everything again", onClick: () => rerun(["geocode", "records", "market", "comps", "analyst"], true) },
+            ] }}><Button size="sm" variant="ghost" disabled={running}><RotateCcw size={13} /> Re-run</Button></Dropdown>
             <Popconfirm title="Delete this file?" description="This cannot be undone." okText="Delete" okButtonProps={{ danger: true }} onConfirm={remove}><Button size="sm" variant="ghost" title="Delete"><Trash2 size={13} /></Button></Popconfirm>
           </div>
         </div>
@@ -381,7 +383,7 @@ function EditSubject({ open, onOpenChange, doc, patch, onRerun }: { open: boolea
   };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent title="Edit the subject" description="Facts about the house. Saving recomputes the value with the current comps; re-running also searches for comps again and asks the analyst to re-read." wide>
+      <DialogContent title="Edit the subject" description="Facts about the house. Save and review asks the analyst to read the change on the same sold homes. New homes are searched for only when the house as it stands today changed (its size, rooms or condition today)." wide>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           <SelectField label="Type" value={val("property_type")} onChange={(v) => set("property_type", v)} options={Object.entries(PROPERTY_TYPE_LABEL) as [string, string][]} className="col-span-2" />
           <NumField label="Bedrooms" value={val("beds")} onCommit={(v) => set("beds", v)} />
@@ -411,7 +413,7 @@ function EditSubject({ open, onOpenChange, doc, patch, onRerun }: { open: boolea
         <div className="mt-4 flex justify-end gap-2">
           <Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button onClick={() => save(false)}>Save and recompute</Button>
-          <Button variant="primary" onClick={() => save(true)}>Save, re-run comps and review</Button>
+          <Button variant="primary" onClick={() => save(true)}>Save and review</Button>
         </div>
       </DialogContent>
     </Dialog>

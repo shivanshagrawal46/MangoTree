@@ -57,6 +57,8 @@ class ChatBody(BaseModel):
 
 class RerunBody(BaseModel):
     stages: List[str] = ["comps", "analyst"]
+    #: True = the person asked for fresh comps. Otherwise the same sold homes are kept while the house as it stands is the same (steady.stages_for).
+    refresh: bool = False
 
 
 _COMP_EDITABLE = ("address", "sale_price", "sale_date", "price_basis", "listing_price", "dom", "property_type", "beds", "baths", "baths_full", "baths_half", "sqft", "sqft_below", "lot_sqft",
@@ -64,7 +66,7 @@ _COMP_EDITABLE = ("address", "sale_price", "sale_date", "price_basis", "listing_
 
 
 def install(app, mongo, jobs) -> None:
-    from mangotree.arv import config as cfg, documents as documents_mod, facts, pipeline, providers, report
+    from mangotree.arv import config as cfg, documents as documents_mod, facts, pipeline, providers, report, steady
     from mangotree.arv.geocode import GeocodeError, geocode
     from mangotree.arv.store import ArvStore
     store = ArvStore(mongo)
@@ -296,6 +298,13 @@ def install(app, mongo, jobs) -> None:
         if jobs.active_of_kind("arv") and any(j.meta.get("analysis_id") == aid for j in jobs.jobs.values() if j.kind == "arv" and j.status in ("queued", "running")):
             raise HTTPException(409, "this analysis is already running")
         stages = [s for s in body.stages if s in ("geocode", "records", "market", "comps", "shortlist", "analyst")] or ["analyst"]
+        # A change to the plan is read on the same sold homes; new ones are collected when the house itself changed, they are old, or the person asks (2026-12-22).
+        plan = steady.stages_for(doc, stages, refresh=body.refresh or "records" in stages or "geocode" in stages)
+        stages = plan["stages"]
+        doc["phases"] = [p for p in doc.get("phases") or [] if p.get("key") != "kept"]
+        if plan["kept_comps"]:
+            pipeline._phase(doc, None, "kept", "Sold homes", "done", "The same sold homes are kept: %s. Choose \"Get fresh comps + review\" for a new search." % plan["why"])
+            store.patch(aid, {"phases": doc["phases"]})
 
         def run(job):
             out = pipeline.run(doc, store, lambda k, p: job.emit(k, p), stages=stages)
@@ -305,7 +314,7 @@ def install(app, mongo, jobs) -> None:
         doc["status"] = "running"
         store.patch(aid, {"job_id": job.job_id, "status": "running"})
         _audit(user, request, "arv_rerun", doc, {"stages": stages})
-        return {"analysis_id": aid, "job_id": job.job_id}
+        return {"analysis_id": aid, "job_id": job.job_id, "stages": stages, "kept_comps": plan["kept_comps"], "why": plan["why"]}
 
     @app.post("/arv/analyses/{aid}/chat")
     def arv_chat(aid: str, body: ChatBody, request: Request, user=CurrentArvUser):

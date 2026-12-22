@@ -14,7 +14,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from mangotree.core.logging import logger
 
-from . import analyst, config as cfg, engine, facts, feeds, market as market_mod, providers, rehab as rehab_mod
+from . import analyst, config as cfg, engine, facts, feeds, market as market_mod, providers, rehab as rehab_mod, steady
 from .geocode import GeocodeError, geocode, school_district, school_districts
 from .store import ArvStore
 
@@ -505,7 +505,7 @@ def _shortlist_and_verify(doc: Dict[str, Any], store: ArvStore, emit: Optional[E
         c.pop("ai_rank", None)
         c.pop("ai_reason", None)
     pool: List[Dict[str, Any]] = []
-    label = "Analyst shortlist (Opus 5.5)"
+    label = "Analyst shortlist (%s)" % analyst.model_name().replace("Claude ", "")
     if st.get("use_shortlist", True) and comps:
         _phase(doc, emit, "shortlist", label, "running")
         try:
@@ -755,6 +755,7 @@ def run(doc: Dict[str, Any], store: ArvStore, emit: Optional[Emit] = None, *, st
             else:
                 _phase(doc, emit, "web", "AI web search for recent sales", "skipped", "switched off")
             doc["comps"] = providers.dedupe(keep + found, doc["subject"])
+            doc["comps_for"] = {"at": datetime.now(timezone.utc).isoformat(), "house": {k: doc["subject"].get(k) for k in steady.HOUSE}}      # the house these comps were collected for
             _not_itself(doc)
             partial("comps", doc["comps"])
             store.save(doc)
@@ -794,6 +795,7 @@ def run(doc: Dict[str, Any], store: ArvStore, emit: Optional[Emit] = None, *, st
                 an = analyst.analyze(doc, emit=say)
                 an["at"] = datetime.now(timezone.utc).isoformat()
                 doc["analysis"] = an
+                steady.remember(doc, stages=stages)
                 doc["cost_usd"] = round(float(doc.get("cost_usd") or 0) + float((an.get("usage") or {}).get("total_cost_usd") or 0), 4)
                 _phase(doc, emit, "analyst", "AI review", "done", an.get("headline", "")[:200])
                 partial("analysis", an)

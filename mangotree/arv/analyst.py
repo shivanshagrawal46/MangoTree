@@ -39,6 +39,7 @@ from mangotree.core.usage import METER
 from . import config as cfg
 from . import documents as documents_mod
 from . import facts
+from . import steady
 from .providers import new_comp
 
 _CLIENT: Optional[anthropic.Anthropic] = None
@@ -55,6 +56,12 @@ def client() -> anthropic.Anthropic:
         return _CLIENT
 
 
+def model_name() -> str:
+    """claude-opus-5-6 -> Claude Opus 5.6, for the progress lines."""
+    parts = str(cfg.ARV_MODEL).split("-")
+    return " ".join(w.capitalize() for w in parts[:2]) + (" " + ".".join(x for x in parts[2:4] if x.isdigit()) if len(parts) > 2 else "")
+
+
 def model_kwargs() -> Dict[str, Any]:
     # Opus 5.5: thinking is always on; effort is the only depth control, and the
     # model's default is medium, so it is set explicitly (admin ask: high).
@@ -68,12 +75,14 @@ Standards you hold the file to
 - Time / market-conditions adjustments are mandatory (Fannie Mae, since March 2025): each sale is walked forward from its sale date with the ZIP home-value index in the file. Say if the index looks wrong for this street.
 - Adjustments must reflect the market, not rules of thumb. The 15% net / 25% gross lines are a heuristic, not a rule, but a comp above them is less comparable and deserves less weight.
 - Bracketing: the subject should sit inside the comps' range of size, age and adjusted value. Extrapolation outside the range must be called out.
-- The engine's arithmetic is correct by construction; your job is whether its INPUTS and CHOICES are right: comp selection, condition assumptions, the $/sqft rate, the market trend, whether a comp is really a sale or a listing, whether the rehab scope matches the condition described, and what the person has not told you that would move the number.
+- The engine in this file is a plain calculator, kept for reference. It takes the same sold homes, applies fixed rates (a set amount per square foot, bath, bedroom and garage space, a flat percentage per condition grade and per year of age), moves each sale to today with the ZIP price index, and averages the results. It does not see where the market is heading over the months the house will be held, homes standing unsold, photos and documents, whether a comp was a renovated resale or a tired sale, or this house's own sale and listing history. You are the appraiser: which comps carry weight, the adjustments and the value are yours. Use the engine's lines only to check that you have not missed an adjustment; do not move your value toward its figure, and do not mention the engine in the headline. Judge as well whether the rehab scope matches the condition described, and what the person has not told you that would move the number.
 - Never invent a sale. If you doubt a comp, say what would verify it (listing page, MLS, county record).
 - Dollar figures rounded to the nearest $1,000 in prose; ranges as low-high.
 - Documents in the file (inspection, appraisal, contractor bid, listing, photos, title, tax) are evidence that outranks assumptions: a measured living area beats a typed one, a bid beats a tier estimate, an inspector's finding changes the scope. Cite the document by name when you lean on it, and say when two documents or a document and the person disagree.
 - The subject is valued with its AS-REPAIRED room count and living area when the plan adds a bedroom, a bath or square footage (beds_after, baths_after, sqft_after); say so when that drives the number.
-- Give an AS-IS value as well (as_is_opinion, as_is_low, as_is_high, as_is_basis): what the house would sell for today, in its current condition (condition_current, before any work), to an investor or an as-is buyer. It is a separate number from the ARV and never changes the ARV. Build it from the same comps adjusted down to the current condition, any as-is, shell or distressed sales in the file, the subject's own last sale and listing history, the price under contract, the AVM, and any as-is appraisal among the documents; say in as_is_basis which of these you leaned on. Cross-check: ARV minus the rehab budget minus an investor's margin should land near it.
+- Give an AS-IS value as well (as_is_opinion, as_is_low, as_is_high, as_is_basis): what the house would sell for today, in its current condition (condition_current, before any work), to an investor or an as-is buyer. It is a separate number from the ARV and never changes the ARV. Build it from the same comps adjusted down to the current condition, any as-is, shell or distressed sales in the file, the subject's own last sale and listing history, the price under contract, the AVM, and any as-is appraisal among the documents; say in as_is_basis which of these you leaned on. The as-is value is the house as it stands today: it does not depend on the plan or on the budget, and it does not change when only they change.
+- A bigger rehab budget does not raise the ARV by itself: the ARV follows the finished house (its condition after the work, its rooms and its area). When the budget and the finished condition do not match, say so in rehab_read; do not move the value for it.
+- rates: state once what buyers here pay, in dollars, for one more full bath, one more half bath, one more bedroom, one more square foot above grade, one more finished square foot below grade, one more garage space, and one step of finished condition better and one step worse than the plan (for a C3 plan: C2 and C4). Give each its reason from the sold homes. Your grid uses these same rates.
 
 Write for the CEO who will decide whether to fund. Every sentence carries a number or a decision. The single most important caveat comes first."""
 
@@ -85,7 +94,7 @@ RULES = """
 YOU ARE THE APPRAISER ON THIS FILE. RKB puts its own money into a house on the number you sign. Too high and the money is lost; too low and a good deal is turned away. Work as a careful licensed appraiser works: look at the house from every side, go through the whole checklist, follow up anything that does not fit (a date, a size, a price, a day count), and never pass over something in the file that could change the number. When you notice a doubt that argues for a lower value, act on it in the number; do not only mention it. If the file does not say something important, say that it is missing and what it could cost.
 
 THE FACTS IN THIS FILE AND HOW TO READ THEM. Use your own judgement: pick the few strongest pieces of evidence, weigh them as you see fit, and aim at the price this house would really close at.
-- Sold homes are the evidence of value. homes_for_sale are asking prices, given for information: they show what a buyer could choose instead and which prices are standing unsold (days on market, price cuts, taken off unsold). They are never comps while there are sold homes. Read them with sold_homes_got_this_pct_of_the_asking_price: where homes close at or above asking, a listing or a contract at a price is not a ceiling; where they close well below, or sit for months, it is. A buyer picks between this house and those, so when two or more homes like it stand unsold for LESS than your number, your number is too high: go below them, unless the file proves this house is better. days_on_market counts from the first listing; days_shown_by_the_feed, when given, is a count that a relisting reset.
+- Sold homes are the evidence of value. homes_for_sale are asking prices, given for information: they show what a buyer could choose instead and which prices are standing unsold (days on market, price cuts, taken off unsold). They are never comps while there are sold homes. Read them with sold_homes_got_this_pct_of_the_asking_price: where homes close at or above asking, a listing or a contract at a price is not a ceiling; where they close well below, or sit for months, it is. A buyer picks between this house and those, so when TWO OR MORE homes like it stand unsold for LESS than your number, your number is too high: go below them, unless the file shows those homes are in worse condition than this house, or proves this house is better. A home whose condition is not stated is not worse for that: it counts as the same. days_on_market counts from the first listing; days_shown_by_the_feed, when given, is a count that a relisting reset.
 - A purchase made before a renovation is the price of the house before the work, not of the house today. When the file states the house is renovated (C1 or C2) and its own earlier sale, moved to today's market, stands 20% or more below the sold homes in your grid, it was bought before the work: leave it out of the grid or give it 5% at most, and name it only as the pre-renovation price.
 - own_history is this house's own past market sales with the price moved to today's market. It is the same house on the same street, so it is among the strongest evidence there is unless work was done on it since; the older the sale, the less it weighs (one ten years old is a check, not an anchor). this_house_for_sale, when given, is its own listing, not for setting the value as the asking price less a percentage. But a house that has stood unsold longer than homes here usually take is worth less than its asking price, and the longer it stands the further below.
 - School district: same_school_district says whether a comp is in the subject's district. Buyers pay for the district, so prefer comps in it; use one from outside only when it is plainly the better match, and say so.
@@ -97,12 +106,13 @@ THE FACTS IN THIS FILE AND HOW TO READ THEM. Use your own judgement: pick the fe
 - Market: market_direction is the ZIP's trend, and price_at_todays_market on each comp is its price moved by the index from the month it sold. In a falling market an earlier sale comes DOWN (sold for $100,000, market down 5% since: it counts as about $95,000), never up. The index follows typical homes; for a house far above or below typical, judge the pace yourself.
 - property_record.foreclosure_notices come with their dates. One recorded before the present owner bought was the last owner's trouble and is over; only one recorded since, or still active, is a problem of this house today.
 - fact_conflicts lists where the file and the public records disagree. Documents and photos settle it; otherwise value the house as the file states it, say what changes if the record is right, and ask. HouseCanary grades many large, expensive houses C6 whatever their state.
-- rare_house says when few sold homes are like this one. Then give a wider range, lean on the house's own past sales, and say plainly that photos, an inspection or a local broker's opinion are needed before money goes in."""
+- rare_house says when few sold homes are like this one. Then give a wider range, lean on the house's own past sales, and say plainly that photos, an inspection or a local broker's opinion are needed before money goes in.
+- previous_review, when given, is your own earlier review of this same file, with what the person changed since. Start from it. Change the value only for what changed, or for a fact in the file that you name in change_since_previous. When the house gained a bath, a bedroom, area or a better finished condition and nothing was taken away, the value cannot be lower than before. The as-is value is the house as it stands today and does not change when only the plan or the budget changed."""
 
 #: How the review shows its work.
 RULES_REVIEW = """
 - Show your own grid: in "grid" one line for each comp you put weight on, with the dollars you would add to its sale price for time, above-grade area, below-grade area, full baths, half baths, condition, age and everything else, the adjusted price, and its weight (weights add to 100). The house's own earlier sale may be a line too, comp_id "own_sale". The weights and adjustments are yours to judge. Your opinion follows from the grid and from the other evidence you name; when it differs from the grid, say why in the summary. The engine's grid in the file is a reference, not your answer.
-- listing_review: in two or three sentences, what the homes for sale show about your number; and, only when your number stands above two or more unsold homes like this one, what the file proves is better about this house.
+- listing_review: in two or three sentences, what the homes for sale show about your number; and, only when your number stands above TWO OR MORE unsold homes like this one, what the file shows is worse about their condition or proves is better about this house ("their condition is not stated" is not an answer).
 - checked: go through every point of the checklist, one line each: what you found and whether it raises, lowers or does not change the value. Nothing is skipped; "the file does not say" is an answer, with what it could cost.
 - confidence: high = several closely matching recent sales that agree, and the condition is shown by documents; good = three or more matching sales that agree within about 10% and nothing important unsettled; moderate = three or more matching sales, with an open question that could move the value; low = fewer than three usable sales, or the evidence points to clearly different values; very_low = only asking prices, or it is not clear what is being valued. An unproven condition alone does not make it low when the sales agree."""
 
@@ -119,24 +129,34 @@ _GRID_SCHEMA = {"type": "array", "description": "Your own sales comparison: one 
         "why": {"type": "string", "description": "One short sentence: why this weight, and the largest adjustment."}},
         "required": ["comp_id", "time_adjustment", "above_grade_adjustment", "below_grade_adjustment", "full_bath_adjustment", "half_bath_adjustment", "condition_adjustment", "age_adjustment", "other_adjustment", "adjusted_price", "weight_pct", "why"]}}
 _LISTING_REVIEW = {"type": "object", "description": "What the homes for sale say about your number.", "properties": {
-    "homes_reviewed": {"type": "integer"}, "what_they_show": {"type": "string", "description": "Two or three sentences with addresses, prices and days on market: which prices are standing unsold, which were accepted, and whether that fits your number."}, "why_this_house_is_worth_more_than_the_unsold_ones": {"type": "string", "description": "Only when your value is above two or more similar homes standing unsold: what the file PROVES is better about this house. Leave out otherwise."}}, "required": ["homes_reviewed", "what_they_show"]}
+    "homes_reviewed": {"type": "integer"}, "what_they_show": {"type": "string", "description": "Two or three sentences with addresses, prices and days on market: which prices are standing unsold, which were accepted, and whether that fits your number."}, "why_this_house_is_worth_more_than_the_unsold_ones": {"type": "string", "description": "Only when your value is above TWO OR MORE similar homes standing unsold: what the file SHOWS is worse about their condition, or PROVES is better about this house. A condition that is not stated is not worse. Leave out otherwise."}}, "required": ["homes_reviewed", "what_they_show"]}
 _CHECKED = {"type": "array", "description": "The appraiser's checklist, every point answered: " + "; ".join("%s = %s" % kv for kv in facts.CHECKLIST.items()),
     "items": {"type": "object", "properties": {"item": {"type": "string", "enum": list(facts.CHECKLIST)}, "finding": {"type": "string", "description": "One sentence with the number, address or date that matters."},
                                                "effect": {"type": "string", "enum": ["raises", "lowers", "none", "unknown"]}}, "required": ["item", "finding", "effect"]}}
 _MARKET_EFFECT = {"type": "string", "description": "One or two sentences for the CEO: is this ZIP falling, flat or rising, by how much, and what that did to this value in dollars."}
 _DISTRICT_NOTE = {"type": "string", "description": "One sentence: the subject's school district, and whether every comp you weighted is in it."}
 
+#: What buyers here pay for one more of each thing (2026-12-22). The what-if on the screen and the worth of extra work are worked out from these, so a change to the plan
+#: moves the value by the same dollars every time.
+_RATES_SCHEMA = {"type": "array", "description": "What buyers in this area pay, in dollars, for one more of each feature. One line per feature, every feature given. Your grid uses these same rates.",
+    "items": {"type": "object", "properties": {
+        "feature": {"type": "string", "enum": list(steady.RATE_FEATURES)},
+        "amount": {"type": "number", "description": "Dollars added to the value for one more (for condition_one_step_worse: the dollars taken off, as a positive number)."},
+        "why": {"type": "string", "description": "One short sentence: which sold homes show it."}}, "required": ["feature", "amount", "why"]}}
+_CHANGE_SINCE = {"type": "string", "description": "Only when previous_review is in the file. One sentence: what moved the value since your previous review, naming the change the person made or the fact you had missed; \"No change\" when the value is the same."}
+
 _ANALYSIS_SCHEMA = {
     "type": "object",
     "properties": {
         "grid": _GRID_SCHEMA, "listing_review": _LISTING_REVIEW, "checked": _CHECKED,
-        "headline": {"type": "string", "description": "One sentence: the ARV opinion and the biggest caveat."},
+        "headline": {"type": "string", "description": "One sentence: the ARV opinion and the biggest caveat. The engine is not mentioned."},
+        "change_since_previous": _CHANGE_SINCE,
+        "rates": _RATES_SCHEMA,
         "arv_opinion": {"type": "number", "description": "Your point opinion of value as repaired, USD."},
         "arv_low": {"type": "number"}, "arv_high": {"type": "number"},
         "as_is_opinion": {"type": "number", "description": "Your point opinion of the house's value TODAY, in its current condition before any work, USD. Separate from the ARV."},
         "as_is_low": {"type": "number"}, "as_is_high": {"type": "number"},
-        "as_is_basis": {"type": "string", "description": "One or two sentences: what the as-is number rests on (comps adjusted to current condition, as-is sales, last sale, contract price, AVM, as-is appraisal) and how it squares with ARV minus rehab."},
-        "agrees_with_engine": {"type": "boolean", "description": "True if your opinion is within the engine's range."},
+        "as_is_basis": {"type": "string", "description": "One or two sentences: what the as-is number rests on (comps adjusted to current condition, as-is sales, last sale, contract price, AVM, as-is appraisal). It does not depend on the plan or the budget."},
         "confidence": {"type": "string", "enum": ["high", "good", "moderate", "low", "very_low"]},
         "confidence_reason": {"type": "string"},
         "summary_points": {"type": "array", "minItems": 3, "maxItems": 7, "items": {"type": "string"},
@@ -164,7 +184,7 @@ _ANALYSIS_SCHEMA = {
                       "items": {"type": "object", "properties": {"question": {"type": "string"}, "why_it_matters": {"type": "string"}, "impact": {"type": "string", "enum": ["high", "medium", "low"]}}, "required": ["question", "why_it_matters", "impact"]}},
         "next_steps": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["grid", "listing_review", "checked", "market_effect", "school_district_note", "headline", "arv_opinion", "arv_low", "arv_high", "as_is_opinion", "as_is_low", "as_is_high", "as_is_basis", "agrees_with_engine", "confidence", "confidence_reason", "summary_points", "summary", "value_drivers", "verdict", "verdict_reason", "comp_notes", "market_read", "rehab_read", "mao_opinion", "mao_reason", "risks", "questions", "next_steps"],
+    "required": ["grid", "rates", "listing_review", "checked", "market_effect", "school_district_note", "headline", "arv_opinion", "arv_low", "arv_high", "as_is_opinion", "as_is_low", "as_is_high", "as_is_basis", "confidence", "confidence_reason", "summary_points", "summary", "value_drivers", "verdict", "verdict_reason", "comp_notes", "market_read", "rehab_read", "mao_opinion", "mao_reason", "risks", "questions", "next_steps"],
 }
 
 _COMPS_SCHEMA = {
@@ -197,7 +217,7 @@ Standards you hold the file to
 - Sales comparison approach, subject valued AS IT STANDS at its current condition (as_is_condition in the file, UAD C1-C6: stated by the person, or graded by HouseCanary, or assumed C4 when nobody said). The current condition is the reference point for the whole valuation: every comp is read against it.
 - The best evidence is closed, arm's-length sales of similar houses nearby that sold in a similar condition: dated or tired houses sold as they stood, investor purchases at a market price, estate sales that were exposed to the market. A renovated resale is evidence of the ceiling, not of this house: bring it down by what the market actually pays for the difference (the cost of the work, plus an investor's margin, plus the months it takes), and say what you used. A shell, auction or bank sale is the floor unless the subject is itself a shell.
 - Name the buyer. A C1-C3 house sells to an owner-occupant with a mortgage. A C5-C6 house usually sells to an investor for cash, and often cannot be financed at all, which lowers the price beyond the repair cost. Say which pool this house sells to and what that does to the number.
-- The engine's condition adjustment is a flat percentage per C grade. That usually understates the discount for a house that needs heavy work. The engine's arithmetic is correct by construction; your job is whether its INPUTS and CHOICES are right: comp selection, each comp's condition, the $/sqft rate, the market trend, whether a comp is really a sale or a listing.
+- The engine in this file is a plain calculator, kept for reference: the same sold homes, fixed rates, each sale moved to today with the ZIP price index, then averaged. Its condition adjustment is a flat percentage per C grade, which usually understates the discount for a house that needs heavy work. It does not see homes standing unsold, photos and documents, whether a comp sold renovated or tired, or this house's own sale and listing history. You are the appraiser: which comps carry weight, the adjustments and the value are yours. Use the engine's lines only to check that you have not missed an adjustment; do not move your value toward its figure, and do not mention the engine in the headline.
 - Time / market-conditions adjustments are mandatory: each sale is walked forward from its sale date with the ZIP home-value index in the file. Say if the index looks wrong for this street.
 - Other evidence, each with its weight: the subject's own last sale and listing history, an as-is appraisal or a contract price among the documents (strong), the AVM (a model that assumes average condition; discount it for a house in worse shape), the tax assessment (weak).
 - Known issues (structure, water, roof, systems, title, tenant in place) each lower what a buyer pays today. Price the large ones in dollars.
@@ -212,12 +232,12 @@ _AS_IS_SCHEMA = {
     "type": "object",
     "properties": {
         "grid": _GRID_SCHEMA, "listing_review": _LISTING_REVIEW, "checked": _CHECKED, "market_effect": _MARKET_EFFECT, "school_district_note": _DISTRICT_NOTE,
-        "headline": {"type": "string", "description": "One sentence: the as-is value and the biggest caveat."},
+        "headline": {"type": "string", "description": "One sentence: the as-is value and the biggest caveat. The engine is not mentioned."},
+        "change_since_previous": _CHANGE_SINCE,
         "as_is_opinion": {"type": "number", "description": "Your point opinion of the house's market value TODAY, in its current condition with no work done, USD."},
         "as_is_low": {"type": "number"}, "as_is_high": {"type": "number"},
         "as_is_basis": {"type": "string", "description": "One or two sentences: what the number rests on (which sales in similar condition, the last sale, a contract price, the AVM, an as-is appraisal)."},
         "buyer_pool": {"type": "string", "description": "One sentence: who buys this house as it stands (owner-occupant with a mortgage, investor for cash) and what that does to the price."},
-        "agrees_with_engine": {"type": "boolean", "description": "True if your opinion is within the engine's range."},
         "confidence": {"type": "string", "enum": ["high", "good", "moderate", "low", "very_low"]},
         "confidence_reason": {"type": "string"},
         "summary_points": {"type": "array", "minItems": 3, "maxItems": 7, "items": {"type": "string"},
@@ -234,7 +254,7 @@ _AS_IS_SCHEMA = {
         "questions": _ANALYSIS_SCHEMA["properties"]["questions"],
         "next_steps": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["grid", "listing_review", "checked", "market_effect", "school_district_note", "headline", "as_is_opinion", "as_is_low", "as_is_high", "as_is_basis", "buyer_pool", "agrees_with_engine", "confidence", "confidence_reason", "summary_points", "summary",
+    "required": ["grid", "listing_review", "checked", "market_effect", "school_district_note", "headline", "as_is_opinion", "as_is_low", "as_is_high", "as_is_basis", "buyer_pool", "confidence", "confidence_reason", "summary_points", "summary",
                  "value_drivers", "comp_notes", "market_read", "condition_read", "risks", "questions", "next_steps"],
 }
 
@@ -267,11 +287,11 @@ def _as_is_file(payload: Dict[str, Any], doc: Dict[str, Any]) -> Dict[str, Any]:
 
 def _analyze_as_is(doc: Dict[str, Any], emit: Optional[Callable[[str], None]] = None) -> Dict[str, Any]:
     if emit:
-        emit("Claude Opus 5.5 is reading the file for its as-is value (effort %s)…" % cfg.ARV_EFFORT)
+        emit("%s is reading the file for its as-is value (effort %s)…" % (model_name(), cfg.ARV_EFFORT))
     user = ("Review this file and return the house's AS-IS value by calling the as_is_analysis tool.\n\n"
             "FILE:\n" + _file_for_model(doc) +
             "\n\nNotes: comp_id values must be copied exactly. If the person already answered questions (user_answers), use the answers and do not ask them again. "
-            "Your as_is_opinion is your own number: agree with the engine only if the evidence supports it. Do not give an after-repair value.")
+            "Your as_is_opinion is your own number; the engine's figure is a reference only. Do not give an after-repair value.")
     before = METER.snapshot()
     out = _reviewed(doc, system=SYSTEM_AS_IS, user=user, tool_name="as_is_analysis", schema=_AS_IS_SCHEMA, description="The structured as-is value review.", as_is=True, emit=emit)
     out["model"] = cfg.ARV_MODEL
@@ -285,8 +305,15 @@ def _reviewed(doc: Dict[str, Any], *, system: str, user: str, tool_name: str, sc
     breaks a rule or does not add up it goes back once with what is wrong, and
     whatever is still wrong after that stays on the file for a person to see."""
     sys_blocks = [{"type": "text", "text": system + RULES + "\n" + RULES_REVIEW, "cache_control": {"type": "ephemeral"}}]
+    def checked(answer: Dict[str, Any]) -> Dict[str, Any]:
+        c = facts.check_review(doc, answer, as_is=as_is)
+        more = steady.problems(doc, answer)          # against this file's own earlier review
+        if more:
+            c["problems"], c["ok"], c["against_previous"] = c["problems"] + more, False, more
+        return c
+
     out = _structured(system=sys_blocks, user=user, tool_name=tool_name, schema=schema, description=description, max_tokens=28000)
-    check = facts.check_review(doc, out, as_is=as_is)
+    check = checked(out)
     if not check["ok"]:
         logger.info("%s: the review goes back once: %s", tool_name, " | ".join(check["problems"])[:600])
         if emit:
@@ -295,7 +322,7 @@ def _reviewed(doc: Dict[str, Any], *, system: str, user: str, tool_name: str, sc
                         "\n\nGive the whole analysis again with these put right. Change the number only where the correction calls for it.")
         try:
             second = _structured(system=sys_blocks, user=again, tool_name=tool_name, schema=schema, description=description, max_tokens=28000)
-            check2 = facts.check_review(doc, second, as_is=as_is)
+            check2 = checked(second)
             if len(check2["problems"]) <= len(check["problems"]):
                 out, check = second, check2
             check["sent_back"] = True
@@ -307,10 +334,12 @@ def _reviewed(doc: Dict[str, Any], *, system: str, user: str, tool_name: str, sc
         out["own_sale"] = {k: itself[k] for k in ("sale_price", "sale_date", "price_at_todays_market", "months_ago")}
     out["rules"] = facts.RULES_VERSION
     facts.apply_confidence_limit(doc, out)
+    steady.hold_as_is(doc, out)
+    out["inputs"] = steady.inputs(doc)          # what this review stood on, for the next one
     return out
 
 
-def _structured(*, system: Any, user: Any, tool_name: str, schema: Dict[str, Any], description: str, max_tokens: int) -> Dict[str, Any]:
+def _structured(*, system: Any, user: Any, tool_name: str, schema: Dict[str, Any], description: str, max_tokens: int, model: Optional[str] = None) -> Dict[str, Any]:
     """One tool-shaped reply from Opus 5.5. ``core.llm_json.json_call`` is not
     used here because its retry path disables thinking, which this model
     rejects; the retry here nudges instead."""
@@ -319,10 +348,10 @@ def _structured(*, system: Any, user: Any, tool_name: str, schema: Dict[str, Any
     messages: List[Dict[str, Any]] = [{"role": "user", "content": user}]
     last_text = ""
     for attempt in (1, 2):
-        with client().messages.stream(model=cfg.ARV_MODEL, max_tokens=max_tokens, system=sys_blocks, messages=messages, tools=[tool],
+        with client().messages.stream(model=model or cfg.ARV_MODEL, max_tokens=max_tokens, system=sys_blocks, messages=messages, tools=[tool],
                                       tool_choice={"type": "auto"}, **model_kwargs()) as s:
             r = s.get_final_message()
-        METER.record_anthropic(cfg.ARV_MODEL, r)
+        METER.record_anthropic(model or cfg.ARV_MODEL, r)
         for b in r.content:
             if getattr(b, "type", None) == "tool_use" and getattr(b, "name", None) == tool_name:
                 return dict(b.input)
@@ -443,6 +472,9 @@ def _file_for_model(doc: Dict[str, Any]) -> str:
         "user_notes": (doc.get("subject") or {}).get("notes"), "user_answers": doc.get("answers") or [],
         "previous_analysis_questions": [q.get("question") for q in ((doc.get("analysis") or {}).get("questions") or [])],
     }
+    earlier = steady.previous(doc)          # this file's own earlier review and what changed since (nothing on a first review)
+    if earlier:
+        payload["previous_review"] = earlier
     # The last sale is in own_history, on the rules that go with it.
     if isinstance(payload["records"], dict):
         payload["records"] = {k: v for k, v in payload["records"].items() if k not in ("last_sale_price", "last_sale_date", "sale_history", "raw_keys")}
@@ -461,11 +493,11 @@ def analyze(doc: Dict[str, Any], emit: Optional[Callable[[str], None]] = None) -
     if _is_as_is(doc):
         return _analyze_as_is(doc, emit)
     if emit:
-        emit("Claude Opus 5.5 is reading the file (effort %s)…" % cfg.ARV_EFFORT)
+        emit("%s is reading the file (effort %s)…" % (model_name(), cfg.ARV_EFFORT))
     user = ("Review this ARV file and return your analysis by calling the arv_analysis tool.\n\n"
             "FILE:\n" + _file_for_model(doc) +
             "\n\nNotes: comp_id values must be copied exactly. If the person already answered questions (user_answers), use the answers and do not ask them again. "
-            "Your arv_opinion is your own number — agree with the engine only if the evidence supports it. "
+            "Your arv_opinion is your own number; the engine's figure is a reference only. "
             "Also give as_is_opinion with its range: the house's value today, before any work; it is separate from the ARV.")
     before = METER.snapshot()
     out = _reviewed(doc, system=SYSTEM, user=user, tool_name="arv_analysis", schema=_ANALYSIS_SCHEMA, description="The structured ARV review.", as_is=False, emit=emit)
@@ -641,7 +673,7 @@ def shortlist(subject: Dict[str, Any], candidates: List[Dict[str, Any]], *, size
     an auction, an estate transfer, a shell. It cannot add an address or
     change a number. Writes ai_pick / ai_rank / ai_reason onto the comps."""
     if emit:
-        emit("Opus 5.5 is choosing the %d best comparable sales from %d candidates…" % (size, len(candidates)))
+        emit("%s is choosing the %d best comparable sales from %d candidates…" % (model_name(), size, len(candidates)))
     rows = []
     zhvi = facts.price_index(market)
     for c in candidates:
