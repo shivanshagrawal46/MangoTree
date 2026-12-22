@@ -177,6 +177,20 @@ export function Overview({ doc, setTab }: { doc: AnalysisDoc; setTab: (t: string
         ) : null}
       </div>
 
+    </div>
+  );
+}
+
+/* The rest of the file, folded: its documents, the subject's full fact list, the public record, the market and
+   what the web search found. Shown under the new Overview (2026-12-23). */
+export function Folds({ doc, setTab }: { doc: AnalysisDoc; setTab: (t: string) => void }) {
+  const docs = doc.documents || [];
+  const s = doc.subject;
+  const asIs = isAsIs(doc);
+  const condText = asIs ? `${s.condition_current || doc.as_is?.condition || "?"} today` : `${s.condition_current || "?"} → ${s.condition_after}`;
+  const notices = noticesOf(doc.profile);
+  return (
+    <>
       {/* ------------------------------------------------------- the file, folded */}
       <div className="space-y-2">
         <Disclosure title={`Documents · ${docs.length}`} badge={docs.some((d) => d.status === "reading") ? <Loader2 size={12} className="animate-spin text-accent" /> : undefined}
@@ -255,7 +269,7 @@ export function Overview({ doc, setTab }: { doc: AnalysisDoc; setTab: (t: string
           </Disclosure>
         )}
       </div>
-    </div>
+    </>
   );
 }
 

@@ -298,6 +298,82 @@ def what_if(doc: Dict[str, Any], plan: Dict[str, Any]) -> Dict[str, Any]:
             "needs_review": bool(ask), "why": "; ".join(ask) or None}
 
 
+#: The additions to the plan the AI prices one by one in its review (analyst._UPGRADES_SCHEMA), in the order the screen
+#: shows them. A flat rate times a count was wrong: a fourth bath adds nothing where no sold home has four (2026-12-23).
+UPGRADES = {"finish_the_basement": "Finish the basement", "add_300_sqft_above_grade": "Add 300 sq ft of living space", "one_step_better_finish": "A better finish",
+            "one_more_half_bath": "One more half bath", "one_more_full_bath": "One more full bath", "one_more_bedroom": "One more bedroom", "one_more_garage_space": "One more garage space"}
+#: What each costs before the state multiplier, permits and contingency: rough contractor figures, shown as estimates.
+UPGRADE_COST = {"one_more_full_bath": 22000.0, "one_more_half_bath": 8000.0, "one_more_bedroom": 11000.0, "one_more_garage_space": 32000.0}
+BASEMENT_PER_SQFT, BASEMENT_SQFT, ADDED_SQFT = 40.0, 600.0, 300.0
+NEXT_SCOPE = {"cosmetic": "moderate", "moderate": "full_gut", "full_gut": "addition"}
+
+
+def basement_to_finish(doc: Dict[str, Any]) -> float:
+    """The unfinished area below grade, when the file gives it; else a typical 600 sq ft."""
+    s = doc.get("subject") or {}
+    total, done = _f(s.get("sqft_below_total")), _f(s.get("sqft_below_after") if s.get("sqft_below_after") is not None else s.get("sqft_below")) or 0.0
+    return total - done if total and total - done >= 100 else BASEMENT_SQFT
+
+
+def upgrade_cost(doc: Dict[str, Any], key: str) -> Optional[float]:
+    """What an upgrade costs here, from the same tables the repair budget uses."""
+    from . import rehab as rehab_mod
+    state = (doc.get("geocode") or {}).get("state")
+    load = rehab_mod.state_multiplier(state) * (1 + (rehab_mod.DEFAULT_ADDERS["permit_pct"] + rehab_mod.DEFAULT_ADDERS["contingency_pct"]) / 100.0)
+    if key in UPGRADE_COST:
+        return round(UPGRADE_COST[key] * load, -2)
+    if key == "finish_the_basement":
+        return round(BASEMENT_PER_SQFT * basement_to_finish(doc) * load, -2)
+    if key == "add_300_sqft_above_grade":
+        return round(float(rehab_mod.SCOPE_TIERS["addition"]["mid"]) * ADDED_SQFT * load, -2)
+    if key == "one_step_better_finish":
+        rb, r = doc.get("rehab_budget") or {}, doc.get("rehab") or {}
+        nxt = NEXT_SCOPE.get(r.get("scope") or (rb.get("tier") or {}).get("scope") or "")
+        sqft = _f((finished(doc) or {}).get("sqft")) or 0.0
+        if not nxt or not sqft or (r.get("mode") or rb.get("mode") or "tier") != "tier":
+            return None
+        more = rehab_mod.budget(dict(r, mode="tier", scope=nxt), sqft=sqft, state=state)["total"] - (_f(rb.get("total")) or 0.0)
+        return round(more, -2) if more > 0 else None
+    return None
+
+
+def ceiling(doc: Dict[str, Any]) -> Optional[float]:
+    """The highest sold home in the AI's own grid, adjusted to this house: nothing like it sold above this."""
+    allowed = {c["comp_id"] for c in facts.usable_comps(doc)["comps"]}
+    top = [_f(r.get("adjusted_price")) for r in (doc.get("analysis") or {}).get("grid") or [] if isinstance(r, dict) and r.get("comp_id") in allowed and (_f(r.get("weight_pct")) or 0) > 0]
+    top = [x for x in top if x]
+    return max(top) if top else None
+
+
+def what_if_table(doc: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Each upgrade as the screen shows it: what the AI says it adds here (it may be nothing), what it costs,
+    and how much of the cost comes back. None on an as-is file or before a review that priced them."""
+    an = doc.get("analysis") or {}
+    base = _f(an.get("arv_opinion"))
+    said = {u.get("upgrade"): u for u in an.get("upgrades") or [] if isinstance(u, dict)}
+    if doc.get("mode") == "as_is" or not base or not said:
+        return None
+    rows = []
+    for key, label in UPGRADES.items():
+        u = said.get(key)
+        if not u:
+            continue
+        lo, hi = max(0.0, _f(u.get("adds_low")) or 0.0), max(0.0, _f(u.get("adds_high")) or 0.0)
+        lo, hi = min(lo, hi), max(lo, hi)
+        cost = upgrade_cost(doc, key)
+        if key == "finish_the_basement":
+            label = "Finish %d sq ft of basement" % basement_to_finish(doc)
+        if key == "one_step_better_finish":
+            rank = _rank((finished(doc) or {}).get("condition"))
+            if rank is None or rank <= 1:
+                continue
+            label = "A better finish (C%d instead of C%d)" % (rank - 1, rank)
+        mid = (lo + hi) / 2.0
+        rows.append({"key": key, "label": label, "adds_low": round(lo), "adds_high": round(hi), "cost": cost, "back_pct": round(mid / cost * 100) if cost else None, "why": str(u.get("why") or "").strip()})
+    top = ceiling(doc)
+    return {"value": base, "ceiling": top, "room": max(0.0, top - base) if top else None, "upgrades": rows}
+
+
 def stages_for(doc: Dict[str, Any], asked: List[str], *, refresh: bool = False, today: Optional[datetime] = None) -> Dict[str, Any]:
     """Which steps a re-run really needs. New comps are collected when the
     person asks for them (``refresh``), when the house as it stands changed

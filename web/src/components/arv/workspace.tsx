@@ -16,7 +16,8 @@ import { Badge, Button, Card, Skeleton, Dialog, DialogContent, Input, Textarea }
 import { cn, money, ago, fmtDate } from "@/lib/utils";
 import { arvApi, subscribeArvJob, isAsIs, PROPERTY_TYPE_LABEL, VERDICT_LABEL, VERDICT_TONE, analystGrade, bathParts, bathsText, confidenceWord, num, type AnalysisDoc, type Phase, type PropertyType } from "@/lib/arv";
 import { Gauge, GradeBadge, RangeBar, NumField, SelectField, CONDITION_OPTIONS, TabStrip, Mini } from "./bits";
-import { Overview } from "./overview";
+import { Folds } from "./overview";
+import { ChatDock, Checks, History, Money, Photos, Risks, TabsBar, TitleBlock, ValueRow, WhatIf, WhyValue, whatIfExtra } from "./screen";
 
 const TabLoading = () => <div className="space-y-3"><Skeleton className="h-10 w-64" /><Skeleton className="h-[48vh]" /></div>;
 const CompsTab = dynamic(() => import("./comps").then((m) => m.CompsTab), { ssr: false, loading: TabLoading });
@@ -36,6 +37,7 @@ export function Workspace({ id }: { id: string }) {
   const [tab, setTabState] = React.useState("overview");
   const setTab = React.useCallback((k: string) => React.startTransition(() => setTabState(k)), []);
   const [editing, setEditing] = React.useState(false);
+  const [picked, setPicked] = React.useState<string[]>([]);          // the upgrades switched on in "What if"
   const jobRef = React.useRef<string | null>(null);
   const unsubRef = React.useRef<(() => void) | null>(null);
 
@@ -134,27 +136,17 @@ export function Workspace({ id }: { id: string }) {
   const district = doc.geocode?.school_district;
 
   return (
-    <div className="min-h-screen">
-      <div className="px-6 pt-5 pb-0 border-b border-line bg-elev/60 backdrop-blur">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <Link href="/arv" className="text-[11px] text-muted hover:text-fg flex items-center gap-1 mb-1"><ArrowLeft size={11} /> ARV &amp; underwriting</Link>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-[22px] font-semibold tracking-tight flex items-center gap-2"><span className="h-7 w-7 rounded-lg bg-accent-soft text-accent grid place-items-center"><MapPin size={15} /></span> {title}</h1>
-              {asIs && <Badge tone="info">as-is value</Badge>}
-              {doc.label && <Badge tone="accent">{doc.label}</Badge>}
-              {doc.property_id && <Link href={`/property/${doc.property_id}`}><Badge tone="info">portfolio property <ChevronRight size={10} /></Badge></Link>}
-              {an?.verdict && <Badge tone={VERDICT_TONE[an.verdict] || "neutral"}>{VERDICT_LABEL[an.verdict]}</Badge>}
-              {nDocs > 0 && <button onClick={() => setTab("documents")}><Badge tone="info"><FileText size={10} /> {nDocs} document{nDocs > 1 ? "s" : ""}</Badge></button>}
-              {running && <Badge tone="high"><Loader2 size={11} className="animate-spin" /> running</Badge>}
-              {doc.status === "failed" && <Badge tone="critical">failed</Badge>}
-            </div>
-            <div className="text-xs text-muted mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-              {facts.map((f, i) => <span key={i}>{i > 0 && <span className="text-faint mr-2">·</span>}{f}</span>)}
-              {district && <span title="The public school district the address lies in (US Census). The comps are taken from the same one."><span className="text-faint mr-2">·</span>{district.name}</span>}
-              <button onClick={() => setEditing(true)} className="flex items-center gap-1 text-accent hover:underline ml-1"><Pencil size={11} /> edit subject</button>
-              <span className="text-faint">· by {doc.created_by_name || doc.created_by} {ago(doc.created_at)}</span>
-            </div>
+    <div className="min-h-screen a2">
+      <div className="px-6 pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+          <div className="flex items-center gap-2 flex-wrap text-[12px]">
+            <Link href="/arv" className="text-muted hover:text-fg flex items-center gap-1"><ArrowLeft size={12} /> ARV &amp; underwriting</Link>
+            {doc.label && <Badge tone="accent">{doc.label}</Badge>}
+            {doc.property_id && <Link href={`/property/${doc.property_id}`}><Badge tone="info">portfolio property <ChevronRight size={10} /></Badge></Link>}
+            {nDocs > 0 && <button onClick={() => setTab("documents")}><Badge tone="info"><FileText size={10} /> {nDocs} document{nDocs > 1 ? "s" : ""}</Badge></button>}
+            {running && <Badge tone="high"><Loader2 size={11} className="animate-spin" /> running</Badge>}
+            {doc.status === "failed" && <Badge tone="critical">failed</Badge>}
+            <span className="text-faint">by {doc.created_by_name || doc.created_by} {ago(doc.created_at)}</span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <a href={arvApi.pdfUrl(id)} target="_blank" rel="noreferrer"><Button size="sm"><FileDown size={13} /> PDF report</Button></a>
@@ -166,84 +158,45 @@ export function Workspace({ id }: { id: string }) {
               { key: "shortlist", label: "Re-pick the comps (analyst + HouseCanary)", onClick: () => rerun(["shortlist"], true) },
               { key: "market", label: "Refresh market data", onClick: () => rerun(["market"]) },
               { key: "all", label: "Run everything again", onClick: () => rerun(["geocode", "records", "market", "comps", "analyst"], true) },
-            ] }}><Button size="sm" variant="ghost" disabled={running}><RotateCcw size={13} /> Re-run</Button></Dropdown>
+            ] }}><Button size="sm" variant="primary" disabled={running}><RotateCcw size={13} /> Review again</Button></Dropdown>
             <Popconfirm title="Delete this file?" description="This cannot be undone." okText="Delete" okButtonProps={{ danger: true }} onConfirm={remove}><Button size="sm" variant="ghost" title="Delete"><Trash2 size={13} /></Button></Popconfirm>
           </div>
         </div>
-
-        {/* -------------------------------------------------------- hero: one scoreboard, four segments */}
-        <Card className="mt-4 overflow-hidden">
-          <div className="grid md:grid-cols-[1.7fr_0.75fr_1fr_1fr] divide-y md:divide-y-0 md:divide-x divide-line">
-            <div className="p-5 min-w-0">
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-[11px] uppercase tracking-wide text-muted font-medium">{asIs ? "As-is value" : "After repair value"} <span className="normal-case tracking-normal text-faint font-normal">· {asIs ? "today, as it stands · " : ""}{aiArv ? "AI analyst" : "sales comparison"}</span></div>
-                {aiArv ? (an?.confidence && <Badge tone={["high", "good"].includes(an.confidence) ? "good" : ["low", "very_low"].includes(an.confidence) ? "critical" : "high"}>{confidenceWord(an.confidence)} confidence</Badge>) : (conf && <GradeBadge conf={conf} />)}
-              </div>
-              <div className="flex items-end gap-3 mt-1.5">
-                <div className="text-[38px] leading-none font-semibold tracking-tight tnum">{fa.value ? money(fa.value) : running ? <span className="text-faint text-xl">computing…</span> : "—"}</div>
-                {fa.value && <div className="text-[11.5px] text-muted pb-1 leading-snug">{money(fa.low, true)} – {money(fa.high, true)}<br />{aiArv ? <>engine {money(fa.engine, true)} · {an?.grid_check?.comps_used || v?.reconciliation?.comps_used} comps</> : <>${num(v?.reconciliation?.value_per_sqft, 0)}/sqft · {v?.reconciliation?.comps_used} comps</>}</div>}
-              </div>
-              <RangeBar low={fa.low} high={fa.high} value={fa.value} compLow={v?.reconciliation?.comp_low} compHigh={v?.reconciliation?.comp_high}
-                marks={[aiArv ? { label: "engine", value: fa.engine, tone: "text-muted" } : { label: "analyst", value: op.v, tone: "text-high" }, { label: doc.avm?.source?.split(" ")[0] || "AVM", value: doc.avm?.value, tone: "text-info" }]} className="mt-2" />
-              {/* The AI analyst's as-is value: the house today, before any work. Shown beside the ARV; nothing downstream reads it. */}
-              {!asIs && an?.as_is_opinion ? (
-                <div className="mt-3 pt-2.5 border-t border-line flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1" title={an.as_is_basis || undefined}>
-                  <div className="text-[11px] uppercase tracking-wide text-muted font-medium">As-is value <span className="normal-case tracking-normal text-faint font-normal">· today{s.condition_current ? `, ${s.condition_current} condition` : ""} · AI analyst</span></div>
-                  <div className="flex items-baseline gap-2 tnum">
-                    <span className="text-[20px] leading-none font-semibold tracking-tight">{money(an.as_is_opinion)}</span>
-                    {an.as_is_low && an.as_is_high ? <span className="text-[11.5px] text-muted">{money(an.as_is_low, true)} – {money(an.as_is_high, true)}</span> : null}
-                    {fa.value ? <span className="text-[11px] text-faint">· renovation adds {money(fa.value - an.as_is_opinion, true)}</span> : null}
-                  </div>
-                </div>
-              ) : null}
-            </div>
-            <div className="p-5 flex flex-col items-center justify-center">
-              <Gauge conf={conf} size={128} />
-              <div className="text-[10.5px] text-muted text-center leading-snug" title={conf?.reasons?.[0]}>{conf?.label || "Confidence"}{conf?.band_pct ? ` · expect ±${conf.band_pct}%` : ""}</div>
-            </div>
-            {asIs ? <AsIsSegments doc={doc} /> : (<>
-            <div className="p-5 min-w-0">
-              <div className="text-[11px] uppercase tracking-wide text-muted font-medium">Max offer <span className="normal-case tracking-normal text-faint font-normal">· on the {aiArv ? "AI" : "engine"} ARV</span></div>
-              <div className="text-[26px] leading-none font-semibold tracking-tight tnum mt-1.5">{money(uw?.mao.recommended)}</div>
-              {uw && <div className="mt-3 space-y-1">
-                <Mini k={`${num(uw.mao.rule_pct, 0)}% rule`} v={money(uw.mao.rule, true)} />
-                <Mini k="Profit target" v={money(uw.mao.profit_target, true)} />
-                <Mini k={`Rehab · ${doc.rehab_budget?.tier.label || ""}`} v={money(uw.rehab_total, true)} />
-              </div>}
-            </div>
-            <div className="p-5 min-w-0">
-              <div className="text-[11px] uppercase tracking-wide text-muted font-medium">Deal at {money(uw?.deal.purchase_price, true)}</div>
-              <div className={cn("text-[26px] leading-none font-semibold tracking-tight tnum mt-1.5", (uw?.deal.profit ?? 0) < 0 ? "text-critical" : "text-good")}>{uw ? money(uw.deal.profit) : "—"}</div>
-              {uw && <div className="mt-3 space-y-1">
-                <Mini k="Profit · of ARV" v={`${uw.deal.profit_pct_of_arv ?? "—"}%`} tone={(uw.deal.profit ?? 0) < 0 ? "text-critical" : "text-good"} />
-                <Mini k="Annualized ROI" v={`${uw.deal.annualized_roi_pct ?? "—"}%`} />
-                <Mini k={`Cash in · LTARV ${uw.deal.financing.ltarv_pct}%`} v={money(uw.deal.cash_needed, true)} />
-              </div>}
-            </div>
-            </>)}
-          </div>
-        </Card>
-
-        <TabStrip value={tab} onChange={setTab} className="mt-4" tabs={[
-          { key: "overview", label: "Overview", icon: <LayoutGrid size={14} /> },
-          { key: "comps", label: "Comps", icon: <MapPin size={14} />, count: doc.comps?.filter((c) => c.selected).length || 0 },
-          ...(asIs ? [] : [{ key: "calculator", label: "Rehab & MAO", icon: <Calculator size={14} /> }]),
-          { key: "documents", label: "Documents", icon: <FileText size={14} />, count: nDocs },
-          { key: "market", label: "Market", icon: <TrendingUp size={14} /> },
-          { key: "analyst", label: an ? "Analyst review" : "Analyst", icon: <Bot size={14} />, busy: running && !an },
-        ]} />
+        <TitleBlock doc={doc} onEdit={() => setEditing(true)} />
+        {/* While a review runs no figure is shown: the value appears once, when it is final. */}
+        <ValueRow doc={doc} running={running} value={running ? null : fa.value} low={fa.low} high={fa.high} setTab={setTab} />
       </div>
+      {/* a child of the page itself, so it stays in sight while the page scrolls */}
+      <TabsBar className="mx-6" tab={tab} setTab={setTab} arv={asIs || running ? null : fa.value} asIs={running ? null : asIs ? fa.value : an?.as_is_opinion} tabs={[
+          { key: "overview", label: "Overview" },
+          { key: "comps", label: "All comps", count: doc.comps?.length || 0 },
+          ...(asIs ? [] : [{ key: "calculator", label: "Rehab & offer" }]),
+          { key: "documents", label: "Documents", count: nDocs },
+          { key: "market", label: "Market" },
+          { key: "analyst", label: "Checks", count: an?.checked?.length ?? null },
+          { key: "history", label: "History", count: doc.runs?.length ?? null },
+        ]} />
 
-      <div className="p-6 space-y-4">
-        {(running || doc.status === "failed" || (doc.phases || []).some((p) => p.status === "failed")) && <Progress phases={doc.phases || []} log={log} running={running} error={doc.error} />}
+      <div className="px-6 pt-4 pb-24 space-y-4">
+        {!running && (doc.status === "failed" || (doc.phases || []).some((p) => p.status === "failed")) && <Progress phases={doc.phases || []} log={log} running={running} error={doc.error} />}
         {!asIs && <BudgetGap doc={doc} setDoc={setDoc} setTab={setTab} />}
-        {tab === "overview" && <Overview doc={doc} setTab={setTab} />}
+        {tab === "overview" && (
+          <>
+            {!asIs && !running && fa.value ? <Money doc={doc} value={fa.value} /> : null}
+            {!asIs && !running ? <WhatIf doc={doc} picked={picked} setPicked={setPicked} /> : null}
+            {!running && fa.value && aiArv ? <WhyValue doc={doc} value={fa.value} low={fa.low} high={fa.high} extra={asIs ? 0 : whatIfExtra(doc, picked)} setTab={setTab} /> : null}
+            {!running ? <Risks doc={doc} /> : null}
+            <div className="space-y-2"><Folds doc={doc} setTab={setTab} /></div>
+          </>
+        )}
         {tab === "comps" && <CompsTab doc={doc} patch={patch} setDoc={setDoc} saving={saving} running={running} onRerun={rerun} />}
         {tab === "calculator" && !asIs && <CalculatorTab doc={doc} patch={patch} setDoc={setDoc} saving={saving} running={running} status={status.data} />}
-        {tab === "documents" && <DocumentsTab doc={doc} patch={patch} setDoc={setDoc} saving={saving} running={running} onRerun={rerun} />}
+        {tab === "documents" && <><Photos doc={doc} /><DocumentsTab doc={doc} patch={patch} setDoc={setDoc} saving={saving} running={running} onRerun={rerun} /></>}
         {tab === "market" && <MarketTab doc={doc} />}
-        {tab === "analyst" && <AnalystTab doc={doc} patch={patch} setDoc={setDoc} saving={saving} running={running} onRerun={rerun} />}
+        {tab === "analyst" && <><Checks doc={doc} /><AnalystTab doc={doc} patch={patch} setDoc={setDoc} saving={saving} running={running} onRerun={rerun} /></>}
+        {tab === "history" && <History doc={doc} />}
       </div>
+      <ChatDock doc={doc} setDoc={setDoc} />
       <EditSubject key={editing ? "open" : "closed"} open={editing} onOpenChange={setEditing} doc={doc} patch={patch} onRerun={rerun} />
     </div>
   );

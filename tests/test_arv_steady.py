@@ -173,3 +173,39 @@ def test_the_ai_is_told_the_engine_is_a_reference_and_is_not_asked_whether_it_ag
     assert "A bigger rehab budget does not raise the ARV by itself" in analyst.SYSTEM
     assert set(analyst._RATES_SCHEMA["items"]["properties"]["feature"]["enum"]) == set(steady.RATE_FEATURES) and "rates" in analyst._ANALYSIS_SCHEMA["required"]
     assert "rates" not in analyst._AS_IS_SCHEMA["properties"]
+
+
+def test_each_upgrade_is_priced_one_by_one_and_may_add_nothing():
+    doc, comps = _file()
+    assert steady.what_if_table(doc) is None                                   # a review that priced no upgrades shows no table
+    doc["geocode"]["state"] = "MD"
+    doc["analysis"]["upgrades"] = [{"upgrade": "one_more_full_bath", "adds_low": 0, "adds_high": 0, "why": "No sold home like this one has four full baths."},
+                                   {"upgrade": "finish_the_basement", "adds_low": 24000, "adds_high": 24000, "why": "$40 a foot below grade."},
+                                   {"upgrade": "one_step_better_finish", "adds_low": 25000, "adds_high": 35000, "why": "A full flip reached only $590,000."},
+                                   {"upgrade": "one_more_garage_space", "adds_low": 10000, "adds_high": 0, "why": "A guess."}]
+    pipeline.recompute(doc)
+    t = doc["what_if"]
+    by = {u["key"]: u for u in t["upgrades"]}
+    assert t["value"] == 670000 and t["ceiling"] == 670000 and t["room"] == 0     # the highest sold home in its grid, adjusted
+    assert by["one_more_full_bath"]["adds_high"] == 0 and by["one_more_full_bath"]["back_pct"] == 0 and by["one_more_full_bath"]["cost"] > 20000
+    assert by["finish_the_basement"]["label"] == "Finish 600 sq ft of basement" and by["finish_the_basement"]["cost"] >= 24000
+    assert by["one_step_better_finish"]["label"] == "A better finish (C2 instead of C3)" and by["one_step_better_finish"]["cost"] > 0
+    assert (by["one_more_garage_space"]["adds_low"], by["one_more_garage_space"]["adds_high"]) == (0, 10000)   # low and high put in order
+    assert [u["key"] for u in t["upgrades"]] == [k for k in steady.UPGRADES if k in by]                       # the screen's order
+    doc["subject"]["sqft_below_total"], doc["subject"]["sqft_below"] = 1100, 200
+    assert steady.what_if_table(doc)["upgrades"][0]["label"] == "Finish 900 sq ft of basement"
+    doc["mode"] = "as_is"
+    assert steady.what_if_table(doc) is None
+    # the upgrades are a question of their own, after the review: the review's instructions and reply shape do not carry them
+    assert "upgrades" not in analyst._ANALYSIS_SCHEMA["properties"] and "upgrades" not in analyst.SYSTEM and "A rate times a count is wrong here" in analyst.UPGRADES_SYSTEM
+
+
+def test_the_upgrades_are_priced_in_a_question_after_the_review(monkeypatch):
+    doc, comps = _file()
+    calls = []
+    monkeypatch.setattr(analyst, "_structured", lambda **kw: calls.append(kw) or {"upgrades": [{"upgrade": "one_more_full_bath", "adds_low": 0, "adds_high": 0, "why": "None has four."}]})
+    out = analyst.price_upgrades(doc)
+    sent = json.loads(calls[0]["user"].split("FILE:\n", 1)[1])
+    assert out["upgrades"][0]["adds_high"] == 0 and calls[0]["tool_name"] == "upgrades" and calls[0]["system"][0]["text"] == analyst.UPGRADES_SYSTEM
+    assert sent["your_after_repair_value"] == 670000 and len(sent["your_grid"]) == 3 and sent["highest_sold_home_as_this_house"] == 670000 and "finish_the_basement" in sent["upgrades_to_price"]
+    assert analyst.price_upgrades(_doc(comps, mode="as_is")) is None and analyst.price_upgrades(_doc(comps)) is None       # no ARV file, or no review yet

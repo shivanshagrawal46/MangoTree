@@ -36,7 +36,8 @@ export function CalculatorTab({ doc, patch, saving, status }: TabProps & { statu
         <Card className="p-4">
           <H right={<Badge tone={saving ? "high" : "good"}>{saving ? "recomputing…" : "live"}</Badge>}>Step 1 · After repair value</H>
           <div className="flex items-end justify-between gap-4">
-            <div><div className="text-3xl font-semibold tracking-tight tnum">{money(doc.valuation?.arv)}</div><div className="text-[11px] text-muted mt-0.5">from the comps · {doc.valuation?.confidence?.label}{doc.analysis ? ` · analyst ${money(doc.analysis.arv_opinion, true)}` : ""}</div></div>
+            {/* the value the offer below is worked out on: the AI's once it has reviewed the file */}
+            <div><div className="text-3xl font-semibold tracking-tight tnum">{money(doc.arv?.value ?? doc.valuation?.arv)}</div><div className="text-[11px] text-muted mt-0.5">{doc.arv?.basis === "analyst" ? "the AI appraiser's value · the offer below is worked out on it" : "from the sold homes · not yet reviewed by the AI"}</div></div>
             <div className="text-right text-[11px] text-muted">$/sqft <b className="tnum text-fg">{num(uw?.value_per_sqft, 0)}</b><br />rehab $/sqft <b className="tnum text-fg">{num(uw?.rehab_per_sqft, 0)}</b></div>
           </div>
         </Card>

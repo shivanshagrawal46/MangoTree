@@ -184,7 +184,19 @@ export type Analysis = {
   adjustment_critique?: { rate: string; engine_value?: string; your_view: string; why: string }[]; market_read: string; rehab_read: string; mao_opinion: number; mao_reason: string;
   risks: { title: string; severity: "critical" | "high" | "watch"; detail: string }[]; questions: { question: string; why_it_matters: string; impact: "high" | "medium" | "low" }[];
   next_steps: string[]; model?: string; effort?: string; usage?: { total_cost_usd?: number }; at?: string;
+  /** 2026-12-22: what buyers here pay for one more of each feature, what moved the value since the last review, and the as-is value held. */
+  rates?: { feature: string; amount: number; why: string }[]; change_since_previous?: string | null; as_is_held?: string | null;
+  /** 2026-12-23: each addition to the plan priced on its own; it may add nothing. */
+  upgrades?: { upgrade: string; adds_low: number; adds_high: number; why: string }[];
 };
+
+/** One review of the file, kept so a change in the value can be traced. */
+export type RunRow = { at?: string | null; model?: string | null; stages?: string[]; arv_opinion?: number | null; arv_low?: number | null; arv_high?: number | null;
+  as_is_opinion?: number | null; confidence?: string | null; change_since_previous?: string | null; sent_back?: boolean; as_is_held?: boolean;
+  inputs?: { finished?: Record<string, any>; budget?: number | null; comps?: string[] } | null };
+/** Each upgrade as the screen shows it: what the AI says it adds here, what it costs, how much comes back. */
+export type WhatIf = { value: number; ceiling?: number | null; room?: number | null;
+  upgrades: { key: string; label: string; adds_low: number; adds_high: number; cost?: number | null; back_pct?: number | null; why: string }[] };
 
 /** The one ARV the file is underwritten on: the AI analyst's opinion once the review has run, else the engine's sales comparison. */
 export type ArvUsed = { value: number | null; low: number | null; high: number | null; basis: "analyst" | "engine"; label: string; engine: number | null; analyst: number | null;
@@ -210,6 +222,8 @@ export type AnalysisDoc = {
   reapi_comps?: { found?: number; set_aside?: { address?: string; deed_amount?: number | null; deed_date?: string | null; why?: string }[]; avm?: Avm | null; warning?: string | null; returned?: number } | null;
   data_cost_usd?: number;
   rehab: RehabInput; rehab_budget?: RehabBudget; assumptions: Assumptions; settings: Record<string, any>; valuation?: Valuation; underwriting?: Underwriting;
+  runs?: RunRow[]; what_if?: WhatIf | null;
+  for_sale?: { homes: { address?: string | null; asking_price?: number | null; status?: string | null; days_on_market?: number | null; what_the_market_says?: string | null; distance_mi?: number | null }[]; summary?: Record<string, any> | null } | null;
   arv?: ArvUsed | null; analysis?: Analysis; analysis_error?: string | null; answers: { question: string; answer: string }[]; chat: ChatMsg[]; phases: Phase[]; data_sources: string[]; cost_usd?: number;
 };
 

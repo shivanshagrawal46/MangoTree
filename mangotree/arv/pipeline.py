@@ -259,6 +259,7 @@ def recompute(doc: Dict[str, Any], *, basis: Optional[str] = None) -> Dict[str, 
         doc["valuation"] = engine.value(valued_subject(doc), doc.get("comps") or [], doc.get("market") or {}, doc.get("avm"), _engine_settings(doc))
         doc["as_is"] = as_is_used(doc, basis=basis)
         doc["arv"] = doc["rehab_budget"] = doc["underwriting"] = None
+        doc["what_if"], doc["for_sale"] = None, _for_sale(doc)
         doc["computed_at"] = datetime.now(timezone.utc).isoformat()
         return doc
     subj = as_repaired(doc["subject"])
@@ -279,8 +280,21 @@ def recompute(doc: Dict[str, Any], *, basis: Optional[str] = None) -> Dict[str, 
         a["hoa_monthly"] = rec["hoa_monthly"]
     doc["underwriting"] = engine.underwrite(arv, doc["rehab_budget"]["total"], a, state=state, sqft=sqft or None, market=doc.get("market"))
     doc["underwriting"]["arv_basis"] = doc["arv"]["basis"]
+    doc["what_if"] = steady.what_if_table(doc)          # each upgrade: what the AI says it adds here, and what it costs
+    doc["for_sale"] = _for_sale(doc)
     doc["computed_at"] = datetime.now(timezone.utc).isoformat()
     return doc
+
+
+def _for_sale(doc: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The homes for sale like this one, with what buyers did, as the AI is given them: for the screen's price picture."""
+    try:
+        m = facts.market_for_listings(doc) or {}
+        homes = [{k: h.get(k) for k in ("address", "asking_price", "status", "days_on_market", "what_the_market_says", "distance_mi")} for h in m.get("homes") or []]
+        return {"homes": homes, "summary": m.get("summary")} if homes else None
+    except Exception:          # a picture on the screen never stops a file from computing
+        logger.exception("homes for sale for the screen")
+        return None
 
 
 def _add_districts(doc: Dict[str, Any], comps: List[Dict[str, Any]]) -> None:
@@ -774,8 +788,10 @@ def run(doc: Dict[str, Any], store: ArvStore, emit: Optional[Emit] = None, *, st
         # run the file is underwritten on the engine; its opinion takes over below.
         recompute(doc, basis="engine" if reviewing else None)
         v = doc["valuation"]
+        # While the AI's review is still to come no dollar figure goes to the screen: the value appears once, when it is final (2026-12-23).
         _phase(doc, emit, "compute", clabel, "done",
-               ("%s $%s (%s - %s), %s" % ("As-is value" if as_is else "ARV", format(int(v["arv"]), ","), format(int(v["arv_low"]), ","), format(int(v["arv_high"]), ","), v["confidence"]["label"])) if v.get("arv") else v.get("reconciliation", {}).get("error", "no value"))
+               ("The sold homes are lined up for the AI's review" if reviewing and v.get("arv") else
+                "%s $%s (%s - %s), %s" % ("As-is value" if as_is else "ARV", format(int(v["arv"]), ","), format(int(v["arv_low"]), ","), format(int(v["arv_high"]), ","), v["confidence"]["label"])) if v.get("arv") else v.get("reconciliation", {}).get("error", "no value"))
         partial("valuation", v)
         partial("arv", doc["arv"])
         if as_is:
@@ -796,6 +812,15 @@ def run(doc: Dict[str, Any], store: ArvStore, emit: Optional[Emit] = None, *, st
                 an["at"] = datetime.now(timezone.utc).isoformat()
                 doc["analysis"] = an
                 steady.remember(doc, stages=stages)
+                # What more work would add, priced one upgrade at a time: a small question after the review, which never fails it.
+                if not as_is:
+                    try:
+                        priced = analyst.price_upgrades(doc)
+                        if priced:
+                            an["upgrades"] = priced["upgrades"]
+                            doc["cost_usd"] = round(float(doc.get("cost_usd") or 0) + float((priced.get("usage") or {}).get("total_cost_usd") or 0), 4)
+                    except Exception:
+                        logger.exception("pricing the upgrades")
                 doc["cost_usd"] = round(float(doc.get("cost_usd") or 0) + float((an.get("usage") or {}).get("total_cost_usd") or 0), 4)
                 _phase(doc, emit, "analyst", "AI review", "done", an.get("headline", "")[:200])
                 partial("analysis", an)

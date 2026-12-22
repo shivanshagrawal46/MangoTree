@@ -143,6 +143,12 @@ _RATES_SCHEMA = {"type": "array", "description": "What buyers in this area pay, 
         "feature": {"type": "string", "enum": list(steady.RATE_FEATURES)},
         "amount": {"type": "number", "description": "Dollars added to the value for one more (for condition_one_step_worse: the dollars taken off, as a positive number)."},
         "why": {"type": "string", "description": "One short sentence: which sold homes show it."}}, "required": ["feature", "amount", "why"]}}
+_UPGRADES_SCHEMA = {"type": "array", "description": "Each addition to the plan priced on its own, as the dollars buyers here would add to YOUR after repair value. One line per upgrade, every upgrade given.",
+    "items": {"type": "object", "properties": {
+        "upgrade": {"type": "string", "enum": list(steady.UPGRADES)},
+        "adds_low": {"type": "number", "description": "The least it adds, USD. 0 when buyers here do not pay for it."},
+        "adds_high": {"type": "number", "description": "The most it adds, USD. Equal to adds_low when you are sure."},
+        "why": {"type": "string", "description": "One short sentence: which sold homes show it, or why it adds nothing here."}}, "required": ["upgrade", "adds_low", "adds_high", "why"]}}
 _CHANGE_SINCE = {"type": "string", "description": "Only when previous_review is in the file. One sentence: what moved the value since your previous review, naming the change the person made or the fact you had missed; \"No change\" when the value is the same."}
 
 _ANALYSIS_SCHEMA = {
@@ -487,6 +493,48 @@ def _file_for_model(doc: Dict[str, Any]) -> str:
     if _is_as_is(doc):
         payload = _as_is_file(payload, doc)
     return json.dumps(payload, indent=1, default=str)
+
+
+#: Each upgrade is priced in a question of its own, AFTER the review (2026-12-23). Written into the review's own
+#: instructions it moved the value itself (7911 Springway Rd came out at $620,000 against $665,000 on the same
+#: sold homes), so the review stays word for word as it was tested, and this follows it.
+UPGRADES_SYSTEM = """You are the residential appraiser who has just valued this house for RKB Consulting Group, a renovation lender. Your after repair value, your grid of sold homes and your rates are in the file below. They are settled: do not change or question them.
+
+The lender asks one more thing: if more work were done than the plan has, what would buyers here add to the value? Price each upgrade in upgrades_to_price on its own, on top of the plan as it stands, in dollars added to your after repair value.
+- A rate times a count is wrong here. The next one is worth less than the last, and it is worth nothing when no sold home like this one has it: a fourth full bath where none of the sold homes has four adds 0.
+- Go by the sold homes in the file: what they have, and what they sold for. Where the sold homes do not show it, say so and give a wide range or 0.
+- Give a low and a high. Use 0 for both, with the reason, when buyers here do not pay for it.
+- Nothing may carry the value above highest_sold_home_as_this_house, the ceiling: no home like this one has sold above it. Where that ceiling is the limit, say so.
+- One short plain sentence of reason for each, naming the sold home or the fact it rests on."""
+
+
+def price_upgrades(doc: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """What each upgrade would add to the AI's own ARV here, one by one. A small question asked after the review;
+    None on an as-is file or before a review."""
+    an = doc.get("analysis") or {}
+    if _is_as_is(doc) or not an.get("arv_opinion") or not an.get("grid"):
+        return None
+    by = {c["comp_id"]: c for c in doc.get("comps") or []}
+    brief = lambda c: {k: c.get(k) for k in ("address", "sale_price", "sale_date", "beds", "baths_full", "baths_half", "sqft", "sqft_below", "garage_spaces", "condition", "year_built") if c.get(k) not in (None, "")}
+    grid, used = [], set()
+    for r in an.get("grid") or []:
+        c = by.get(r.get("comp_id"))
+        if c:
+            used.add(c["comp_id"])
+            grid.append(dict(brief(c), adjusted_price=r.get("adjusted_price"), weight_pct=r.get("weight_pct")))
+    others = [brief(c) for c in facts.usable_comps(doc)["comps"] if c["comp_id"] not in used][:15]
+    s = doc.get("subject") or {}
+    payload = {"house_today": {k: s.get(k) for k in ("beds", "baths_full", "baths_half", "sqft", "sqft_below", "sqft_below_total", "garage_spaces", "basement", "condition_current", "year_built", "lot_sqft")},
+               "house_after_the_work_as_planned": steady.finished(doc), "kind_of_house": s.get("house_kind") or "not known",
+               "your_after_repair_value": an.get("arv_opinion"), "your_range": [an.get("arv_low"), an.get("arv_high")], "your_rates": an.get("rates"),
+               "your_grid": grid, "other_sold_homes_like_it": others, "highest_sold_home_as_this_house": steady.ceiling(doc),
+               "upgrades_to_price": {"one_more_full_bath": "one more full bath than the plan has", "one_more_half_bath": "one more half bath", "one_more_bedroom": "one more bedroom inside the same area",
+                                     "finish_the_basement": "finishing %d sq ft of unfinished basement" % steady.basement_to_finish(doc), "add_300_sqft_above_grade": "300 sq ft of living space added above grade",
+                                     "one_step_better_finish": "the finished condition one step better than the plan", "one_more_garage_space": "one more garage space"}}
+    before = METER.snapshot()
+    out = _structured(system=[{"type": "text", "text": UPGRADES_SYSTEM}], user="Price each upgrade by calling the upgrades tool.\n\nFILE:\n" + json.dumps(payload, default=str),
+                      tool_name="upgrades", schema={"type": "object", "properties": {"upgrades": _UPGRADES_SCHEMA}, "required": ["upgrades"]}, description="What each upgrade adds to the value here.", max_tokens=6000)
+    return {"upgrades": [u for u in out.get("upgrades") or [] if isinstance(u, dict)], "usage": METER.summarize(METER.diff(before, METER.snapshot()))}
 
 
 def analyze(doc: Dict[str, Any], emit: Optional[Callable[[str], None]] = None) -> Dict[str, Any]:
