@@ -256,9 +256,9 @@ function Box({ at, size, fill, ghost, k }: { at: [number, number, number]; size:
     </g>
   );
 }
-function Flag({ at, text, color }: { at: [number, number, number]; text: string; color: string }) {
-  const p = iso(at[0], at[1], at[2]), w = text.length * 6.4 + 16;
-  return <g><rect x={p[0] - w / 2} y={p[1] - 11} width={w} height={21} rx={10.5} fill={color} /><text x={p[0]} y={p[1] + 4} textAnchor="middle" style={{ fill: "#fff", fontWeight: 700, fontSize: 11.5 }}>{text}</text></g>;
+function Flag({ at, text, color, dy = 0 }: { at: [number, number, number]; text: string; color: string; dy?: number }) {
+  const q = iso(at[0], at[1], at[2]), p = [q[0], q[1] + dy], w = text.length * 6.4 + 16;
+  return <g className="a2-pop"><rect x={p[0] - w / 2} y={p[1] - 11} width={w} height={21} rx={10.5} fill={color} /><text x={p[0]} y={p[1] + 4} textAnchor="middle" style={{ fill: "#fff", fontWeight: 700, fontSize: 11.5 }}>{text}</text></g>;
 }
 
 export function WhatIf({ doc, picked, setPicked }: { doc: AnalysisDoc; picked: string[]; setPicked: (k: string[]) => void }) {
@@ -327,6 +327,13 @@ export function WhatIf({ doc, picked, setPicked }: { doc: AnalysisDoc; picked: s
    and what each open point would do to the number if it turns out true. The figures are the AI's own for this house. */
 const COND_WORD: Record<string, string> = { C1: "New", C2: "Fully renovated", C3: "Well kept", C4: "Dated but working", C5: "Needs repairs", C6: "Major damage" };
 const COND_WALL: Record<string, [string, string, string]> = { C1: ["#fffaf0", "#f4ead6", "#e9dcc0"], C2: ["#fbf6ea", "#eee4d0", "#e0d4ba"], C3: ["#f7f3ea", "#e9e1d0", "#d9cfba"], C4: ["#ece8df", "#d9d3c5", "#c6bfae"], C5: ["#dedbd4", "#c7c3b9", "#b1ada3"], C6: ["#cbc9c4", "#b0ada7", "#98958f"] };
+const SPOT: Record<string, { at: [number, number, number]; word: string }> = { size: { at: [3, 5.4, -0.7], word: "Size" }, work: { at: [7.4, 2, 2.3], word: "Work" }, bath: { at: [4.9, 4.4, 2.05], word: "Baths" }, bed: { at: [1.4, 4.4, 2.05], word: "Bedrooms" }, sale: { at: [-1.4, 4.9, 1.6], word: "Sale" }, other: { at: [8.2, 4.6, 0.5], word: "" } };
+const spotOf = (factor: string): string => {
+  const t = factor.toLowerCase();
+  return /bath/.test(t) ? "bath" : /bed/.test(t) ? "bed" : /sq ?ft|square|area|size|above.grade|below.grade|basement/.test(t) ? "size"
+    : /roof|boiler|wiring|electric|plumb|hvac|furnace|rehab|renovat|cosmetic|repair|permit|condition|inspection|updat|kitchen|foundation|system/.test(t) ? "work"
+    : /listing|contract|offer|market|days|buyer|sale|sell|sold|price|asking|rate|apprais/.test(t) ? "sale" : "other";
+};
 export function WhatIfAsIs({ doc, picked, setPicked }: { doc: AnalysisDoc; picked: string[]; setPicked: (k: string[]) => void }) {
   const an = doc.analysis, s = doc.subject;
   const base = an?.as_is_opinion, now = s.condition_current || doc.as_is?.condition || null;
@@ -339,25 +346,53 @@ export function WhatIfAsIs({ doc, picked, setPicked }: { doc: AnalysisDoc; picke
   const on = drivers.filter((d) => picked.includes(d.key));
   const total = start + on.reduce((t, d) => t + d.impact_usd, 0);
   const wall = COND_WALL[cond] || COND_WALL.C4;
+  // The house is drawn in the condition chosen, and each point switched on shows on the part of the house it is about.
+  const rank = Number(cond[1]) || 4;
+  const placed = on.map((d) => ({ ...d, spot: spotOf(d.factor) }));
+  const flags = placed.map((d, i) => ({ d, n: placed.slice(0, i).filter((x) => x.spot === d.spot).length }));
+  const toneAt = (sp: string): string | null => { const t = placed.filter((d) => d.spot === sp).reduce((a, d) => a + d.impact_usd, 0); return t > 0 ? "var(--accent)" : t < 0 ? "var(--a2-red)" : null; };
+  const tSize = toneAt("size"), tWork = toneAt("work"), tBath = toneAt("bath"), tBed = toneAt("bed"), tSale = toneAt("sale");
+  const boarded = rank >= 6 ? [0, 1, 3, 5] : rank === 5 ? [1, 5] : [];
+  const glass = rank <= 2 ? "#9cc7f5" : rank >= 5 ? "#7f8c93" : "#8fb8e8";
+  const roof = rank >= 5 ? ["#6b7478", "#596165"] : rank === 4 ? ["#5e6c74", "#4e5a61"] : ["#56707f", "#465c69"];
+  const line3 = (a: [number, number, number], b: [number, number, number]) => { const p = iso(a[0], a[1], a[2]), q = iso(b[0], b[1], b[2]); return { x1: p[0], y1: p[1], x2: q[0], y2: q[1] }; };
   const pickCond = (c: string | null) => setPicked([...picked.filter((k) => !/^C[1-6]$/.test(k)), ...(c ? [c] : [])]);
   const toggle = (k: string) => setPicked(picked.includes(k) ? picked.filter((x) => x !== k) : [...picked, k]);
   const grades = [...conds.map((c) => ({ c: c.condition, v: (c.value_low + c.value_high) / 2, lo: c.value_low, hi: c.value_high, why: c.why, me: false })), ...(now ? [{ c: now, v: base, lo: an?.as_is_low || base, hi: an?.as_is_high || base, why: "The condition the file states: the value above.", me: true }] : [])].sort((a, b) => a.c.localeCompare(b.c));
   return (
     <section className="a2-sect a2-rv">
       <h2 className="a2-h2">What if the house is not as the file says?</h2>
-      <p className="a2-sub">An as-is value stands on what the file states. Choose another condition, or switch a point on, to see the value if it turns out true. Every figure is the AI&apos;s own for this house.</p>
+      <p className="a2-sub">An as-is value stands on what the file states. Choose another condition, or switch a point on: the house shows it, and the value shows what it would be worth. Every figure is the AI&apos;s own for this house.</p>
       <div className="a2-wi">
         <div className="a2-stage">
-          <svg viewBox="0 0 430 300" role="img" aria-label="The house, shaded for the condition chosen">
-            <polygon points={pts([[-3.6, -1.6, 0], [9.4, -1.6, 0], [9.4, 5.6, 0], [-3.6, 5.6, 0]])} fill="var(--accent-soft)" />
-            <Box k="b" at={[0, 0, -1.25]} size={[6, 4, 1.2]} fill={["#c9d3d0", "#b4c0bc", "#a3b0ac"]} />
+          <svg viewBox="0 0 430 300" role="img" aria-label="The house, drawn in the condition chosen, with each point shown on the part it is about">
+            <polygon className="fx" points={pts([[-3.6, -1.6, 0], [9.4, -1.6, 0], [9.4, 5.6, 0], [-3.6, 5.6, 0]])} style={{ fill: rank >= 5 ? "color-mix(in srgb, var(--a2-amber) 16%, var(--bg-elev))" : "var(--accent-soft)" }} />
+            {[[-2.6, 2.6], [-3.0, 3.8], [8.0, 0.6], [8.8, 2.4]].map((q, i) => { const p = iso(q[0], q[1], 0); return <ellipse key={i} className="fx" cx={p[0]} cy={p[1] - 5} rx={9.5} ry={7} style={{ fill: rank >= 5 ? "#a39a78" : rank === 4 ? "#7fa58d" : "#5f9e7a", opacity: (rank >= 6 && i % 2) || (rank === 5 && i === 2) ? 0 : 1 }} />; })}
+            <Box k="b" at={[0, 0, -1.25]} size={[6, 4, 1.2]} fill={tSize ? [tSize, tSize, tSize] : ["#c9d3d0", "#b4c0bc", "#a3b0ac"]} />
             <Box k="f1" at={[0, 0, 0]} size={[6, 4, 1.3]} fill={wall} /><Box k="f2" at={[0, 0, 1.3]} size={[6, 4, 1.3]} fill={wall} />
-            {[[0.7, 0.35], [2.6, 0.35], [4.5, 0.35], [0.7, 1.65], [2.6, 1.65], [4.5, 1.65]].map((q, i) => <polygon key={i} points={pts([[q[0], 4, q[1]], [q[0] + 0.9, 4, q[1]], [q[0] + 0.9, 4, q[1] + 0.6], [q[0], 4, q[1] + 0.6]])} fill={cond >= "C5" ? "#7f8c93" : "#8fb8e8"} stroke="var(--bg-elev)" />)}
-            <polygon points={pts([[2.3, 4, 0], [3.2, 4, 0], [3.2, 4, 0.9], [2.3, 4, 0.9]])} fill="#8a5a3c" stroke="var(--bg-elev)" />
+            {[[[1.9, 1.2], [2.05, 0.95], [1.93, 0.7], [2.08, 0.42]], [[4.1, 2.45], [4.0, 2.2], [4.14, 1.98]], [[5.5, 1.1], [5.38, 0.8], [5.5, 0.55]]].map((c, i) => (
+              <polyline key={i} className="fx" points={pts(c.map((q) => [q[0], 4, q[1]] as [number, number, number]))} fill="none" stroke="#5d5144" strokeWidth={1.1} style={{ opacity: rank >= 6 || (rank === 5 && i < 2) ? 0.9 : 0 }} />
+            ))}
+            {[[0.7, 0.35], [2.6, 0.35], [4.5, 0.35], [0.7, 1.65], [2.6, 1.65], [4.5, 1.65]].map((q, i) => (
+              <polygon key={i} points={pts([[q[0], 4, q[1]], [q[0] + 0.9, 4, q[1]], [q[0] + 0.9, 4, q[1] + 0.6], [q[0], 4, q[1] + 0.6]])} fill={(i === 5 && tBath) || (i === 3 && tBed) || (boarded.includes(i) ? "#a08462" : glass)} stroke="var(--bg-elev)" />
+            ))}
+            <polygon points={pts([[2.3, 4, 0], [3.2, 4, 0], [3.2, 4, 0.9], [2.3, 4, 0.9]])} fill={rank >= 6 ? "#7a6a58" : "#8a5a3c"} stroke="var(--bg-elev)" />
             <polygon points={pts([[6, 0, 2.6], [6, 4, 2.6], [6, 2, 3.9]])} fill={wall[2]} stroke="var(--bg-elev)" />
-            <polygon points={pts([[0, 4, 2.6], [6, 4, 2.6], [6, 2, 3.9], [0, 2, 3.9]])} fill={cond >= "C5" ? "#6b7478" : "#56707f"} stroke="var(--bg-elev)" />
-            <polygon points={pts([[0, 0, 2.6], [6, 0, 2.6], [6, 2, 3.9], [0, 2, 3.9]])} fill={cond >= "C5" ? "#596165" : "#465c69"} stroke="var(--bg-elev)" />
-            <Flag at={[3, 2, 4.6]} text={`${cond} · ${COND_WORD[cond] || ""}`} color={cond === now ? "#1d3f9a" : cond < (now || "C4") ? "#1f6f5f" : "#c8492f"} />
+            <polygon points={pts([[0, 4, 2.6], [6, 4, 2.6], [6, 2, 3.9], [0, 2, 3.9]])} fill={tWork || roof[0]} stroke="var(--bg-elev)" />
+            <polygon points={pts([[0, 0, 2.6], [6, 0, 2.6], [6, 2, 3.9], [0, 2, 3.9]])} fill={tWork || roof[1]} stroke="var(--bg-elev)" />
+            {/* worn roof: shingles missing at C5, a hole at C6 */}
+            <polygon className="fx" points={pts([[1, 3.6, 2.86], [1.9, 3.6, 2.86], [1.9, 3.0, 3.25], [1, 3.0, 3.25]])} fill="#3b4448" style={{ opacity: rank >= 5 ? 0.85 : 0 }} />
+            <polygon className="fx" points={pts([[3.8, 3.2, 3.12], [4.5, 3.2, 3.12], [4.5, 2.6, 3.51], [3.8, 2.6, 3.51]])} fill="#3b4448" style={{ opacity: rank >= 5 ? 0.85 : 0 }} />
+            <polygon className="fx" points={pts([[2.6, 3.75, 2.76], [3.4, 3.75, 2.76], [3.4, 3.25, 3.09], [2.6, 3.25, 3.09]])} fill="#1f2528" style={{ opacity: rank >= 6 ? 0.95 : 0 }} />
+            {tSale ? (
+              <g className="a2-pop">
+                <line {...line3([-1.4, 4.9, 0], [-1.4, 4.9, 1.1])} stroke="#6b5d4d" strokeWidth={2} />
+                <polygon points={pts([[-2.0, 4.9, 0.6], [-0.8, 4.9, 0.6], [-0.8, 4.9, 1.1], [-2.0, 4.9, 1.1]])} fill={tSale} stroke="var(--bg-elev)" />
+                <line {...line3([-1.8, 4.9, 0.85], [-1.0, 4.9, 0.85])} stroke="#fff" strokeWidth={1.5} strokeOpacity={0.85} />
+              </g>
+            ) : null}
+            <Flag key={cond} at={[3, 2, 4.75]} text={`${cond} · ${COND_WORD[cond] || ""}`} color={cond === now ? "#1d3f9a" : cond < (now || "C4") ? "#1f6f5f" : "#c8492f"} />
+            {flags.map(({ d, n }) => <Flag key={d.key} at={SPOT[d.spot].at} dy={n * 23} text={`${SPOT[d.spot].word || d.factor.split(/\s+/)[0]} ${signed(d.impact_usd)}`} color={d.impact_usd > 0 ? "var(--accent)" : "var(--a2-red)"} />)}
           </svg>
           <div className="a2-now"><span>{chosenCond || on.length ? "Value if so" : "As-is value"}</span><b style={{ color: "var(--asis-ink)" }}><Count n={total} /></b></div>
           {!chosenCond && !on.length ? <div className="a2-call" style={{ marginTop: 8 }}>Choose a condition or switch a point on.</div>
@@ -484,7 +519,8 @@ export function WhyValue({ doc, value, low, high, extra, setTab }: { doc: Analys
           {asIsV ? <><text x={0} y={y2 + 4} style={{ fill: "var(--fg)", fontWeight: 600, fontSize: 12.5 }}>This house today</text><rect x={x(an?.as_is_low || asIsV)} y={y2 - 5} width={Math.max(0, x(an?.as_is_high || asIsV) - x(an?.as_is_low || asIsV))} height={10} rx={5} fill="var(--a2-blue-soft)" /><circle cx={x(asIsV)} cy={y2} r={6} fill="var(--asis-ink)" stroke="var(--bg-elev)" strokeWidth={2} /><text x={x(an?.as_is_high || asIsV) + 8} y={y2 + 4} style={{ fill: "var(--asis-ink)", fontWeight: 600 }}>{usd(asIsV)} before any work</text></> : null}
         </svg>
       </div>
-      <div className="a2-homes" style={n < 5 ? { gridTemplateColumns: `repeat(${Math.max(n, 2)}, minmax(0, 1fr))` } : undefined}>
+      {/* Up to six homes stand in one row; more than six are split into two even rows. On a narrower window the row is halved. */}
+      <div className="a2-homes" style={{ "--cols": Math.min(n, 10) <= 6 ? Math.max(n, 2) : Math.ceil(Math.min(n, 10) / 2), "--cols-mid": n <= 4 ? Math.max(n, 2) : Math.ceil(Math.min(n, 10) / 2) } as React.CSSProperties}>
         {G.slice(0, 10).map((g, i) => {
           const C = 2 * Math.PI * 20;
           return (
