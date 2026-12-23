@@ -200,6 +200,23 @@ def test_each_upgrade_is_priced_one_by_one_and_may_add_nothing():
     assert "upgrades" not in analyst._ANALYSIS_SCHEMA["properties"] and "upgrades" not in analyst.SYSTEM and "A rate times a count is wrong here" in analyst.UPGRADES_SYSTEM
 
 
+def test_an_as_is_file_is_asked_what_it_is_worth_in_another_condition(monkeypatch):
+    comps = [_comp("%d A St" % i, 300000) for i in range(3)]
+    doc = _doc(comps, mode="as_is")                                          # the house is C4 today
+    assert steady.conditions_to_price(doc) == ["C2", "C3", "C5", "C6"] and steady.conditions_to_price(_doc(comps)) == []
+    assert analyst.price_conditions(doc) is None                             # no review yet
+    doc["analysis"] = {"as_is_opinion": 300000, "as_is_low": 285000, "as_is_high": 315000, "grid": [_row(c, w) for c, w in zip(comps, (50, 30, 20))]}
+    calls = []
+    monkeypatch.setattr(analyst, "_structured", lambda **kw: calls.append(kw) or {"conditions": [{"condition": "C5", "value_low": 230000, "value_high": 255000, "why": "Sells to an investor."},
+                                                                                                 {"condition": "C3", "value_low": 320000, "value_high": 335000, "why": "A St sold at $330,000 updated."},
+                                                                                                 {"condition": "C9", "value_low": 1, "value_high": 2, "why": "not asked"}]})
+    out = analyst.price_conditions(doc)
+    sent = json.loads(calls[0]["user"].split("FILE:\n", 1)[1])
+    assert [r["condition"] for r in out["conditions"]] == ["C3", "C5"] and calls[0]["system"][0]["text"] == analyst.CONDITIONS_SYSTEM      # in order; one not asked for is dropped
+    assert sent["condition_you_valued_it_at"] == "C4" and sent["your_as_is_value"] == 300000 and sent["conditions_to_price"] == ["C2", "C3", "C5", "C6"]
+    assert "conditions" not in analyst.SYSTEM_AS_IS.lower().split("standards you hold")[0] and "if_condition" not in analyst._AS_IS_SCHEMA["properties"]
+
+
 def test_the_upgrades_are_priced_in_a_question_after_the_review(monkeypatch):
     doc, comps = _file()
     calls = []

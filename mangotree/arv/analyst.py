@@ -537,6 +537,44 @@ def price_upgrades(doc: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return {"upgrades": [u for u in out.get("upgrades") or [] if isinstance(u, dict)], "usage": METER.summarize(METER.diff(before, METER.snapshot()))}
 
 
+#: On an as-is file the "what if" is about the house itself: what it is worth if it is not in the condition the file
+#: states. Asked after the review, like the upgrades, so the review's own instructions stay as they were tested.
+CONDITIONS_SYSTEM = """You are the residential appraiser who has just given the as-is value of this house for RKB Consulting Group, a renovation lender. Your value, your grid of sold homes and the condition you valued it at are in the file below. They are settled: do not change or question them.
+
+The lender asks one more thing: the condition on the file may be wrong until photos or an inspection settle it. For each condition in conditions_to_price, say what this same house would sell for today, as it stands, if it were in that condition (UAD: C1 new, C2 fully renovated, C3 well kept with some updating, C4 dated but working, C5 needs repairs, C6 major damage).
+- Go by the sold homes in the file: which sold in which condition, and for how much. A house that needs heavy work sells to an investor for cash and loses more than the cost of the repairs.
+- A better condition raises the value and a worse one lowers it: keep the order, and keep each one consistent with your own value at the stated condition.
+- Give a low and a high for each. One short plain sentence of reason for each, naming the sold home or the fact it rests on."""
+
+
+def price_conditions(doc: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """An as-is file: the value at the conditions either side of the one stated. A small question asked after the
+    review; None on an ARV file or before a review."""
+    an = doc.get("analysis") or {}
+    todo = steady.conditions_to_price(doc)
+    if not _is_as_is(doc) or not an.get("as_is_opinion") or not an.get("grid") or not todo:
+        return None
+    by = {c["comp_id"]: c for c in doc.get("comps") or []}
+    brief = lambda c: {k: c.get(k) for k in ("address", "sale_price", "sale_date", "beds", "baths_full", "baths_half", "sqft", "sqft_below", "condition", "year_built") if c.get(k) not in (None, "")}
+    grid, used = [], set()
+    for r in an.get("grid") or []:
+        c = by.get(r.get("comp_id"))
+        if c:
+            used.add(c["comp_id"])
+            grid.append(dict(brief(c), adjusted_price=r.get("adjusted_price"), weight_pct=r.get("weight_pct"), condition_adjustment_you_made=r.get("condition_adjustment")))
+    s = doc.get("subject") or {}
+    payload = {"house_today": {k: s.get(k) for k in ("beds", "baths_full", "baths_half", "sqft", "sqft_below", "year_built", "lot_sqft", "known_issues")},
+               "condition_you_valued_it_at": s.get("condition_current") or (doc.get("as_is") or {}).get("condition"), "your_as_is_value": an.get("as_is_opinion"), "your_range": [an.get("as_is_low"), an.get("as_is_high")],
+               "your_grid": grid, "other_sold_homes_like_it": [brief(c) for c in facts.usable_comps(doc)["comps"] if c["comp_id"] not in used][:15], "conditions_to_price": todo}
+    before = METER.snapshot()
+    schema = {"type": "object", "properties": {"conditions": {"type": "array", "items": {"type": "object", "properties": {
+        "condition": {"type": "string", "enum": todo}, "value_low": {"type": "number"}, "value_high": {"type": "number"}, "why": {"type": "string"}}, "required": ["condition", "value_low", "value_high", "why"]}}}, "required": ["conditions"]}
+    out = _structured(system=[{"type": "text", "text": CONDITIONS_SYSTEM}], user="Give the value at each condition by calling the conditions tool.\n\nFILE:\n" + json.dumps(payload, default=str),
+                      tool_name="conditions", schema=schema, description="What the house is worth at each other condition.", max_tokens=6000)
+    rows = [r for r in out.get("conditions") or [] if isinstance(r, dict) and r.get("condition") in todo]
+    return {"conditions": sorted(rows, key=lambda r: r["condition"]), "usage": METER.summarize(METER.diff(before, METER.snapshot()))}
+
+
 def analyze(doc: Dict[str, Any], emit: Optional[Callable[[str], None]] = None) -> Dict[str, Any]:
     if _is_as_is(doc):
         return _analyze_as_is(doc, emit)

@@ -188,6 +188,8 @@ export type Analysis = {
   rates?: { feature: string; amount: number; why: string }[]; change_since_previous?: string | null; as_is_held?: string | null;
   /** 2026-12-23: each addition to the plan priced on its own; it may add nothing. */
   upgrades?: { upgrade: string; adds_low: number; adds_high: number; why: string }[];
+  /** An as-is file: what the house is worth at the conditions either side of the one stated. */
+  if_condition?: { condition: string; value_low: number; value_high: number; why: string }[];
 };
 
 /** One review of the file, kept so a change in the value can be traced. */

@@ -17,7 +17,7 @@ import { cn, money, ago, fmtDate } from "@/lib/utils";
 import { arvApi, subscribeArvJob, isAsIs, PROPERTY_TYPE_LABEL, VERDICT_LABEL, VERDICT_TONE, analystGrade, bathParts, bathsText, confidenceWord, num, type AnalysisDoc, type Phase, type PropertyType } from "@/lib/arv";
 import { Gauge, GradeBadge, RangeBar, NumField, SelectField, CONDITION_OPTIONS, TabStrip, Mini } from "./bits";
 import { Folds } from "./overview";
-import { ChatDock, Checks, History, Money, Photos, Risks, TabsBar, TitleBlock, ValueRow, WhatIf, WhyValue, whatIfExtra } from "./screen";
+import { ChatDock, Checks, History, Money, Photos, Risks, TabsBar, TitleBlock, ValueRow, WhatIf, WhatIfAsIs, WhyValue, whatIfExtra } from "./screen";
 
 const TabLoading = () => <div className="space-y-3"><Skeleton className="h-10 w-64" /><Skeleton className="h-[48vh]" /></div>;
 const CompsTab = dynamic(() => import("./comps").then((m) => m.CompsTab), { ssr: false, loading: TabLoading });
@@ -183,8 +183,8 @@ export function Workspace({ id }: { id: string }) {
         {tab === "overview" && (
           <>
             {!asIs && !running && fa.value ? <Money doc={doc} value={fa.value} /> : null}
-            {!asIs && !running ? <WhatIf doc={doc} picked={picked} setPicked={setPicked} /> : null}
-            {!running && fa.value && aiArv ? <WhyValue doc={doc} value={fa.value} low={fa.low} high={fa.high} extra={asIs ? 0 : whatIfExtra(doc, picked)} setTab={setTab} /> : null}
+            {running ? null : asIs ? <WhatIfAsIs doc={doc} picked={picked} setPicked={setPicked} /> : <WhatIf doc={doc} picked={picked} setPicked={setPicked} />}
+            {!running && fa.value && aiArv ? <WhyValue doc={doc} value={fa.value} low={fa.low} high={fa.high} extra={whatIfExtra(doc, picked)} setTab={setTab} /> : null}
             {!running ? <Risks doc={doc} /> : null}
             <div className="space-y-2"><Folds doc={doc} setTab={setTab} /></div>
           </>

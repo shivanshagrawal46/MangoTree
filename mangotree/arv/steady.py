@@ -374,6 +374,16 @@ def what_if_table(doc: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return {"value": base, "ceiling": top, "room": max(0.0, top - base) if top else None, "upgrades": rows}
 
 
+def conditions_to_price(doc: Dict[str, Any]) -> List[str]:
+    """On an as-is file: the conditions up to two steps either side of the one the house is valued at.
+    "What if the house is not in the condition the file says" (2026-12-23)."""
+    s = doc.get("subject") or {}
+    rank = _rank(s.get("condition_current") or (doc.get("as_is") or {}).get("condition"))
+    if doc.get("mode") != "as_is" or rank is None:
+        return []
+    return ["C%d" % r for r in range(max(1, rank - 2), min(6, rank + 2) + 1) if r != rank]
+
+
 def stages_for(doc: Dict[str, Any], asked: List[str], *, refresh: bool = False, today: Optional[datetime] = None) -> Dict[str, Any]:
     """Which steps a re-run really needs. New comps are collected when the
     person asks for them (``refresh``), when the house as it stands changed

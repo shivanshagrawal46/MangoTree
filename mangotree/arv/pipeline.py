@@ -821,6 +821,15 @@ def run(doc: Dict[str, Any], store: ArvStore, emit: Optional[Emit] = None, *, st
                             doc["cost_usd"] = round(float(doc.get("cost_usd") or 0) + float((priced.get("usage") or {}).get("total_cost_usd") or 0), 4)
                     except Exception:
                         logger.exception("pricing the upgrades")
+                else:
+                    # An as-is file: what it is worth if it is not in the condition the file states. Also asked after the review.
+                    try:
+                        priced = analyst.price_conditions(doc)
+                        if priced:
+                            an["if_condition"] = priced["conditions"]
+                            doc["cost_usd"] = round(float(doc.get("cost_usd") or 0) + float((priced.get("usage") or {}).get("total_cost_usd") or 0), 4)
+                    except Exception:
+                        logger.exception("pricing the other conditions")
                 doc["cost_usd"] = round(float(doc.get("cost_usd") or 0) + float((an.get("usage") or {}).get("total_cost_usd") or 0), 4)
                 _phase(doc, emit, "analyst", "AI review", "done", an.get("headline", "")[:200])
                 partial("analysis", an)

@@ -92,6 +92,10 @@ export function ValueRow({ doc, running, value, low, high, setTab }: { doc: Anal
   const last = asIs ? an?.as_is_opinion : an?.arv_opinion;
   const phases = (doc.phases || []).filter((p) => p.status !== "skipped");
   const asIsV = an?.as_is_opinion ?? null;
+  const [more, setMore] = React.useState(false);
+  const lastSale = { price: doc.records?.last_sale_price ?? doc.profile?.last_sale?.price ?? null, date: doc.records?.last_sale_date ?? doc.profile?.last_sale?.date ?? null };
+  const hc = doc.housecanary?.subject?.condition || null, stated = s.condition_current || doc.as_is?.condition || null;
+  const apart = hc && stated ? Math.abs(Number(hc[1]) - Number(stated[1])) : 0;
   return (
     <div className="a2-vrow">
       <div className={`a2-card ${asIs ? "asis" : "arv"}`}>
@@ -127,12 +131,23 @@ export function ValueRow({ doc, running, value, low, high, setTab }: { doc: Anal
           </>
         ) : an ? (
           <>
-            <div className="a2-lab">The appraiser&apos;s verdict</div>
-            <div className="a2-vt">{asIs ? an.headline : VERDICT_SAYS(an.verdict, an.mao_opinion)}</div>
-            {(asIs ? an.buyer_pool : an.verdict_reason) ? <div className="mt-1.5">{asIs ? an.buyer_pool : an.verdict_reason}</div> : null}
+            {/* An as-is file has no verdict to fund or pass: the AI's opening sentence is long, so it is read as text, not as a heading (2026-12-23). */}
+            <div className="a2-lab">{asIs ? "What the appraiser says" : "The appraiser's verdict"}</div>
+            {asIs ? (
+              <>
+                <div className={`mt-1.5 text-[13.5px] leading-relaxed ${more ? "" : "line-clamp-3"}`} style={{ color: "var(--fg)" }}>{an.headline}</div>
+                {String(an.headline || "").length > 230 ? <button className="a2-lnk" style={{ fontSize: 12.5 }} onClick={() => setMore((m) => !m)}>{more ? "Show less" : "Read all"}</button> : null}
+              </>
+            ) : (
+              <>
+                <div className="a2-vt">{VERDICT_SAYS(an.verdict, an.mao_opinion)}</div>
+                {an.verdict_reason ? <div className="mt-1.5 line-clamp-3" title={an.verdict_reason}>{an.verdict_reason}</div> : null}
+              </>
+            )}
             {an.questions?.length ? (
               <>
-                <ol className="a2-need">{an.questions.slice(0, 3).map((q, i) => <li key={i}><span>{q.question}</span></li>)}</ol>
+                {asIs ? <div className="a2-lab" style={{ marginTop: 12 }}>It needs to know</div> : null}
+                <ol className="a2-need" style={asIs ? { marginTop: 6 } : undefined}>{an.questions.slice(0, 3).map((q, i) => <li key={i}><span className="line-clamp-2" title={q.question}>{q.question}</span></li>)}</ol>
                 <button className="a2-lnk mt-2" onClick={() => setTab("analyst")}>Answer {an.questions.length > 3 ? `these and ${an.questions.length - 3} more` : "them"} →</button>
               </>
             ) : null}
@@ -155,8 +170,8 @@ export function ValueRow({ doc, running, value, low, high, setTab }: { doc: Anal
       ) : asIs ? (
         <div className="a2-card a2-sf">
           <div className="a2-fg" style={{ "--c": "var(--asis-ink)" } as React.CSSProperties}><span className="a2-lab">Condition today</span><b>{s.condition_current || doc.as_is?.condition || "—"}</b><small>{s.condition_current ? "stated on the file" : "not stated; C4 assumed"}</small></div>
-          <div className="a2-fg"><span className="a2-lab">HouseCanary grade</span><b>{doc.housecanary?.subject?.condition || "—"}</b><small>a second opinion</small></div>
-          <div className="a2-fg"><span className="a2-lab">Last sale</span><b>{usd(doc.records?.last_sale_price)}</b><small>{doc.records?.last_sale_date ? month(doc.records.last_sale_date) : "none on record"}</small></div>
+          <div className="a2-fg" style={apart >= 2 ? ({ "--c": "var(--a2-amber)" } as React.CSSProperties) : undefined}><span className="a2-lab">HouseCanary grade</span><b>{hc || "—"}</b><small>{apart >= 2 ? `${apart} grades from the file: needs photos` : "a second opinion"}</small></div>
+          <div className="a2-fg"><span className="a2-lab">Last sale</span><b>{usd(lastSale.price)}</b><small>{lastSale.price ? month(lastSale.date) || "date not on record" : "none on record"}</small></div>
           <div className="a2-fg"><span className="a2-lab">Typical home, this ZIP</span><b>{usd(doc.market?.zhvi?.value)}</b><small>home value index</small></div>
         </div>
       ) : (
@@ -308,7 +323,88 @@ export function WhatIf({ doc, picked, setPicked }: { doc: AnalysisDoc; picked: s
     </section>
   );
 }
+/* An as-is file has no work to add. Its "what if" is about the house itself: what it is worth in another condition,
+   and what each open point would do to the number if it turns out true. The figures are the AI's own for this house. */
+const COND_WORD: Record<string, string> = { C1: "New", C2: "Fully renovated", C3: "Well kept", C4: "Dated but working", C5: "Needs repairs", C6: "Major damage" };
+const COND_WALL: Record<string, [string, string, string]> = { C1: ["#fffaf0", "#f4ead6", "#e9dcc0"], C2: ["#fbf6ea", "#eee4d0", "#e0d4ba"], C3: ["#f7f3ea", "#e9e1d0", "#d9cfba"], C4: ["#ece8df", "#d9d3c5", "#c6bfae"], C5: ["#dedbd4", "#c7c3b9", "#b1ada3"], C6: ["#cbc9c4", "#b0ada7", "#98958f"] };
+export function WhatIfAsIs({ doc, picked, setPicked }: { doc: AnalysisDoc; picked: string[]; setPicked: (k: string[]) => void }) {
+  const an = doc.analysis, s = doc.subject;
+  const base = an?.as_is_opinion, now = s.condition_current || doc.as_is?.condition || null;
+  const drivers = (an?.value_drivers || []).map((d, i) => ({ ...d, key: `d${i}` })).filter((d) => d.impact_usd);
+  const conds = an?.if_condition || [];
+  if (!base || (!drivers.length && !conds.length)) return null;
+  const chosenCond = conds.find((c) => picked.includes(c.condition)) || null;
+  const cond = chosenCond?.condition || now || "C4";
+  const start = chosenCond ? (chosenCond.value_low + chosenCond.value_high) / 2 : base;
+  const on = drivers.filter((d) => picked.includes(d.key));
+  const total = start + on.reduce((t, d) => t + d.impact_usd, 0);
+  const wall = COND_WALL[cond] || COND_WALL.C4;
+  const pickCond = (c: string | null) => setPicked([...picked.filter((k) => !/^C[1-6]$/.test(k)), ...(c ? [c] : [])]);
+  const toggle = (k: string) => setPicked(picked.includes(k) ? picked.filter((x) => x !== k) : [...picked, k]);
+  const grades = [...conds.map((c) => ({ c: c.condition, v: (c.value_low + c.value_high) / 2, lo: c.value_low, hi: c.value_high, why: c.why, me: false })), ...(now ? [{ c: now, v: base, lo: an?.as_is_low || base, hi: an?.as_is_high || base, why: "The condition the file states: the value above.", me: true }] : [])].sort((a, b) => a.c.localeCompare(b.c));
+  return (
+    <section className="a2-sect a2-rv">
+      <h2 className="a2-h2">What if the house is not as the file says?</h2>
+      <p className="a2-sub">An as-is value stands on what the file states. Choose another condition, or switch a point on, to see the value if it turns out true. Every figure is the AI&apos;s own for this house.</p>
+      <div className="a2-wi">
+        <div className="a2-stage">
+          <svg viewBox="0 0 430 300" role="img" aria-label="The house, shaded for the condition chosen">
+            <polygon points={pts([[-3.6, -1.6, 0], [9.4, -1.6, 0], [9.4, 5.6, 0], [-3.6, 5.6, 0]])} fill="var(--accent-soft)" />
+            <Box k="b" at={[0, 0, -1.25]} size={[6, 4, 1.2]} fill={["#c9d3d0", "#b4c0bc", "#a3b0ac"]} />
+            <Box k="f1" at={[0, 0, 0]} size={[6, 4, 1.3]} fill={wall} /><Box k="f2" at={[0, 0, 1.3]} size={[6, 4, 1.3]} fill={wall} />
+            {[[0.7, 0.35], [2.6, 0.35], [4.5, 0.35], [0.7, 1.65], [2.6, 1.65], [4.5, 1.65]].map((q, i) => <polygon key={i} points={pts([[q[0], 4, q[1]], [q[0] + 0.9, 4, q[1]], [q[0] + 0.9, 4, q[1] + 0.6], [q[0], 4, q[1] + 0.6]])} fill={cond >= "C5" ? "#7f8c93" : "#8fb8e8"} stroke="var(--bg-elev)" />)}
+            <polygon points={pts([[2.3, 4, 0], [3.2, 4, 0], [3.2, 4, 0.9], [2.3, 4, 0.9]])} fill="#8a5a3c" stroke="var(--bg-elev)" />
+            <polygon points={pts([[6, 0, 2.6], [6, 4, 2.6], [6, 2, 3.9]])} fill={wall[2]} stroke="var(--bg-elev)" />
+            <polygon points={pts([[0, 4, 2.6], [6, 4, 2.6], [6, 2, 3.9], [0, 2, 3.9]])} fill={cond >= "C5" ? "#6b7478" : "#56707f"} stroke="var(--bg-elev)" />
+            <polygon points={pts([[0, 0, 2.6], [6, 0, 2.6], [6, 2, 3.9], [0, 2, 3.9]])} fill={cond >= "C5" ? "#596165" : "#465c69"} stroke="var(--bg-elev)" />
+            <Flag at={[3, 2, 4.6]} text={`${cond} · ${COND_WORD[cond] || ""}`} color={cond === now ? "#1d3f9a" : cond < (now || "C4") ? "#1f6f5f" : "#c8492f"} />
+          </svg>
+          <div className="a2-now"><span>{chosenCond || on.length ? "Value if so" : "As-is value"}</span><b style={{ color: "var(--asis-ink)" }}><Count n={total} /></b></div>
+          {!chosenCond && !on.length ? <div className="a2-call" style={{ marginTop: 8 }}>Choose a condition or switch a point on.</div>
+            : <div className={`a2-call ${total < base ? "red" : ""}`} style={{ marginTop: 8 }}>{total === base ? "The same value." : `${usd(Math.abs(total - base))} ${total < base ? "less" : "more"} than the ${usd(base)} on the file.`}{chosenCond && on.length ? " A point about condition may already be counted in the condition chosen." : ""}</div>}
+        </div>
+        <div>
+          {grades.length > 1 ? (
+            <>
+              <div className="a2-lab">If the condition is</div>
+              <div className="a2-ups" style={{ gridTemplateColumns: `repeat(${Math.min(grades.length, 5)}, minmax(0, 1fr))`, marginTop: 6 }}>
+                {grades.map((g) => { const sel = g.me ? !chosenCond : chosenCond?.condition === g.c, tone = g.me ? "var(--asis-ink)" : g.v > base ? "var(--accent)" : "var(--a2-red)"; return (
+                  <button key={g.c} className={`a2-up ${sel ? "on" : ""}`} style={{ "--c": tone } as React.CSSProperties} onClick={() => pickCond(g.me ? null : g.c)} title={g.why}>
+                    <div className="nm">{g.c}<span style={{ fontWeight: 400, color: "var(--fg-muted)" }}> · {COND_WORD[g.c]}</span></div>
+                    <div className="nums" style={{ gridTemplateColumns: "minmax(0, 1fr)", marginTop: 6 }}><div><b>{usd(g.v)}</b><span>{g.me ? "on the file" : `${signed(g.v - base)}`}</span></div></div>
+                  </button>
+                ); })}
+              </div>
+              {chosenCond ? <div className="a2-say" style={{ marginTop: 10 }}><small>Why {usd(start)} at {chosenCond.condition}</small>{chosenCond.why}</div> : null}
+            </>
+          ) : <div className="a2-why">The value at other conditions shows here after this file&apos;s next review.</div>}
+          {drivers.length ? (
+            <>
+              <div className="a2-lab" style={{ marginTop: 16 }}>What would move the number</div>
+              <div className="a2-ups" style={{ marginTop: 6 }}>
+                {drivers.map((d) => (
+                  <button key={d.key} className={`a2-up ${picked.includes(d.key) ? "on" : ""}`} style={{ "--c": d.impact_usd > 0 ? "var(--accent)" : "var(--a2-red)" } as React.CSSProperties} onClick={() => toggle(d.key)}>
+                    <div className="h"><span className="a2-tog" /><span className="nm">{d.factor}</span><span className="ver">{d.impact_usd > 0 ? "Raises the value" : "Lowers the value"}</span></div>
+                    <div className="nums" style={{ gridTemplateColumns: "minmax(0, 1fr)" }}><div><b style={{ color: d.impact_usd > 0 ? "var(--arv-ink)" : "var(--a2-red)" }}>{signed(d.impact_usd)}</b></div></div>
+                    <p>{d.why}</p>
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : null}
+        </div>
+      </div>
+    </section>
+  );
+}
 export const whatIfExtra = (doc: AnalysisDoc, picked: string[]): number => {
+  if (isAsIs(doc)) {
+    const an = doc.analysis, base = an?.as_is_opinion;
+    if (!base) return 0;
+    const c = (an?.if_condition || []).find((x) => picked.includes(x.condition));
+    const start = c ? (c.value_low + c.value_high) / 2 : base;
+    return start - base + (an?.value_drivers || []).reduce((t, d, i) => t + (picked.includes(`d${i}`) ? d.impact_usd : 0), 0);
+  }
   const w = doc.what_if;
   if (!w) return 0;
   const add = w.upgrades.filter((u) => picked.includes(u.key)).reduce((t, u) => t + (u.adds_low + u.adds_high) / 2, 0);
@@ -348,13 +444,14 @@ export function WhyValue({ doc, value, low, high, extra, setTab }: { doc: Analys
   const ceil = Math.max(...G.map((g) => g.adjusted));
   const W = 1000, L = 232, R = 28, top = 58, rowH = 40, n = G.length, y0 = top + n * rowH, H = y0 + (sale.length ? 34 : 0) + (asIsV ? 34 : 0) + 44;
   const all = [...G.map((g) => g.price), ...G.map((g) => g.adjusted), ...sale.map((l) => Number(l.asking_price)), lo0, hi0, ceil + 40000, ...(asIsV ? [an?.as_is_low || asIsV] : [])];
-  const lo = Math.floor(Math.min(...all) / 50000) * 50000 - 50000, hi = Math.ceil(Math.max(...all) / 50000) * 50000;
+  // one step of room on each side, so the figures written beside the outermost dots are not cut off
+  const lo = Math.floor(Math.min(...all) / 50000) * 50000 - 50000, hi = Math.ceil(Math.max(...all) / 50000) * 50000 + 50000;
   const x = (v: number) => L + ((v - lo) / (hi - lo)) * (W - L - R);
   const ticks: number[] = []; for (let t = lo + 50000; t <= hi; t += 50000) ticks.push(t);
   const step = ticks.length > 12 ? 2 : 1;
   const y1 = y0 + 24, y2 = y0 + (sale.length ? 58 : 24);
   const open = G.find((g) => g.id === hot) || null;
-  const flag = `${extra ? "With upgrades" : asIs ? "As-is value" : "Our value"} ${usd(av)}`, fw = flag.length * 6.6 + 24;
+  const flag = `${extra ? (asIs ? "If so" : "With upgrades") : asIs ? "As-is value" : "Our value"} ${usd(av)}`, fw = flag.length * 6.6 + 24;
   return (
     <section className="a2-sect a2-rv">
       <div className="a2-head"><h2 className="a2-h2">Why this value</h2><button className="a2-lnk" onClick={() => setTab("comps")}>Every home the AI looked at, and the map →</button></div>
@@ -428,7 +525,7 @@ export function Risks({ doc }: { doc: AnalysisDoc }) {
   return (
     <section className="a2-sect a2-rv">
       <h2 className="a2-h2">What could go wrong</h2><p className="a2-sub">The AI appraiser&apos;s own warnings on this file, the most serious first.</p>
-      <div className="a2-risks">{risks.map((r, i) => { const s = SEV[r.severity] || SEV.watch; return <div key={i} className="a2-risk" style={{ "--c": s[1] } as React.CSSProperties}><small>{s[0]}</small><b>{r.title}</b><span>{r.detail}</span></div>; })}</div>
+      <div className="a2-risks" style={risks.length === 1 ? { gridTemplateColumns: "minmax(0, 1fr)" } : risks.length === 2 || risks.length === 4 ? { gridTemplateColumns: "repeat(2, minmax(0, 1fr))" } : undefined}>{risks.map((r, i) => { const s = SEV[r.severity] || SEV.watch; return <div key={i} className="a2-risk" style={{ "--c": s[1] } as React.CSSProperties}><small>{s[0]}</small><b>{r.title}</b><span>{r.detail}</span></div>; })}</div>
     </section>
   );
 }
