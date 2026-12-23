@@ -7,7 +7,7 @@
 import * as React from "react";
 import { MessageCircle, Pencil, X } from "lucide-react";
 import { money, fmtDate } from "@/lib/utils";
-import { arvApi, CHECK_LABEL, PROPERTY_TYPE_LABEL, bathParts, isAsIs, num, type AnalysisDoc, type Comp, type GridRow, type Phase, type PropertyType } from "@/lib/arv";
+import { arvApi, CHECK_LABEL, PROPERTY_TYPE_LABEL, bathParts, isAsIs, isLand, num, type AnalysisDoc, type Comp, type GridRow, type Phase, type PropertyType } from "@/lib/arv";
 import { Chat } from "./analyst";
 
 const usd = (n?: number | null) => (n == null || isNaN(n) ? "—" : (n < 0 ? "−$" : "$") + Math.abs(Math.round(n)).toLocaleString("en-US"));
@@ -33,7 +33,7 @@ function Count({ n, className, style }: { n?: number | null; className?: string;
 
 /* ------------------------------------------------------------------ the homes behind the value */
 export type Home = { id: string; address: string; price: number; date?: string | null; mi?: number | null; sqft?: number | null; year?: number | null; cond?: string | null; hc?: string | null;
-  resale?: boolean; row: GridRow; adjusted: number; weight: number; why?: string; picked?: string | null; note?: string | null; own?: boolean };
+  resale?: boolean; row: GridRow; adjusted: number; weight: number; why?: string; picked?: string | null; note?: string | null; own?: boolean; lot?: number | null };
 export function homesOf(doc: AnalysisDoc): Home[] {
   const an = doc.analysis, by: Record<string, Comp> = {};
   (doc.comps || []).forEach((c) => { by[c.comp_id] = c; });
@@ -45,7 +45,7 @@ export function homesOf(doc: AnalysisDoc): Home[] {
     if (r.comp_id === "own_sale" && an?.own_sale) { out.push({ id: r.comp_id, address: "This house's own sale", price: an.own_sale.sale_price, date: an.own_sale.sale_date, mi: 0, row: r, adjusted: r.adjusted_price, weight: r.weight_pct, why: r.why, own: true }); return; }
     const c = by[r.comp_id];
     if (!c || !c.sale_price) return;
-    out.push({ id: r.comp_id, address: short(c.address), price: c.sale_price, date: c.sale_date, mi: c.distance_mi, sqft: c.sqft, year: c.year_built, cond: c.condition, hc: c.hc?.condition || c.condition_hc || null,
+    out.push({ id: r.comp_id, address: short(c.address), price: c.sale_price, date: c.sale_date, mi: c.distance_mi, lot: c.lot_sqft, sqft: c.sqft, year: c.year_built, cond: c.condition, hc: c.hc?.condition || c.condition_hc || null,
       resale: !!c.evidence?.resale_within_24_months, row: r, adjusted: r.adjusted_price, weight: r.weight_pct, why: r.why, picked: c.ai_reason, note: notes[r.comp_id] });
   });
   return out.sort((a, b) => b.weight - a.weight);
@@ -57,7 +57,17 @@ export function TitleBlock({ doc, onEdit }: { doc: AnalysisDoc; onEdit: () => vo
   const [full, half] = bathParts(s);
   const fullAfter = s.baths_full_after ?? null, bedsAfter = s.beds_after ?? null;
   const baths = `${full ?? "—"} full${half ? `, ${half} half` : ""}`;
-  const cells: [string, React.ReactNode][] = [
+  const land = isLand(doc), L = doc.land || {};
+  const cells: [string, React.ReactNode][] = land ? [
+    ["Type", "Vacant land"],
+    ["Lot", s.lot_sqft ? `${num(s.lot_sqft)} sq ft` : "—"],
+    ["Acres", s.lot_sqft ? (s.lot_sqft / 43560).toFixed(2) : "—"],
+    ["Zoning", s.zoning || doc.records?.zoning || "—"],
+    ["Homes allowed", L.homes_allowed ?? doc.analysis?.homes_allowed ?? "—"],
+    ["Bought for", L.purchase_price ? usd(L.purchase_price) : doc.records?.last_sale_price ? usd(doc.records.last_sale_price) : "—"],
+    ["Bought", month(L.purchase_date || doc.records?.last_sale_date) || "—"],
+    ["School district", (doc.geocode?.school_district?.name || "—").replace(" Public Schools", "")],
+  ] : [
     ["Type", PROPERTY_TYPE_LABEL[s.property_type as PropertyType] || "—"],
     ["Bedrooms", <>{s.beds ?? "—"}{!asIs && bedsAfter && bedsAfter !== s.beds ? <i> → {bedsAfter}</i> : null}</>],
     ["Baths", <>{baths}{!asIs && fullAfter != null && fullAfter !== full ? <i> → {fullAfter} full</i> : null}</>],
@@ -71,7 +81,7 @@ export function TitleBlock({ doc, onEdit }: { doc: AnalysisDoc; onEdit: () => vo
     <div>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
-          <div className="a2-eyebrow">{asIs ? "As-is value file" : "After repair value file"}</div>
+          <div className="a2-eyebrow">{land ? "As-is value file · land" : asIs ? "As-is value file" : "After repair value file"}</div>
           <h1 className="a2-h1">{doc.geocode?.formatted || s.address}</h1>
         </div>
         <button onClick={onEdit} className="h-8 px-3 rounded-md border border-line bg-elev text-[12.5px] font-medium inline-flex items-center gap-1.5 hover:bg-hover"><Pencil size={12} /> Edit details</button>
@@ -96,6 +106,8 @@ export function ValueRow({ doc, running, value, low, high, setTab }: { doc: Anal
   const lastSale = { price: doc.records?.last_sale_price ?? doc.profile?.last_sale?.price ?? null, date: doc.records?.last_sale_date ?? doc.profile?.last_sale?.date ?? null };
   const hc = doc.housecanary?.subject?.condition || null, stated = s.condition_current || doc.as_is?.condition || null;
   const apart = hc && stated ? Math.abs(Number(hc[1]) - Number(stated[1])) : 0;
+  const land = isLand(doc), L = doc.land || {};
+  const paid = L.purchase_price ?? lastSale.price ?? null, homes = L.homes_allowed ?? an?.homes_allowed ?? null;
   return (
     <div className="a2-vrow">
       <div className={`a2-card ${asIs ? "asis" : "arv"}`}>
@@ -165,7 +177,14 @@ export function ValueRow({ doc, running, value, low, high, setTab }: { doc: Anal
         <div className="a2-card">
           {/* the offer and the profit are worked out on the value, so they wait for it as well */}
           <div className="a2-lab">Until then</div>
-          <div className="a2-why" style={{ marginTop: 8 }}>The as-is value, the most we should pay and the profit come back with the value, when the review is final.</div>
+          <div className="a2-why" style={{ marginTop: 8 }}>{land ? "The value per square foot and per home allowed come back with the value, when the review is final." : "The as-is value, the most we should pay and the profit come back with the value, when the review is final."}</div>
+        </div>
+      ) : land ? (
+        <div className="a2-card a2-sf">
+          <div className="a2-fg" style={{ "--c": "var(--asis-ink)" } as React.CSSProperties}><span className="a2-lab">Per square foot</span><b>{value && s.lot_sqft ? `$${(value / s.lot_sqft).toFixed(2)}` : "—"}</b><small>{s.lot_sqft ? `${num(s.lot_sqft)} sq ft of land` : "lot size not known"}</small></div>
+          <div className="a2-fg"><span className="a2-lab">Per home allowed</span><b>{value && homes ? usd(value / homes) : "—"}</b><small>{homes ? `${homes} home${homes === 1 ? "" : "s"} may be built` : "homes allowed not known"}</small></div>
+          <div className="a2-fg" style={value && paid ? ({ "--c": value < paid ? "var(--a2-red)" : "var(--accent)" } as React.CSSProperties) : undefined}><span className="a2-lab">Bought for</span><b>{usd(paid)}</b><small>{paid ? `${month(L.purchase_date || lastSale.date) || "date not on record"}${value ? ` · worth ${value < paid ? usd(paid - value) + " less" : usd(value - paid) + " more"} today` : ""}` : "none on record"}</small></div>
+          <div className="a2-fg" style={value && L.spent_to_date && value < L.spent_to_date ? ({ "--c": "var(--a2-red)" } as React.CSSProperties) : undefined}><span className="a2-lab">Spent to date</span><b>{usd(L.spent_to_date)}</b><small>{L.spent_to_date ? "purchase, taxes, surveys, upkeep" : "not on the file"}</small></div>
         </div>
       ) : asIs ? (
         <div className="a2-card a2-sf">
@@ -336,6 +355,7 @@ const spotOf = (factor: string): string => {
 };
 export function WhatIfAsIs({ doc, picked, setPicked }: { doc: AnalysisDoc; picked: string[]; setPicked: (k: string[]) => void }) {
   const an = doc.analysis, s = doc.subject;
+  if (isLand(doc)) return <WhatIfLand doc={doc} picked={picked} setPicked={setPicked} />;
   const base = an?.as_is_opinion, now = s.condition_current || doc.as_is?.condition || null;
   const drivers = (an?.value_drivers || []).map((d, i) => ({ ...d, key: `d${i}` })).filter((d) => d.impact_usd);
   const conds = an?.if_condition || [];
@@ -432,6 +452,127 @@ export function WhatIfAsIs({ doc, picked, setPicked }: { doc: AnalysisDoc; picke
     </section>
   );
 }
+/* A land file: the lot drawn with the homes it may hold, and a switch for each open point the AI named (2026-12-23). */
+export function WhatIfLand({ doc, picked, setPicked }: { doc: AnalysisDoc; picked: string[]; setPicked: (k: string[]) => void }) {
+  const an = doc.analysis, s = doc.subject, base = an?.as_is_opinion;
+  const drivers = (an?.value_drivers || []).map((d, i) => ({ ...d, key: `d${i}` })).filter((d) => d.impact_usd);
+  if (!base || !drivers.length) return null;
+  const on = drivers.filter((d) => picked.includes(d.key));
+  const total = base + on.reduce((t, d) => t + d.impact_usd, 0);
+  const homes = Math.max(0, Math.min(6, Math.round(Number(doc.land?.homes_allowed ?? an?.homes_allowed ?? 0))));
+  const toggle = (k: string) => setPicked(picked.includes(k) ? picked.filter((x) => x !== k) : [...picked, k]);
+  const w = homes ? Math.min(2.6, 9.6 / homes - 0.5) : 0, gap = homes ? (10.4 - homes * w) / (homes + 1) : 0;
+  const tone = total < base ? "var(--a2-red)" : total > base ? "var(--accent)" : "var(--line-strong)";
+  return (
+    <section className="a2-sect a2-rv">
+      <h2 className="a2-h2">What if the land is not as the file says?</h2>
+      <p className="a2-sub">A land value stands on what may be built and on what the file states. Switch a point on to see what the land would be worth if it is so. Every figure is the AI&apos;s own for this land.</p>
+      <div className="a2-wi">
+        <div className="a2-stage">
+          <svg viewBox="0 0 430 300" role="img" aria-label="The lot, with the homes it may hold drawn in outline">
+            <polygon className="fx" points={pts([[-3.6, -1.6, 0], [9.4, -1.6, 0], [9.4, 5.6, 0], [-3.6, 5.6, 0]])} style={{ fill: "var(--accent-soft)" }} />
+            <polygon points={pts([[-3.0, -1.0, 0], [8.8, -1.0, 0], [8.8, 5.0, 0], [-3.0, 5.0, 0]])} fill="none" stroke={tone} strokeWidth={1.6} strokeDasharray="6 4" className="fx" />
+            {Array.from({ length: homes }).map((_, i) => <Box key={i} k={`h${i}`} ghost at={[-2.8 + gap + i * (w + gap), 0.6, 0]} size={[w, 2.6, 1.5]} fill={["transparent", "transparent", "transparent"]} />)}
+            {[[-2.4, 4.3], [-0.6, 4.5], [1.4, 4.2], [3.6, 4.5], [5.6, 4.3], [7.6, 4.5], [8.2, -0.4], [-2.5, -0.5]].map((q, i) => { const p = iso(q[0], q[1], 0); return <g key={i}><ellipse cx={p[0]} cy={p[1] - 9} rx={8.5} ry={10} fill={i % 2 ? "#5f9e7a" : "#7fa58d"} /><line x1={p[0]} x2={p[0]} y1={p[1] - 2} y2={p[1] + 4} stroke="#6b5d4d" strokeWidth={2} /></g>; })}
+            <Flag at={[3, 2, 3.4]} text={`${s.lot_sqft ? num(s.lot_sqft) + " sq ft" : "The lot"}${homes ? ` · ${homes} home${homes === 1 ? "" : "s"} allowed` : ""}`} color="#1d3f9a" />
+            {on.map((d, i) => <Flag key={d.key} at={[3, 2, 2.2]} dy={i * 23} text={`${d.factor.length > 30 ? d.factor.slice(0, 28) + "…" : d.factor} ${signed(d.impact_usd)}`} color={d.impact_usd > 0 ? "var(--accent)" : "var(--a2-red)"} />)}
+          </svg>
+          <div className="a2-now"><span>{on.length ? "Value if so" : "As-is value"}</span><b style={{ color: "var(--asis-ink)" }}><Count n={total} /></b></div>
+          {!on.length ? <div className="a2-call" style={{ marginTop: 8 }}>Switch a point on.</div>
+            : <div className={`a2-call ${total < base ? "red" : ""}`} style={{ marginTop: 8 }}>{total === base ? "The same value." : `${usd(Math.abs(total - base))} ${total < base ? "less" : "more"} than the ${usd(base)} on the file.`}{on.length > 1 ? " The points are simply added up." : ""}</div>}
+        </div>
+        <div>
+          <div className="a2-lab">What would move the number</div>
+          <div className="a2-ups" style={{ marginTop: 6 }}>
+            {drivers.map((d) => (
+              <button key={d.key} className={`a2-up ${picked.includes(d.key) ? "on" : ""}`} style={{ "--c": d.impact_usd > 0 ? "var(--accent)" : "var(--a2-red)" } as React.CSSProperties} onClick={() => toggle(d.key)}>
+                <div className="h"><span className="a2-tog" /><span className="nm">{d.factor}</span><span className="ver">{d.impact_usd > 0 ? "Raises the value" : "Lowers the value"}</span></div>
+                <div className="nums" style={{ gridTemplateColumns: "minmax(0, 1fr)" }}><div><b style={{ color: d.impact_usd > 0 ? "var(--arv-ink)" : "var(--a2-red)" }}>{signed(d.impact_usd)}</b></div></div>
+                <p>{d.why}</p>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/* A land file's "All comps" tab: the sold lots with what each says this land is worth, then the lots for sale (2026-12-23). */
+export function LandLots({ doc }: { doc: AnalysisDoc }) {
+  const grid: Record<string, GridRow> = {};
+  (doc.analysis?.grid || []).forEach((r) => { grid[r.comp_id] = r; });
+  const rows = (doc.comps || []).filter((c) => c.included !== false);
+  const sold = rows.filter((c) => c.price_basis === "closed").sort((a, b) => (grid[b.comp_id]?.weight_pct || 0) - (grid[a.comp_id]?.weight_pct || 0) || (a.distance_mi ?? 9) - (b.distance_mi ?? 9));
+  const listed = rows.filter((c) => c.price_basis !== "closed").sort((a, b) => (a.distance_mi ?? 9) - (b.distance_mi ?? 9));
+  const th = "text-left font-medium text-muted text-[11px] uppercase tracking-wide px-3 py-2 border-b border-line", td = "px-3 py-2 border-b border-line-soft text-[12.5px] tnum", r = " text-right";
+  const per = (p?: number | null, l?: number | null) => (p && l ? `$${(p / l).toFixed(2)}` : "—");
+  const u = doc.search_used;
+  return (
+    <div className="space-y-4">
+      <section className="a2-sect">
+        <h2 className="a2-h2">Sold lots · {sold.length}</h2>
+        <p className="a2-sub">Vacant lots that sold on the open market{u ? ` within ${u.radius_mi} mile${u.radius_mi === 1 ? "" : "s"} in the last ${u.months} months` : ""}. The ones the AI put weight on come first, with what each sale says this land is worth.</p>
+        <div className="overflow-x-auto"><table className="w-full border-collapse">
+          <thead><tr><th className={th}>Address</th><th className={th}>Sold</th><th className={th + r}>Price</th><th className={th + r}>Lot sq ft</th><th className={th + r}>A sq ft</th><th className={th + r}>Miles</th><th className={th + r}>Counts</th><th className={th + r}>As this land</th><th className={th}>Why</th></tr></thead>
+          <tbody>{sold.map((c) => { const g = grid[c.comp_id]; return (
+            <tr key={c.comp_id} style={g?.weight_pct ? undefined : { color: "var(--fg-muted)" }}>
+              <td className={td} style={{ fontWeight: g?.weight_pct ? 600 : 400 }}>{short(c.address)}</td><td className={td}>{month(c.sale_date)}</td><td className={td + r}>{usd(c.sale_price)}</td><td className={td + r}>{c.lot_sqft ? num(c.lot_sqft) : "—"}</td>
+              <td className={td + r}>{per(c.sale_price, c.lot_sqft)}</td><td className={td + r}>{c.distance_mi != null ? c.distance_mi.toFixed(2) : "—"}</td><td className={td + r}>{g?.weight_pct ? `${g.weight_pct}%` : "—"}</td>
+              <td className={td + r} style={{ fontWeight: 600, color: g?.weight_pct ? "var(--asis-ink)" : undefined }}>{g?.weight_pct ? usd(g.adjusted_price) : "—"}</td><td className={td} style={{ maxWidth: 380, whiteSpace: "normal", fontSize: 12 }}>{g?.why || "Not used"}</td>
+            </tr>
+          ); })}</tbody>
+        </table></div>
+      </section>
+      {listed.length ? (
+        <section className="a2-sect">
+          <h2 className="a2-h2">Lots for sale now · {listed.length}</h2>
+          <p className="a2-sub">Asking prices, not sales: a lot standing unsold at a price is a price buyers have refused so far.</p>
+          <div className="overflow-x-auto"><table className="w-full border-collapse">
+            <thead><tr><th className={th}>Address</th><th className={th + r}>Asking</th><th className={th + r}>Lot sq ft</th><th className={th + r}>A sq ft</th><th className={th + r}>Days for sale</th><th className={th + r}>Miles</th></tr></thead>
+            <tbody>{listed.map((c) => (
+              <tr key={c.comp_id}><td className={td} style={{ fontWeight: 600 }}>{short(c.address)}</td><td className={td + r}>{usd(c.listing_price ?? c.sale_price)}</td><td className={td + r}>{c.lot_sqft ? num(c.lot_sqft) : "—"}</td><td className={td + r}>{per(c.listing_price ?? c.sale_price, c.lot_sqft)}</td>
+                <td className={td + r} style={(c.dom || 0) > 120 ? { color: "var(--a2-red)" } : undefined}>{c.dom ?? "—"}</td><td className={td + r}>{c.distance_mi != null ? c.distance_mi.toFixed(2) : "—"}</td></tr>
+            ))}</tbody>
+          </table></div>
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+/* A land file: what may be built, and the builder's check beside the value from the sold lots (2026-12-23). */
+export function LandBasis({ doc }: { doc: AnalysisDoc }) {
+  const an = doc.analysis, b = an?.builder_check, L = doc.land || {}, v = an?.as_is_opinion;
+  if (!an || !v || (!an.best_use && !b)) return null;
+  const rows: [string, number, string][] = b ? [["One new home sells for", b.new_home_price, "var(--a2-blue)"], ["It costs to build and sell", -b.cost_to_build_per_home, "var(--a2-red)"], ["The builder keeps", -b.builder_margin_per_home, "var(--a2-amber)"]] : [];
+  const left = b ? b.new_home_price - b.cost_to_build_per_home - b.builder_margin_per_home : 0, far = b && v ? Math.round(((b.land_value - v) / v) * 100) : 0;
+  return (
+    <section className="a2-sect a2-rv">
+      <h2 className="a2-h2">What may be built, and what a builder could pay</h2>
+      <p className="a2-sub">Land is worth what can be built on it. The value above comes from the lots that sold. This is the second opinion: the price of a new home here, less the cost to build it.</p>
+      <div className="a2-money">
+        <div>
+          {an.best_use ? <div className="a2-say"><small>What may be built</small>{an.best_use}</div> : null}
+          {L.plan ? <div className="a2-say" style={{ "--c": "var(--a2-blue)", marginTop: 10 } as React.CSSProperties}><small>On the file</small>{L.plan}</div> : null}
+          {L.site ? <div className="a2-say" style={{ "--c": "var(--a2-amber)", marginTop: 10 } as React.CSSProperties}><small>The site</small>{L.site}</div> : null}
+        </div>
+        {b ? (
+          <div>
+            <div className="a2-legend" style={{ gridTemplateColumns: "minmax(0, 1fr)" }}>
+              {rows.map(([k, n, c]) => <div key={k} style={{ display: "flex", justifyContent: "space-between", gap: 12 }}><span><i className="a2-sw" style={{ background: c }} />{k}</span><b>{n < 0 ? "−" : ""}{usd(Math.abs(n))}</b></div>)}
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 12, borderTop: "1px solid var(--line)", paddingTop: 8 }}><span><i className="a2-sw" style={{ background: "var(--a2-green2)" }} />Left for the land, per home</span><b>{usd(left)}</b></div>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}><span><i className="a2-sw" style={{ background: "var(--a2-green2)" }} />For {b.homes} home{b.homes === 1 ? "" : "s"}</span><b>{usd(b.land_value)}</b></div>
+            </div>
+            <div className={`a2-call ${Math.abs(far) > 20 ? "amber" : ""}`}>A builder could pay about {usd(b.land_value)}: {far === 0 ? "the same as" : `${Math.abs(far)}% ${far > 0 ? "above" : "below"}`} the {usd(v)} from the sold lots.</div>
+            {b.note ? <div className="a2-why" style={{ marginTop: 8 }}>{b.note}</div> : null}
+          </div>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
 export const whatIfExtra = (doc: AnalysisDoc, picked: string[]): number => {
   if (isAsIs(doc)) {
     const an = doc.analysis, base = an?.as_is_opinion;
@@ -449,8 +590,9 @@ export const whatIfExtra = (doc: AnalysisDoc, picked: string[]): number => {
 /* ------------------------------------------------------------------ why this value */
 const LAB: [keyof GridRow, string][] = [["time_adjustment", "Market since it sold"], ["above_grade_adjustment", "Size above grade"], ["below_grade_adjustment", "Basement"], ["full_bath_adjustment", "Full baths"],
   ["half_bath_adjustment", "Half baths"], ["condition_adjustment", "Condition"], ["age_adjustment", "Age and systems"], ["other_adjustment", "Lot, garage, location"]];
-function Waterfall({ h }: { h: Home }) {
-  const steps = LAB.filter(([k]) => Number(h.row[k]) !== 0 && h.row[k] != null);
+const LAB_LAND: [keyof GridRow, string][] = [["time_adjustment", "Market since it sold"], ["size_adjustment", "Lot size"], ["zoning_adjustment", "What may be built"], ["location_adjustment", "Location"], ["site_adjustment", "The site"], ["other_adjustment", "Everything else"]];
+function Waterfall({ h, land }: { h: Home; land?: boolean }) {
+  const steps = (land ? LAB_LAND : LAB).filter(([k]) => Number(h.row[k]) !== 0 && h.row[k] != null);
   let run = h.price;
   const marks = [h.price, ...steps.map(([k]) => (run += Number(h.row[k])))];
   const lo = Math.min(...marks, h.adjusted) - 15000, hi = Math.max(...marks, h.adjusted) + 15000, pc = (v: number) => ((v - lo) / (hi - lo)) * 100;
@@ -463,15 +605,15 @@ function Waterfall({ h }: { h: Home }) {
         {steps.map(([k, label]) => { const a = Number(h.row[k]), from = run; run += a; return (
           <React.Fragment key={k}><span>{label}</span><span className="t"><i style={{ left: `${pc(Math.min(from, run))}%`, width: `${Math.max(1, Math.abs(pc(run) - pc(from)))}%`, background: a > 0 ? "var(--a2-green2)" : "var(--a2-red)" }} /></span><span className="v" style={{ color: a > 0 ? "var(--arv-ink)" : "var(--a2-red)" }}>{signed(a)}</span></React.Fragment>
         ); })}
-        <b>As this house</b><span className="t"><i style={{ left: `calc(${pc(h.adjusted)}% - 2px)`, width: 4, top: 0, height: 14, background: "var(--fg)" }} /></span><b className="v">{usd(h.adjusted)}</b>
+        <b>{land ? "As this land" : "As this house"}</b><span className="t"><i style={{ left: `calc(${pc(h.adjusted)}% - 2px)`, width: 4, top: 0, height: 14, background: "var(--fg)" }} /></span><b className="v">{usd(h.adjusted)}</b>
       </div>
-      <div className={`a2-call ${pct > 15 ? "amber" : ""}`}>Changed by {pct}% in all: {pct > 15 ? "a weaker match, so it counts for less." : "a close match to this house."}</div>
+      <div className={`a2-call ${pct > 15 ? "amber" : ""}`}>Changed by {pct}% in all: {land ? (pct > 30 ? "a weaker match, so it counts for less." : "a close match to this land.") : pct > 15 ? "a weaker match, so it counts for less." : "a close match to this house."}</div>
     </>
   );
 }
 
 export function WhyValue({ doc, value, low, high, extra, setTab }: { doc: AnalysisDoc; value: number; low?: number | null; high?: number | null; extra: number; setTab: (t: string) => void }) {
-  const an = doc.analysis, asIs = isAsIs(doc), G = homesOf(doc);
+  const an = doc.analysis, asIs = isAsIs(doc), land = isLand(doc), G = homesOf(doc);
   const [hot, setHot] = React.useState<string | null>(null);
   if (!G.length) return null;
   const sale = (doc.for_sale?.homes || []).filter((l) => l.asking_price);
@@ -489,8 +631,8 @@ export function WhyValue({ doc, value, low, high, extra, setTab }: { doc: Analys
   const flag = `${extra ? (asIs ? "If so" : "With upgrades") : asIs ? "As-is value" : "Our value"} ${usd(av)}`, fw = flag.length * 6.6 + 24;
   return (
     <section className="a2-sect a2-rv">
-      <div className="a2-head"><h2 className="a2-h2">Why this value</h2><button className="a2-lnk" onClick={() => setTab("comps")}>Every home the AI looked at, and the map →</button></div>
-      <p className="a2-sub"><b style={{ color: "var(--fg)", fontWeight: 600 }}>How to read it:</b> each row is one sold home. The hollow dot is what it sold for. The solid dot is what that sale is worth for this house. Our value sits where the solid dots gather. Adjusted to this house they point to {usd(Math.min(...G.map((g) => g.adjusted)))} to {usd(ceil)}. Click a row or a card to see how.</p>
+      <div className="a2-head"><h2 className="a2-h2">Why this value</h2><button className="a2-lnk" onClick={() => setTab("comps")}>{land ? "Every lot the AI looked at, and the map →" : "Every home the AI looked at, and the map →"}</button></div>
+      <p className="a2-sub"><b style={{ color: "var(--fg)", fontWeight: 600 }}>How to read it:</b> each row is one sold {land ? "lot" : "home"}. The hollow dot is what it sold for. The solid dot is what that sale is worth for this {land ? "land" : "house"}. Our value sits where the solid dots gather. Adjusted to this {land ? "land" : "house"} they point to {usd(Math.min(...G.map((g) => g.adjusted)))} to {usd(ceil)}. Click a row or a card to see how.</p>
       <div className="overflow-x-auto">
         <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{ minWidth: 720, display: "block" }}>
           {ticks.map((t, i) => <g key={t}><line x1={x(t)} x2={x(t)} y1={top - 8} y2={H - 26} stroke="var(--line-soft)" />{i % step === 0 ? <text x={x(t)} y={H - 10} textAnchor="middle">{kk(t)}</text> : null}</g>)}
@@ -514,7 +656,7 @@ export function WhyValue({ doc, value, low, high, extra, setTab }: { doc: Analys
             );
           })}
           <line x1={0} x2={W} y1={y0} y2={y0} stroke="var(--line)" />
-          {sale.length ? <><text x={0} y={y1 - 2} style={{ fill: "var(--fg)", fontWeight: 600, fontSize: 12.5 }}>Homes for sale now</text><text x={0} y={y1 + 12}>red: buyers said no · green: a buyer said yes</text>
+          {sale.length ? <><text x={0} y={y1 - 2} style={{ fill: "var(--fg)", fontWeight: 600, fontSize: 12.5 }}>{land ? "Lots for sale now" : "Homes for sale now"}</text><text x={0} y={y1 + 12}>red: buyers said no · green: a buyer said yes</text>
             {sale.map((l, i) => { const yes = /contract/i.test(String(l.what_the_market_says || "")), X = x(Number(l.asking_price)); return <rect key={i} x={X - 4.5} y={y1 - 6} width={9} height={9} rx={2} fill={yes ? "var(--a2-green2)" : "var(--a2-red)"}><title>{short(l.address)} asks {usd(l.asking_price)}: {l.what_the_market_says}</title></rect>; })}</> : null}
           {asIsV ? <><text x={0} y={y2 + 4} style={{ fill: "var(--fg)", fontWeight: 600, fontSize: 12.5 }}>This house today</text><rect x={x(an?.as_is_low || asIsV)} y={y2 - 5} width={Math.max(0, x(an?.as_is_high || asIsV) - x(an?.as_is_low || asIsV))} height={10} rx={5} fill="var(--a2-blue-soft)" /><circle cx={x(asIsV)} cy={y2} r={6} fill="var(--asis-ink)" stroke="var(--bg-elev)" strokeWidth={2} /><text x={x(an?.as_is_high || asIsV) + 8} y={y2 + 4} style={{ fill: "var(--asis-ink)", fontWeight: 600 }}>{usd(asIsV)} before any work</text></> : null}
         </svg>
@@ -531,9 +673,9 @@ export function WhyValue({ doc, value, low, high, extra, setTab }: { doc: Analys
               <div className="a">{g.address}</div>
               {g.own ? null : <div className="s">{(g.mi ?? 0).toFixed(2)} mi away</div>}
               <div className="s">Sold <b>{month(g.date)}</b></div>
-              <div className="p">Sold for {usd(g.price)}<b>{usd(g.adjusted)}</b>as this house</div>
+              <div className="p">Sold for {usd(g.price)}<b>{usd(g.adjusted)}</b>{land ? "as this land" : "as this house"}</div>
               {g.resale ? <span className="a2-chip g">Renovated resale</span> : null}
-              {g.own ? null : <span className="a2-chip">{g.cond || "Condition not known"}</span>}
+              {land ? (g.lot ? <><span className="a2-chip">{num(g.lot)} sq ft</span><span className="a2-chip">${(g.price / g.lot).toFixed(0)} a sq ft</span></> : null) : g.own ? null : <span className="a2-chip">{g.cond || "Condition not known"}</span>}
               {g.hc && g.cond && g.hc !== g.cond ? <span className="a2-chip a">HouseCanary says {g.hc}</span> : null}
             </button>
           );
@@ -541,7 +683,7 @@ export function WhyValue({ doc, value, low, high, extra, setTab }: { doc: Analys
       </div>
       {open ? (
         <div className="a2-det">
-          <div><b style={{ fontWeight: 600 }}>{open.address}: from its sale price to its value as this house</b><div style={{ height: 10 }} /><Waterfall h={open} /></div>
+          <div><b style={{ fontWeight: 600 }}>{open.address}: from its sale price to its value as this {land ? "land" : "house"}</b><div style={{ height: 10 }} /><Waterfall h={open} land={land} /></div>
           <div>
             {open.picked ? <div className="a2-say"><small>Why the AI chose it</small>{open.picked}</div> : null}
             {open.note ? <div className="a2-say" style={{ "--c": "var(--a2-amber)" } as React.CSSProperties}><small>Its caution</small>{open.note}</div> : null}

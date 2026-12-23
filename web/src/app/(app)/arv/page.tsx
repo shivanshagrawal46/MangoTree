@@ -12,7 +12,7 @@ import { ArrowRight, Calculator, FileText, Loader2, MapPin, Search, Sparkles, Tr
 import { toast } from "sonner";
 import { Button, Card } from "@/components/arv/ui";
 import { money, ago } from "@/lib/utils";
-import { analystGrade, arvApi, GRADE_TONE, PROPERTY_TYPE_LABEL, type AnalysisSummary, type PropertyType } from "@/lib/arv";
+import { analystGrade, arvApi, GRADE_TONE, typeLabel, type AnalysisSummary } from "@/lib/arv";
 import { Pill } from "@/components/arv/bits";
 
 /** The ARV a file is read on: the AI analyst's opinion once the review has run, else the engine's sales comparison. */
@@ -74,7 +74,7 @@ export default function ArvPage() {
       title: "Property", key: "property", sorter: (a, b) => (a.geocode?.formatted || a.subject?.address || "").localeCompare(b.geocode?.formatted || b.subject?.address || ""),
       render: (_, it) => {
         const isRunning = it.status === "running" || it.status === "queued";
-        const facts = [it.subject?.property_type ? PROPERTY_TYPE_LABEL[it.subject.property_type as PropertyType] : null, it.subject?.beds != null ? `${it.subject.beds} bd` : null, it.subject?.baths != null ? `${it.subject.baths} ba` : null, it.subject?.sqft ? `${it.subject.sqft.toLocaleString()} sqft` : null].filter(Boolean).join(" · ");
+        const facts = [it.subject?.property_type ? typeLabel(it.subject.property_type) : null, it.subject?.beds != null ? `${it.subject.beds} bd` : null, it.subject?.baths != null ? `${it.subject.baths} ba` : null, it.subject?.sqft ? `${it.subject.sqft.toLocaleString()} sqft` : null].filter(Boolean).join(" · ");
         return (
           <Link href={`/arv/${it.analysis_id}`} className="block min-w-0 text-fg">
             <div className="flex items-center gap-2 min-w-0">

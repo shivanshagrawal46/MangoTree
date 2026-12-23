@@ -14,10 +14,10 @@ import { toast } from "sonner";
 import { Alert, Dropdown, Popconfirm } from "antd";
 import { Badge, Button, Card, Skeleton, Dialog, DialogContent, Input, Textarea } from "@/components/arv/ui";
 import { cn, money, ago, fmtDate } from "@/lib/utils";
-import { arvApi, subscribeArvJob, isAsIs, PROPERTY_TYPE_LABEL, VERDICT_LABEL, VERDICT_TONE, analystGrade, bathParts, bathsText, confidenceWord, num, type AnalysisDoc, type Phase, type PropertyType } from "@/lib/arv";
+import { arvApi, subscribeArvJob, isAsIs, isLand, PROPERTY_TYPE_LABEL, VERDICT_LABEL, VERDICT_TONE, analystGrade, bathParts, bathsText, confidenceWord, num, type AnalysisDoc, type Phase, type PropertyType } from "@/lib/arv";
 import { Gauge, GradeBadge, RangeBar, NumField, SelectField, CONDITION_OPTIONS, TabStrip, Mini } from "./bits";
 import { Folds } from "./overview";
-import { ChatDock, Checks, History, Money, Photos, Risks, TabsBar, TitleBlock, ValueRow, WhatIf, WhatIfAsIs, WhyValue, whatIfExtra } from "./screen";
+import { ChatDock, Checks, History, LandBasis, LandLots, Money, Photos, Risks, TabsBar, TitleBlock, ValueRow, WhatIf, WhatIfAsIs, WhyValue, whatIfExtra } from "./screen";
 
 const TabLoading = () => <div className="space-y-3"><Skeleton className="h-10 w-64" /><Skeleton className="h-[48vh]" /></div>;
 const CompsTab = dynamic(() => import("./comps").then((m) => m.CompsTab), { ssr: false, loading: TabLoading });
@@ -185,11 +185,13 @@ export function Workspace({ id }: { id: string }) {
             {!asIs && !running && fa.value ? <Money doc={doc} value={fa.value} /> : null}
             {running ? null : asIs ? <WhatIfAsIs doc={doc} picked={picked} setPicked={setPicked} /> : <WhatIf doc={doc} picked={picked} setPicked={setPicked} />}
             {!running && fa.value && aiArv ? <WhyValue doc={doc} value={fa.value} low={fa.low} high={fa.high} extra={whatIfExtra(doc, picked)} setTab={setTab} /> : null}
+            {!running ? <LandBasis doc={doc} /> : null}
             {!running ? <Risks doc={doc} /> : null}
             <div className="space-y-2"><Folds doc={doc} setTab={setTab} /></div>
           </>
         )}
-        {tab === "comps" && <CompsTab doc={doc} patch={patch} setDoc={setDoc} saving={saving} running={running} onRerun={rerun} />}
+        {tab === "comps" && isLand(doc) && <LandLots doc={doc} />}
+        {tab === "comps" && !isLand(doc) && <CompsTab doc={doc} patch={patch} setDoc={setDoc} saving={saving} running={running} onRerun={rerun} />}
         {tab === "calculator" && !asIs && <CalculatorTab doc={doc} patch={patch} setDoc={setDoc} saving={saving} running={running} status={status.data} />}
         {tab === "documents" && <><Photos doc={doc} /><DocumentsTab doc={doc} patch={patch} setDoc={setDoc} saving={saving} running={running} onRerun={rerun} /></>}
         {tab === "market" && <MarketTab doc={doc} />}

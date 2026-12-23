@@ -163,7 +163,9 @@ export type Market = {
 
 /** One line of the analyst's own sales comparison: the dollars it adds to a comp's sale price, and the comp's weight. */
 export type GridRow = { comp_id: string; time_adjustment: number; above_grade_adjustment: number; below_grade_adjustment: number; full_bath_adjustment: number; half_bath_adjustment: number;
-  condition_adjustment: number; age_adjustment?: number; other_adjustment: number; adjusted_price: number; weight_pct: number; why?: string };
+  condition_adjustment: number; age_adjustment?: number; other_adjustment: number; adjusted_price: number; weight_pct: number; why?: string;
+  /** A land file's grid (2026-12-23): lot size, what may be built, location and the site, in place of the house lines. */
+  size_adjustment?: number; zoning_adjustment?: number; location_adjustment?: number; site_adjustment?: number };
 export type Analysis = {
   /** 2026-12-18: the analyst's own grid, the check on it, and what the market and the school district did to the value. */
   listing_review?: { homes_reviewed?: number; what_they_show?: string; why_this_house_is_worth_more_than_the_unsold_ones?: string } | null;
@@ -190,6 +192,9 @@ export type Analysis = {
   upgrades?: { upgrade: string; adds_low: number; adds_high: number; why: string }[];
   /** An as-is file: what the house is worth at the conditions either side of the one stated. */
   if_condition?: { condition: string; value_low: number; value_high: number; why: string }[];
+  /** A land file (2026-12-23): the value per square foot and per home allowed, what may be built, and what a builder could pay. */
+  kind?: string; price_per_sqft?: number; price_per_home?: number; homes_allowed?: number; best_use?: string;
+  builder_check?: { new_home_price: number; cost_to_build_per_home: number; builder_margin_per_home: number; homes: number; land_value: number; note: string };
 };
 
 /** One review of the file, kept so a change in the value can be traced. */
@@ -208,6 +213,10 @@ export type ArvUsed = { value: number | null; low: number | null; high: number |
 
 /** An as-is file (2026-11-12) values the house as it stands today: no plan, no rehab budget, no deal and no ARV. */
 export const isAsIs = (d?: { mode?: string | null } | null): boolean => d?.mode === "as_is";
+/** A land file (2026-12-23): an as-is file whose subject is a vacant lot. No house, no bedrooms, no condition grade. */
+export const isLand = (d?: { mode?: string | null; subject?: { property_type?: string | null } | null } | null): boolean => d?.mode === "as_is" && d?.subject?.property_type === "land";
+/** What the owner told us about the land: homes allowed, the plan, and what was paid. */
+export type LandFacts = { homes_allowed?: number | null; purchase_price?: number | null; purchase_date?: string | null; spent_to_date?: number | null; plan?: string | null; parcels?: string | null; site?: string | null };
 
 export type Phase = { key: string; label: string; status: "running" | "done" | "skipped" | "failed"; detail?: string; at?: string };
 export type ChatMsg = { role: "user" | "assistant"; content: string; by?: string; by_name?: string; at: string; model?: string };
@@ -215,7 +224,7 @@ export type Records = Record<string, any> | null;
 
 export type AnalysisDoc = {
   /** "as_is" = an as-is value file; absent or "arv" = an ARV file. */
-  mode?: "arv" | "as_is"; as_is?: ArvUsed | null;
+  mode?: "arv" | "as_is"; as_is?: ArvUsed | null; land?: LandFacts | null; search_used?: { radius_mi: number; months: number; kind?: string } | null;
   analysis_id: string; status: "queued" | "running" | "done" | "failed"; error?: string | null; job_id?: string; created_at: string; updated_at: string;
   created_by?: string; created_by_name?: string; property_id?: string | null; label?: string | null;
   subject: Subject; subject_input?: Subject; geocode?: Geocode; records?: Records; market?: Market; avm?: Avm | null; comps: Comp[]; documents?: ArvDocument[];
@@ -298,7 +307,9 @@ export function subscribeArvJob(jobId: string, onEvent: (e: ArvEvent) => void, o
 
 export { ApiError };
 
-export const CHECK_LABEL: Record<string, string> = { own_past_sales: "Its own past sales", own_listing: "Its own listing", sold_homes: "Sold homes", unsold_homes: "Homes standing unsold", under_contract: "Homes under contract",
+export const CHECK_LABEL: Record<string, string> = { own_purchase: "What the owner paid", sold_lots: "Sold lots", lots_for_sale: "Lots for sale", zoning_and_plan: "Zoning and the plan", homes_allowed: "Homes allowed", site: "The site",
+  utilities_and_access: "Utilities and access", flood: "Flood zone", taxes_liens_violations: "Taxes, liens, violations", market_direction: "Market direction", builder_check: "What a builder could pay", documents: "Documents", records: "Public record",
+  own_past_sales: "Its own past sales", own_listing: "Its own listing", sold_homes: "Sold homes", unsold_homes: "Homes standing unsold", under_contract: "Homes under contract",
   market_trend: "Market trend", school_district: "School district", size: "Size above and below grade", beds_and_baths: "Beds and baths", condition: "Condition", age_and_systems: "Age and systems", lot_and_zoning: "Lot and zoning",
   street_and_location: "Street and location", occupancy_and_title: "Occupancy and title", flood_taxes_hoa: "Flood, taxes, HOA", conflicting_facts: "Facts that disagree", who_buys_it: "Who buys it", worst_case: "Worst case" };
 
@@ -331,6 +342,8 @@ export function analystGrade(c?: string | null): { score: number; grade: string 
 }
 
 /* ---------------------------------------------------------------- labels */
+/** The type as a person reads it. Land is not one of the house types a person picks in the wizard, so it is named here. */
+export const typeLabel = (t?: string | null): string => (t === "land" ? "Land" : PROPERTY_TYPE_LABEL[t as PropertyType] || "");
 export const PROPERTY_TYPE_LABEL: Record<PropertyType, string> = { single_family: "Single family", townhouse: "Townhouse / rowhouse", condo: "Condo", multi_2_4: "2–4 units", manufactured: "Manufactured" };
 export const SOURCE_LABEL: Record<string, string> = { rentcast: "RentCast (MLS-derived)", reapi: "Recorded sale (RealEstateAPI)", web: "Web search", manual: "Entered by hand", attom: "ATTOM", document: "From a document" };
 

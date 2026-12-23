@@ -14,7 +14,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from mangotree.core.logging import logger
 
-from . import analyst, config as cfg, engine, facts, feeds, market as market_mod, providers, rehab as rehab_mod, steady
+from . import analyst, config as cfg, engine, facts, feeds, land, market as market_mod, providers, rehab as rehab_mod, steady
 from .geocode import GeocodeError, geocode, school_district, school_districts
 from .store import ArvStore
 
@@ -66,7 +66,8 @@ def clean_subject(s: Dict[str, Any]) -> Dict[str, Any]:
         elif isinstance(v, str):
             v = v.strip() or None
         out[k] = v
-    out["property_type"] = out.get("property_type") if out.get("property_type") in engine.PROPERTY_TYPES else "single_family"
+    # "land" (2026-12-23): a vacant lot, valued by mangotree.arv.land; every house rule below leaves it alone.
+    out["property_type"] = out.get("property_type") if out.get("property_type") in engine.PROPERTY_TYPES + ("land",) else "single_family"
     out["condition_after"] = out.get("condition_after") if out.get("condition_after") in engine.CONDITION_RANK else "C2"
     out["condition_current"] = out.get("condition_current") if out.get("condition_current") in engine.CONDITION_RANK else None
     out["basement"] = out.get("basement") if out.get("basement") in ("none", "unfinished", "finished") else "unknown"
@@ -254,6 +255,8 @@ def as_is_used(doc: Dict[str, Any], *, basis: Optional[str] = None) -> Dict[str,
 def recompute(doc: Dict[str, Any], *, basis: Optional[str] = None) -> Dict[str, Any]:
     """Deterministic half: rehab budget, sales comparison, underwriting.
     Underwriting runs on ``arv_used`` (the analyst's ARV once there is one)."""
+    if land.is_land(doc):          # a vacant lot has no engine: its value is the AI's review of the sold lots
+        return land.recompute(doc, basis=basis)
     if is_as_is(doc):
         # One sales comparison at the condition today. No rehab budget, no deal math and no ARV on this file.
         doc["valuation"] = engine.value(valued_subject(doc), doc.get("comps") or [], doc.get("market") or {}, doc.get("avm"), _engine_settings(doc))
@@ -611,6 +614,8 @@ def run(doc: Dict[str, Any], store: ArvStore, emit: Optional[Emit] = None, *, st
     """Run every stage (or only ``stages``: any of geocode, records, market,
     comps, analyst). Saves after each stage so a crash mid-way leaves the
     pieces that landed."""
+    if land.is_land(doc):          # a vacant lot runs its own stages (2026-12-23)
+        return land.run(doc, store, emit, stages=stages)
     stages = stages or ["geocode", "records", "market", "comps", "analyst"]
     st = doc.get("settings") or {}
     doc["status"] = "running"
