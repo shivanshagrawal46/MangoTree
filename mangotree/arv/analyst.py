@@ -379,8 +379,9 @@ def _strip(d: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def _comp_facts(c: Dict[str, Any], *, district_id: Optional[str], zhvi: Optional[Dict[str, Any]], subject: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """The facts the rules turn on, worked out the same way for every comp."""
+def _comp_facts(c: Dict[str, Any], *, district_id: Optional[str], zhvi: Optional[Dict[str, Any]], subject: Optional[Dict[str, Any]] = None, quadrant: Optional[str] = None) -> Dict[str, Any]:
+    """The facts the rules turn on, worked out the same way for every comp.
+    ``quadrant`` is the house's own (NE, NW, SE, SW), where its address names one."""
     full, half = c.get("baths_full"), c.get("baths_half")
     if full is None and half is None:
         full, half = facts.split_baths(c.get("baths"))
@@ -392,6 +393,10 @@ def _comp_facts(c: Dict[str, Any], *, district_id: Optional[str], zhvi: Optional
            "above_grade_sqft": c.get("sqft"), "below_grade_finished_sqft": c.get("sqft_below"), "below_grade_total_sqft": c.get("sqft_below_total")}
     if facts.comp_kind(c):
         out["kind_of_house"] = facts.comp_kind(c)
+    if quadrant and facts.quadrant(c.get("address")):
+        # Only for an address that names a quadrant: which side of the line the comp is on.
+        out["quadrant_of_the_city"] = facts.quadrant(c.get("address"))
+        out["same_quadrant_as_the_house"] = facts.quadrant(c.get("address")) == quadrant
     if subject is not None:
         if subject.get("house_kind") and facts.comp_kind(c):
             out["same_kind_as_the_house"] = not facts.other_kind(subject, c)
@@ -440,7 +445,7 @@ def _file_for_model(doc: Dict[str, Any]) -> str:
                                      "property_type", "beds", "baths", "sqft", "lot_sqft", "year_built", "garage_spaces", "basement", "pool", "condition",
                                      "url", "note", "included", "selected", "forced", "similarity", "weight", "fails", "condition_source", "price_verified", "arms_length")}
         row.pop("baths", None), row.pop("sqft", None)       # given below as full / half and above / below grade
-        row.update(_comp_facts(c, district_id=did, zhvi=zhvi, subject=doc.get("subject") or {}))
+        row.update(_comp_facts(c, district_id=did, zhvi=zhvi, subject=doc.get("subject") or {}, quadrant=facts.quadrant_of(doc)))
         row["condition_housecanary"] = (c.get("hc") or {}).get("condition")
         if c.get("ai_pick"):
             row["picked"], row["picked_because"] = True, c.get("ai_reason")
@@ -765,7 +770,7 @@ def shortlist(subject: Dict[str, Any], candidates: List[Dict[str, Any]], *, size
     for c in candidates:
         rows.append({k: c.get(k) for k in ("comp_id", "source", "address", "distance_mi", "sale_price", "sale_date", "price_basis", "listing_price", "dom",
                                            "property_type", "beds", "lot_sqft", "year_built", "basement", "condition", "arms_length", "note", "url", "similarity")}
-                    | dict(_comp_facts(c, district_id=(district or {}).get("id"), zhvi=zhvi, subject=subject), score_deductions=[d["reason"] for d in (c.get("deductions") or [])], evidence=c.get("evidence")))
+                    | dict(_comp_facts(c, district_id=(district or {}).get("id"), zhvi=zhvi, subject=subject, quadrant=subject.get("quadrant")), score_deductions=[d["reason"] for d in (c.get("deductions") or [])], evidence=c.get("evidence")))
     subj = {k: subject.get(k) for k in ("address", "property_type", "house_kind", "beds", "baths_full", "baths_half", "sqft", "sqft_below", "lot_sqft", "year_built", "condition_current", "condition_after", "basement", "stories", "known_issues", "planned_work")}
     user = ("Choose the %d comparable sales that best support an After Repair Value for this subject, from the candidates below. "
             "Every candidate already passed the distance, recency, size and type filters and carries a similarity score from the engine. "
@@ -800,6 +805,9 @@ def shortlist(subject: Dict[str, Any], candidates: List[Dict[str, Any]], *, size
         (district or {}).get("name") or "not known", size, direction["direction"], direction["what_it_means"],
         {"detached": "a detached house", "attached": "an attached house (a townhouse, a row house or a twin)"}.get(subject.get("house_kind"), "of a kind the records do not say"),
         json.dumps(pattern) if pattern else "not enough sales with a known size")
+    if subject.get("quadrant"):
+        # Only for an address that names a quadrant (2026-12-24): a few blocks across that line sell at other prices.
+        user += ("\nTHE PART OF THE CITY: the subject is in %s. Prefer homes with same_quadrant_as_the_house true; take one from across the line only when it is plainly the better match, and say so in its reason." % subject["quadrant"])
     before = METER.snapshot()
     out = _structured(system=[{"type": "text", "text": (SYSTEM_AS_IS if as_is else SYSTEM) + RULES, "cache_control": {"type": "ephemeral"}}], user=user, tool_name="shortlist_comps",
                       schema=_SHORTLIST_SCHEMA, description="The chosen comparable sales with reasons, and the rejected ones with reasons.", max_tokens=8000)

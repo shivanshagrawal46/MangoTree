@@ -338,12 +338,18 @@ def _candidates(doc: Dict[str, Any], *, size: int, radius: float, months: int, s
     district first, then similar size, then similar age. When there are too few
     of those nearby, the search goes wider and further back for homes ALIKE
     before it accepts a smaller, newer or other-district one. An asking price is
-    a candidate only when there is no sold home at all."""
-    subj, st = valued_subject(doc), doc.get("settings") or {}
+    a candidate only when there is no sold home at all.
+
+    A row house or a townhouse is searched nearer first (2026-12-24): a third of
+    a mile, then half a mile, and the usual mile only when those hold too few
+    homes alike. Where the address names a quadrant (NE, NW, SE, SW) the homes
+    on the house's own side of that line come first."""
+    subj, st = dict(valued_subject(doc), quadrant=facts.quadrant_of(doc)), doc.get("settings") or {}
     deeds = bool(st.get("use_reapi") and cfg.REALESTATEAPI_KEY)
     geo = doc.get("geocode") or {}
     for c in doc.get("comps") or []:
         c.pop("in_pool", None)
+    close = [(r, max(months, m), need) for r, m, need in facts.NEAR_RINGS if r < radius] if facts.row_house(subj) else []
     rings = [(max(radius, r), max(months, m)) for r, m in facts.RINGS]
     reach = (radius, months)
 
@@ -358,11 +364,35 @@ def _candidates(doc: Dict[str, Any], *, size: int, radius: float, months: int, s
         rows = ranked()
         _add_districts(doc, [c for c in rows if facts.price_kind(c) == "sold"])
         return facts.alike_pool(subj, rows, district_id=(facts.district_of(doc) or {}).get("id"), limit=12)
-    got = alike()
     asked = 0
     trouble: List[str] = []
+    nearby = False
+    # A row house or a townhouse: the near rings first. The search stops at one when it holds enough homes alike, on the house's own side of the quadrant line where the address names one.
+    for r, m, need in close:
+        reach = (r, m)
+        got = alike()
+        if deeds and geo.get("lat") is not None and not (got["alike_near"] >= need and got["enough_near"]):
+            try:
+                n = feeds.reapi_similar(geo["lat"], geo["lon"], subj, radius_mi=r, months=m, size_band=facts.SIZE_BAND, count_only=True)
+                if n >= need:                               # a free count says the ring may hold enough: the homes themselves are asked for
+                    if say:
+                        say("Looking for sold homes like this one within %g miles and %d months (%d found)…" % (r, m, n))
+                    found = feeds.reapi_similar(geo["lat"], geo["lon"], subj, radius_mi=r, months=m, size_band=facts.SIZE_BAND, limit=25)
+                    asked += len(found)
+                    doc["comps"] = providers.dedupe((doc.get("comps") or []) + found, doc["subject"])
+                    _not_itself(doc)
+                    got = alike()
+            except Exception as exc:
+                logger.warning("similar homes search (near): %s", exc)
+                trouble.append(str(exc)[:120])
+        if got["alike_near"] >= need and got["enough_near"]:
+            nearby = True
+            break
+    if not nearby:
+        reach = (radius, months)
+        got = alike()
     for i, ring in enumerate(rings):
-        if got["enough"] or not deeds or geo.get("lat") is None:
+        if nearby or got["enough"] or not deeds or geo.get("lat") is None:
             break
         last = i == len(rings) - 1
         try:
@@ -414,14 +444,14 @@ def _candidates(doc: Dict[str, Any], *, size: int, radius: float, months: int, s
     # The nearest sales by the engine's fit, as before: the house next door is often the best evidence there is.
     near = [c for c in sorted(rows, key=lambda c: -(c.get("similarity") or 0)) if c not in pool and facts.price_kind(c) == "sold"
             and (c.get("distance_mi") is None or c["distance_mi"] <= radius) and (facts.size_gap(subj, c) is None or facts.size_gap(subj, c) <= 0.45)
-            and (len(pool) < facts.ENOUGH or facts.same_district((facts.district_of(doc) or {}).get("id"), c) is not False)][:6]
+            and (len(pool) < facts.ENOUGH or (facts.same_district((facts.district_of(doc) or {}).get("id"), c) is not False and not facts.other_side(subj, c)))][:6]
     if deeds:
         _read_evidence(near)
     pool += [c for c in near if facts.price_kind(c) == "sold"]
     if not is_as_is(doc) and pool:
         # An ARV needs the renovated resales in view as well: the best-priced of the homes that are alike in size.
         high = [c for c in sorted(rows, key=lambda c: -(c.get("sale_price") or 0)) if c not in pool and facts.price_kind(c) == "sold" and (facts.size_gap(subj, c) or 0) <= facts.SIZE_BAND
-                and facts.same_district((facts.district_of(doc) or {}).get("id"), c) is not False][:4]
+                and facts.same_district((facts.district_of(doc) or {}).get("id"), c) is not False and not facts.other_side(subj, c)][:4]
         if deeds:
             _read_evidence(high)
         pool += [c for c in high if facts.price_kind(c) == "sold"]
@@ -450,13 +480,17 @@ def _candidates(doc: Dict[str, Any], *, size: int, radius: float, months: int, s
                 gap = facts.size_gap(subj, c)
                 c["ai_pick"] = False
                 c["ai_reason"] = ("in another school district (%s)" % ((c.get("school_district") or {}).get("name") or "not the subject's")) if c in other else (
-                    "its size differs by %.0f%%; homes closer in size were found" % (gap * 100)) if gap is not None and gap > facts.SIZE_BAND else "sold, but others are closer in size, age, distance or date"
+                    "its size differs by %.0f%%; homes closer in size were found" % (gap * 100)) if gap is not None and gap > facts.SIZE_BAND else (
+                    "in %s, across the line from the house in %s; enough homes alike sold on the house's own side" % (facts.quadrant(c.get("address")), subj["quadrant"])) if facts.other_side(subj, c) else "sold, but others are closer in size, age, distance or date"
+            elif k == "sold" and reach[0] < radius and c.get("distance_mi") is not None and reach[0] < c["distance_mi"] <= radius and len(c.get("fails") or []) == 1:
+                # A row house searched nearer: the home is inside the usual mile, and the only thing against it is the distance.
+                c["ai_pick"], c["ai_reason"] = False, "%.2f miles away: enough homes alike sold within %g miles, so the search for this %s stopped there" % (c["distance_mi"], reach[0], "row house or townhouse")
     _listings(doc, subj, radius=reach[0], deeds=deeds, trouble=trouble)
     index = market_mod.zhvi_tier(geo.get("zip"), ((doc.get("market") or {}).get("zhvi") or {}).get("value"), _median([c.get("sale_price") for c in pool])) if kind == "sold" else None
     if doc.get("market") is not None:
         doc["market"]["zhvi_tier"] = index
     return {"pool": pool, "kind": kind, "trouble": trouble[:1], "turned": turned, "other_district": len(other), "qualified": len(rows), "candidates": len(doc["comps"]), "alike": got["alike"], "aged": got["aged"], "searched": asked,
-            "radius_mi": reach[0], "months": reach[1], "asking_left_out": sum(1 for c in doc["comps"] if facts.price_kind(c) == "asking" and c.get("included") is not False) if kind == "sold" else 0}
+            "radius_mi": reach[0], "months": reach[1], "nearer_first": bool(close), "quadrant": subj["quadrant"], "alike_on_its_side": got["alike_near"] if subj["quadrant"] else None, "asking_left_out": sum(1 for c in doc["comps"] if facts.price_kind(c) == "asking" and c.get("included") is not False) if kind == "sold" else 0}
 
 
 def _listings(doc: Dict[str, Any], subj: Dict[str, Any], *, radius: float, deeds: bool, trouble: List[str]) -> None:
@@ -514,6 +548,8 @@ def _shortlist_and_verify(doc: Dict[str, Any], store: ArvStore, emit: Optional[E
     failure-tolerant."""
     st = doc.get("settings") or {}
     subj = valued_subject(doc)
+    if facts.quadrant_of(doc):
+        subj = dict(subj, quadrant=facts.quadrant_of(doc))      # the house's side of the city, for the AI that chooses the comps
     size = int(st.get("shortlist_size") or cfg.SHORTLIST_SIZE)
     comps = doc.get("comps") or []
     doc.pop("search_used", None)
@@ -530,6 +566,10 @@ def _shortlist_and_verify(doc: Dict[str, Any], store: ArvStore, emit: Optional[E
             pool, comps = got["pool"], doc["comps"]          # the search for homes alike may have added to the list
             partial("comps", comps)
             bits = ["searched %g mi / %d months; %d of similar size in the school district, %d of them of similar age" % (got["radius_mi"], got["months"], got["alike"], got["aged"])] if got["kind"] == "sold" else []
+            if bits and got["nearer_first"]:
+                bits.append("a row house or townhouse, so the nearest streets were searched first")
+            if bits and got["quadrant"]:
+                bits.append("%d of them in %s, the house's own side of the city" % (got["alike_on_its_side"], got["quadrant"]))
             if got["asking_left_out"]:
                 bits.append("%d asking price(s) left out" % got["asking_left_out"])
             if got["turned"]:
@@ -554,7 +594,7 @@ def _shortlist_and_verify(doc: Dict[str, Any], store: ArvStore, emit: Optional[E
                                     "notes": "Only %d %s qualified, so all of them are used; there was no choice to make." % (len(pool), "sold home(s)" if got["kind"] == "sold" else "asking price(s) and no sold home"),
                                     "size": size, "candidates": len(pool)}
                 _phase(doc, emit, "shortlist", label, "done", "only %d qualifying %s; all kept%s" % (len(pool), "sale(s)" if got["kind"] == "sold" else "asking price(s)", extra))
-            doc["shortlist"]["evidence"] = {k: got[k] for k in ("kind", "turned", "other_district", "asking_left_out", "alike", "aged", "radius_mi", "months", "trouble")}
+            doc["shortlist"]["evidence"] = {k: got[k] for k in ("kind", "turned", "other_district", "asking_left_out", "alike", "aged", "radius_mi", "months", "trouble", "nearer_first", "quadrant", "alike_on_its_side")}
         except Exception as exc:
             logger.warning("shortlist: %s", exc)
             _phase(doc, emit, "shortlist", label, "failed", str(exc)[:160])

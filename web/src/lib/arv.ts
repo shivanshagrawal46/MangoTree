@@ -58,7 +58,7 @@ export type Comp = {
   ai_pick?: boolean | null; ai_rank?: number | null; ai_reason?: string | null;
   condition_source?: "housecanary" | "analyst" | "manual" | "document" | null; condition_hc?: Condition | null;
   arms_length?: boolean | null; price_verified?: string | null;
-  baths_full?: number | null; baths_half?: number | null; sqft_below?: number | null; sqft_below_total?: number | null; school_district?: SchoolDistrict | null;
+  baths_full?: number | null; baths_half?: number | null; sqft_below?: number | null; sqft_below_total?: number | null; school_district?: SchoolDistrict | null; neighborhood?: string | null;
   /** A home for sale the analyst reviews (days on market, price cuts). Not a comp. */
   in_review?: boolean; raw?: Record<string, any> | null;
   /** Found as a listing; the deed record showed it had since sold, so it counts at the sold price. */
@@ -114,7 +114,7 @@ export function looksLikeRent(price?: number | null, p?: PropertyProfile | null)
 
 export type Shortlist = { picks: { comp_id: string; rank?: number | null; reason?: string | null; address?: string | null }[]; rejected: { comp_id: string; reason?: string | null; address?: string | null }[];
   notes?: string | null; model?: string; effort?: string; size?: number; candidates?: number; usage?: { total_cost_usd?: number };
-  evidence?: { kind: "sold" | "asking" | "none"; turned: number; other_district: number; asking_left_out: number; trouble?: string[]; alike?: number; radius_mi?: number; months?: number } };
+  evidence?: { kind: "sold" | "asking" | "none"; turned: number; other_district: number; asking_left_out: number; trouble?: string[]; alike?: number; radius_mi?: number; months?: number; nearer_first?: boolean; quadrant?: string | null; alike_on_its_side?: number | null } };
 export type HouseCanaryBlock = { subject?: (HcFacts & Record<string, any>) | null; comps?: Record<string, HcFacts | null>; changed?: Record<string, string[]>; errors?: string[]; cost_usd?: number; billed_properties?: number; at?: string };
 
 export type Rates = Record<string, any> & { gla_per_sqft: number; gla_basis: string; market_monthly_pct: number; market_basis: string; median_ppsf: number; median_sale_price: number };

@@ -346,6 +346,10 @@ def reapi_evidence(comp: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     kind = facts.kind_from(pi.get("propertyUse") or (x.get("lotInfo") or {}).get("propertyUse"))
     if kind:
         comp["house_kind"] = kind
+    # The neighbourhood the feed names for it, kept on the comp (2026-12-24). Not yet a rule: the name is missing on about four files in ten.
+    hood = (x.get("neighborhood") or {}).get("name") if isinstance(x.get("neighborhood"), dict) else x.get("neighborhood")
+    if hood:
+        comp["neighborhood"] = str(hood)
     land_value = _f((x.get("taxInfo") or {}).get("assessedLandValue"))
     if land_value and isinstance(comp.get("raw"), dict):
         comp["raw"]["assessed_land"] = land_value

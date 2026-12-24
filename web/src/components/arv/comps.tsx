@@ -210,7 +210,7 @@ function CompDetail({ c, note, onRemove, busy, asIs }: { c: Comp; note?: Note; o
         {note && <div className="rounded-lg border border-line bg-elev p-2.5"><div className="text-[11px] uppercase tracking-wide text-muted font-medium mb-1">Analyst review</div><div>{note.note}</div>{note.suggested_adjustments?.length ? <ul className="mt-1 text-muted">{note.suggested_adjustments.map((sa, i) => <li key={i}>• {sa.label}: {signed(sa.amount)} — {sa.why}</li>)}</ul> : null}</div>}
         {c.note && <div className="text-muted">{c.note}</div>}
         <div className="flex flex-wrap items-center gap-2 text-[11px] text-faint">
-          <span>{bathsText(c)} bath</span>{c.school_district ? <span>· {c.school_district.name}</span> : null}
+          <span>{bathsText(c)} bath</span>{c.neighborhood ? <span>· {c.neighborhood}</span> : null}{c.school_district ? <span>· {c.school_district.name}</span> : null}
           {c.lot_sqft ? <span>· lot {num(c.lot_sqft)} sqft</span> : null}{c.garage_spaces !== null && c.garage_spaces !== undefined ? <span>· garage {c.garage_spaces}</span> : null}{c.basement && c.basement !== "unknown" ? <span>· basement {c.basement}</span> : null}{c.dom ? <span>· {c.dom} DOM</span> : null}
           {(c.source === "manual" || c.source === "document") && <button disabled={busy} onClick={onRemove} className="ml-auto flex items-center gap-1 text-critical hover:underline"><Trash2 size={11} /> remove</button>}
         </div>

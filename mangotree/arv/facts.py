@@ -143,6 +143,11 @@ def same_district(subject_id: Optional[str], c: Dict[str, Any]) -> Optional[bool
 SIZE_BAND = 0.20
 #: The rings searched, nearest and latest first. A wider one is used only when the nearer one has too few homes alike.
 RINGS = ((1.0, 12), (2.0, 18), (3.0, 24))
+#: A row house or a townhouse is searched nearer first: a third of a mile, then half a mile, and a mile only when
+#: those hold too few homes alike. In a city a mile crosses into streets that sell at other prices (a DC broker, 2026-12-23).
+#: Miles, months, and how many homes alike the ring must hold for the search to stop there: a third of a mile has to
+#: nearly fill the list the AI chooses from; at half a mile the usual count is enough.
+NEAR_RINGS = ((0.33, 12, 10), (0.5, 12, 6))
 ENOUGH = 5
 #: "Similar age": built within this many years. The search goes on until it has ENOUGH_AGED of those as well.
 AGE_BAND = 30
@@ -177,6 +182,42 @@ def comp_kind(c: Dict[str, Any]) -> Optional[str]:
     if known or not lot or c.get("property_type") == "condo":
         return known
     return "attached" if lot < ATTACHED_LOT else ("detached" if lot >= DETACHED_LOT else None)
+
+
+def row_house(subject: Dict[str, Any]) -> bool:
+    """A row house or a townhouse, which is searched nearer first: attached by
+    its record, or, when the record does not say, standing on a lot as small as
+    a row house's."""
+    if (subject or {}).get("property_type") in ("condo", "multi_2_4", "manufactured", "land"):
+        return False
+    kind = (subject or {}).get("house_kind")
+    if kind:
+        return kind == "attached"
+    lot = _f((subject or {}).get("lot_sqft"))
+    return bool(lot and lot < ATTACHED_LOT)
+
+
+_QUADRANTS = ("NE", "NW", "SE", "SW")
+
+
+def quadrant(address) -> Optional[str]:
+    """The part of the city an address names (NE, NW, SE, SW), as in "2617 3rd
+    St NE" or "500 NW 5th St". Washington DC is divided this way, and a few
+    blocks across the line sell at other prices. None when the address has none."""
+    head = re.sub(r"[^A-Za-z0-9 ]", " ", str(address or "").split(",")[0]).upper().split()
+    found = [t for t in head[1:] if t in _QUADRANTS]
+    return found[-1] if found else None
+
+
+def quadrant_of(doc: Dict[str, Any]) -> Optional[str]:
+    """The house's own quadrant: from the address as the map service wrote it, else as it was typed."""
+    return quadrant((doc.get("geocode") or {}).get("formatted")) or quadrant((doc.get("subject") or {}).get("address"))
+
+
+def other_side(subject: Dict[str, Any], c: Dict[str, Any]) -> bool:
+    """Known to be across the quadrant line from the house (NW for a house in NE)."""
+    mine, theirs = (subject or {}).get("quadrant"), quadrant(c.get("address"))
+    return bool(mine and theirs and mine != theirs)
 
 
 def other_kind(subject: Dict[str, Any], c: Dict[str, Any]) -> bool:
@@ -272,7 +313,7 @@ def unlikeness(subject: Dict[str, Any], c: Dict[str, Any], today: Optional[date]
     lot = lot_gap(subject, c) if subject.get("house_kind") != "attached" else None
     return ((gap if gap is not None else 0.30) / 0.10 + min(years if years is not None else 40.0, 80.0) / 25.0
             + (_f(c.get("distance_mi")) if c.get("distance_mi") is not None else 1.5) / 1.5 + months / 12.0 + 0.3 * min(beds, 4)
-            + (3.0 if other_kind(subject, c) else 0.0) + (min(abs(lot), 1.5) if lot is not None else 0.0))
+            + (3.0 if other_kind(subject, c) else 0.0) + (min(abs(lot), 1.5) if lot is not None else 0.0) + (1.0 if other_side(subject, c) else 0.0))
 
 
 def alike_pool(subject: Dict[str, Any], comps: List[Dict[str, Any]], *, district_id: Optional[str], limit: int) -> Dict[str, Any]:
@@ -290,18 +331,23 @@ def alike_pool(subject: Dict[str, Any], comps: List[Dict[str, Any]], *, district
              (lambda c: kind(c) and mine(c) and gap(c) is not None and gap(c) <= 0.30),
              (lambda c: kind(c) and gap(c) is not None and gap(c) <= SIZE_BAND),
              (lambda c: kind(c) and mine(c)), (lambda c: kind(c)), (lambda c: True))
+    like = [c for c in sold if steps[0](c)]
+    if (subject or {}).get("quadrant"):
+        # An address with a quadrant (2026-12-24): the homes on the house's own side of the line come first, and one from across it is taken only while there are fewer than five.
+        steps = ((lambda c: c in like and not other_side(subject, c)),) + steps
+    near = [c for c in like if not other_side(subject, c)]
     pool: List[Dict[str, Any]] = []
-    first = 0
-    for i, ok in enumerate(steps):
+    for ok in steps:
         if len(pool) >= ENOUGH:
             break
         pool += sorted([c for c in sold if c not in pool and ok(c)], key=lambda c: unlikeness(subject, c))
-        if i == 0:
-            first = len(pool)
-    aged = sum(1 for c in pool[:first] if age_gap(subject, c) is not None and age_gap(subject, c) <= AGE_BAND)
-    return {"pool": pool[:limit], "alike": first, "aged": aged, "sold": len(sold),
-            # Enough to stop looking wider: similar in size, and some of them in age. Where no size or year is known that part is not asked for.
-            "enough": first >= ENOUGH + 1 and (aged >= ENOUGH_AGED or not _f(subject.get("year_built")) or not has_size)}
+    old_enough = lambda c: age_gap(subject, c) is not None and age_gap(subject, c) <= AGE_BAND
+    aged, aged_near = sum(1 for c in like if old_enough(c)), sum(1 for c in near if old_enough(c))
+    # Enough to stop looking wider: similar in size, and some of them in age. Where no size or year is known that part is not asked for.
+    no_age = not _f(subject.get("year_built")) or not has_size
+    return {"pool": pool[:limit], "alike": len(like), "aged": aged, "sold": len(sold), "enough": len(like) >= ENOUGH + 1 and (aged >= ENOUGH_AGED or no_age),
+            # The same count on the house's own side of the quadrant line; the same figures when the address has no quadrant.
+            "alike_near": len(near), "enough_near": len(near) >= ENOUGH + 1 and (aged_near >= ENOUGH_AGED or no_age)}
 
 
 def price_pattern(doc: Dict[str, Any], subject: Dict[str, Any]) -> Optional[Dict[str, Any]]:

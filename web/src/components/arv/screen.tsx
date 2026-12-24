@@ -629,10 +629,14 @@ export function WhyValue({ doc, value, low, high, extra, setTab }: { doc: Analys
   const y1 = y0 + 24, y2 = y0 + (sale.length ? 58 : 24);
   const open = G.find((g) => g.id === hot) || null;
   const flag = `${extra ? (asIs ? "If so" : "With upgrades") : asIs ? "As-is value" : "Our value"} ${usd(av)}`, fw = flag.length * 6.6 + 24;
+  // Where the sold homes were looked for: a row house is searched in the nearest streets first, and a quadrant address keeps to its own side.
+  const u = land ? null : doc.search_used, ev = doc.shortlist?.evidence;
+  const far = u ? (u.radius_mi === 0.33 ? "a third of a mile" : u.radius_mi === 0.5 ? "half a mile" : `${u.radius_mi} mile${u.radius_mi === 1 ? "" : "s"}`) : "";
   return (
     <section className="a2-sect a2-rv">
       <div className="a2-head"><h2 className="a2-h2">Why this value</h2><button className="a2-lnk" onClick={() => setTab("comps")}>{land ? "Every lot the AI looked at, and the map →" : "Every home the AI looked at, and the map →"}</button></div>
       <p className="a2-sub"><b style={{ color: "var(--fg)", fontWeight: 600 }}>How to read it:</b> each row is one sold {land ? "lot" : "home"}. The hollow dot is what it sold for. The solid dot is what that sale is worth for this {land ? "land" : "house"}. Our value sits where the solid dots gather. Adjusted to this {land ? "land" : "house"} they point to {usd(Math.min(...G.map((g) => g.adjusted)))} to {usd(ceil)}. Click a row or a card to see how.</p>
+      {u ? <p className="a2-sub"><b style={{ color: "var(--fg)", fontWeight: 600 }}>Where we looked:</b> homes that sold within {far} in the last {u.months} months.{ev?.nearer_first ? " This is a row house or townhouse, so the nearest streets are searched first and the search goes wider only when too few homes like it sold there." : ""}{ev?.quadrant ? ` Homes in ${ev.quadrant}, the house's own side of the city, come first.` : ""}</p> : null}
       <div className="overflow-x-auto">
         <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{ minWidth: 720, display: "block" }}>
           {ticks.map((t, i) => <g key={t}><line x1={x(t)} x2={x(t)} y1={top - 8} y2={H - 26} stroke="var(--line-soft)" />{i % step === 0 ? <text x={x(t)} y={H - 10} textAnchor="middle">{kk(t)}</text> : null}</g>)}
