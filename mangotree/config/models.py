@@ -12,6 +12,7 @@ Admin directives encoded here:
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from enum import Enum
 
@@ -69,7 +70,10 @@ class OCRConfig:
     #: title reports and policies, which are dense with personal identifiers.
     #: A same-provider retry returns the identical refusal, so this seat cannot
     #: be filled by another Claude model.
-    openai_model: str = "gpt-5"
+    #: OpenAI retired "gpt-5" (404 model_not_found, seen 24 Dec 2026), so every
+    #: second opinion and every refused page failed. gpt-5.5 read the same scanned
+    #: page as gpt-5.2 that day. OPENAI_OCR_MODEL changes it without a code change.
+    openai_model: str = os.environ.get("OPENAI_OCR_MODEL") or "gpt-5.5"
     #: A dense legal page can run past 4k tokens of verbatim text; truncating it
     #: loses real content, so the budget is set above the worst case observed.
     max_output_tokens: int = 8000

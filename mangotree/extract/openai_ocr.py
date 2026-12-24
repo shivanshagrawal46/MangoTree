@@ -72,4 +72,4 @@ class OpenAIVisionOCR:
                     continue
                 raise
 
-        raise RuntimeError(f"GPT-5 OCR failed after {attempts} attempts: {last}")
+        raise RuntimeError(f"{self.model} OCR failed after {attempts} attempts: {last}")
