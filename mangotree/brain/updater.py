@@ -471,7 +471,7 @@ class Updater:
                 if not b or (r.get("created_at") and r["created_at"] <= b):
                     continue
                 e = (done.get(r["sha256"]) or {}).get(pid)
-                if e is None or (e.get("status") == "error" and int(e.get("attempts") or 0) < 3):
+                if e is None or (e.get("status") == "error" and int(e.get("attempts") or 0) < self.store.MAX_READ_TRIES):
                     need = True
             if need:
                 out.append(r)

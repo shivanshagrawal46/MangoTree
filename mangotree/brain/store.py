@@ -249,8 +249,16 @@ class BrainStore:
         return self.get_draft(draft_id)
 
     # -------------------------------------------------------------- events
+    #: A record whose reading failed is read again at the next runs, up to this many tries in all.
+    MAX_READ_TRIES = 3
+
     def processed(self, sha: str, pid: str) -> bool:
-        return self.events.count_documents({"sha": sha, "property_id": pid}, limit=1) > 0
+        """Read already — or given up on. A reading that failed (the model was down, the credit ran
+        out) does not count until it has failed MAX_READ_TRIES times: before 2026-12-28 any failure
+        counted as read, so such a record was never tried again although the run kept listing it
+        as waiting (``Updater.pending`` already took failed ones back)."""
+        return self.events.count_documents({"sha": sha, "property_id": pid,
+                                            "$nor": [{"status": "error", "attempts": {"$not": {"$gte": self.MAX_READ_TRIES}}}]}, limit=1) > 0
 
     def mark_event(self, sha: str, pid: str, *, status: str, detail: Optional[Dict[str, Any]] = None) -> None:
         self.events.update_one({"sha": sha, "property_id": pid},
