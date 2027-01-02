@@ -80,7 +80,8 @@ export function ReplyList({ drafts, limit }: { drafts: Draft[]; limit?: number }
                   {d.why && <span className="text-faint"> · {d.why}</span>}
                 </td>
                 <td className={cn(TD, ROOM)}>{props.length ? <Chip icon={<PropertyMark label={props[0].name} colour={colourOf(props[0].property_id)} />}>{props.map((p) => p.name).join(", ")}</Chip> : <span className="text-faint">General</span>}</td>
-                <td className={cn(TD, ROOM, "tnum text-muted", late && "text-critical")} title={d.in_reply_to?.date ? `Received ${fmtDate(d.in_reply_to.date, "EEE d MMM, HH:mm")}` : undefined}>{waited(d.in_reply_to?.date)}</td>
+                {/* A new email of ours (no email it answers) counts from the day it was written (2027-01-02). */}
+                <td className={cn(TD, ROOM, "tnum text-muted", late && "text-critical")} title={d.in_reply_to?.date ? `Received ${fmtDate(d.in_reply_to.date, "EEE d MMM, HH:mm")}` : d.created_at ? `Written ${fmtDate(d.created_at, "EEE d MMM, HH:mm")}` : undefined}>{waited(d.in_reply_to?.date || d.created_at)}</td>
                 <td className={cn(TD, ROOM)}><Tag tone={s.tone}>{s.label}</Tag></td>
                 {/* Whose list it is on: the person it is written for, or the people it was handed to with "Send to team". */}
                 {/* Bold and dark, so whose reply it is reads at a glance (2026-11-30). */}

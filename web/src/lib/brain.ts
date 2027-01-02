@@ -159,7 +159,10 @@ export type DayCheck = {
 export type DayBoard = {
   person: string; name: string; day: string; now: DayCard[]; later: DayCard[]; left: number; late: number; done_today: DayDone[];
   people: { person: string; name: string }[]; can_give: boolean; team: TeamRow[] | null; check?: DayCheck | null;
+  /** A short update written for this person for today, shown at the top of Today (2027-01-02). */
+  note?: DayNote | null;
 };
+export type DayNote = { title: string; body: string; by_name: string; at?: string | null };
 
 /** A call that was read: what it said about each property, with the speakers' own words. */
 export type CallPoint = { kind: string; text: string; by: string; quote: string; at: string };

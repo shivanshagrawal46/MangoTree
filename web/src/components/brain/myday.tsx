@@ -29,7 +29,7 @@ import { useUser } from "@/components/providers";
 import { Button, Card, Dialog, DialogContent, Input, Select, Skeleton, Textarea } from "@/components/ui";
 import type { Alerts } from "@/components/brain/followups";
 import { cn, fmtET } from "@/lib/utils";
-import { errText, type DayBoard, type DayCard, type DayCheck, type TeamRow } from "@/lib/brain";
+import { errText, type DayBoard, type DayCard, type DayCheck, type DayNote, type TeamRow } from "@/lib/brain";
 
 const usd = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 const daysSince = (iso?: string | null) => (iso ? Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000)) : null);
@@ -279,6 +279,36 @@ function Notices() {
   );
 }
 
+/* Today's update written for this person (2027-01-02): a flat card above everything else.
+   The text is plain: blank lines part paragraphs, "- " starts a point, **words** are bold. */
+function bold(line: string): React.ReactNode[] {
+  return line.split("**").map((part, i) => (i % 2 ? <b key={i} className="font-semibold text-fg">{part}</b> : <React.Fragment key={i}>{part}</React.Fragment>));
+}
+function TodayNote({ n }: { n: DayNote }) {
+  const blocks = n.body.trim().split(/\n\s*\n/);
+  return (
+    <section className="mt-4 rounded-md border border-line border-l-[3px] border-l-accent bg-elev px-4 py-3">
+      <div className="flex flex-wrap items-baseline gap-x-2.5">
+        <h2 className="text-[14px] font-semibold text-fg">{n.title || "Today's update"}</h2>
+        <span className="text-[12px] text-muted">{[n.by_name && `from ${n.by_name}`, n.at && fmtET(n.at)].filter(Boolean).join(" · ")}</span>
+      </div>
+      <div className="mt-1.5 max-w-[78ch] space-y-2 text-[13px] leading-relaxed text-fg/85">
+        {blocks.map((b, i) => {
+          const lines = b.split("\n").map((l) => l.trimEnd()).filter(Boolean);
+          const points = lines.filter((l) => l.startsWith("- "));
+          const lead = lines.filter((l) => !l.startsWith("- "));
+          return (
+            <div key={i}>
+              {lead.map((l, j) => <p key={j}>{bold(l)}</p>)}
+              {points.length > 0 && <ul className="mt-0.5 list-disc space-y-0.5 pl-5">{points.map((l, j) => <li key={j}>{bold(l.slice(2))}</li>)}</ul>}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 /* What the last daily run settled: one line, and the to-dos it took off the list on request. */
 function CheckLine({ k }: { k: DayCheck }) {
   const [open, setOpen] = React.useState(false);
@@ -357,6 +387,7 @@ export function MyDay() {
 
   return (
     <>
+      {d.note && <TodayNote n={d.note} />}
       <Notices />
       {d.check && <CheckLine k={d.check} />}
 

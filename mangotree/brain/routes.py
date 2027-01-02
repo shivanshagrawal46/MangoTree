@@ -748,6 +748,13 @@ def install(app: FastAPI, mongo: Mongo, jobs) -> None:
             # "Left" is what is on the To do list now, the same number the page shows above it — not the count
             # at the time of the run, which a to-do done or put aside since then has already made wrong.
             out["check"]["left"] = sum(1 for c in out["now"] + out["later"] if c["type"] != "reply")
+        # A short update written for this person for today (2027-01-02), shown at the top of Today.
+        # Kept in `today_notes` as {person, day: "YYYY-MM-DD" on the Eastern clock, title, body, by_name, at};
+        # only today's shows, so yesterday's note leaves the page by itself.
+        from mangotree.core.eastern import to_et
+        today = to_et(datetime.now(timezone.utc)).strftime("%Y-%m-%d")
+        n = mongo.db["today_notes"].find_one({"person": me, "day": today}, sort=[("at", -1)])
+        out["note"] = {"title": n.get("title") or "", "body": n.get("body") or "", "by_name": n.get("by_name") or "", "at": n.get("at")} if n else None
         return data.clean(out)
 
     @app.post("/brain/tasks")
